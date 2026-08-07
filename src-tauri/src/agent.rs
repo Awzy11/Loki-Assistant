@@ -119,8 +119,13 @@ pub async fn run_turn(
     }
 
     const MAX_TOOL_ROUNDS: usize = 8;
-    for _ in 0..MAX_TOOL_ROUNDS {
+    for round in 0..MAX_TOOL_ROUNDS {
+        eprintln!("[loki-debug] round {round}: sending {} messages to ollama", history.len());
         let reply = ollama.chat(&history, &tools).await?;
+        eprintln!(
+            "[loki-debug] round {round}: got reply, content={:?}, tool_calls={:?}",
+            reply.content, reply.tool_calls
+        );
 
         let tool_calls = reply.tool_calls.clone().unwrap_or_default();
         if tool_calls.is_empty() {
@@ -132,7 +137,9 @@ pub async fn run_turn(
         history.push(reply);
 
         for call in tool_calls {
+            eprintln!("[loki-debug] executing tool {} with args {:?}", call.function.name, call.function.arguments);
             let result = execute_tool(obsidian, &call.function.name, &call.function.arguments).await;
+            eprintln!("[loki-debug] tool result: {}", &result[..result.len().min(300)]);
             history.push(Message::tool_result(call.function.name, result));
         }
     }

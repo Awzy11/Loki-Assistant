@@ -1,8 +1,6 @@
 import { useEffect, useRef, useState } from "react";
-import { invoke } from "@tauri-apps/api/core";
+import { sendMessage, getHistory, type Turn } from "./transport";
 import "./App.css";
-
-type Turn = { role: "user" | "assistant"; content: string };
 
 function App() {
   const [history, setHistory] = useState<Turn[]>([]);
@@ -12,7 +10,7 @@ function App() {
   const bottomRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    invoke<Turn[]>("get_history").then(setHistory).catch(() => {});
+    getHistory().then(setHistory).catch(() => {});
   }, []);
 
   useEffect(() => {
@@ -27,7 +25,7 @@ function App() {
     setHistory((h) => [...h, { role: "user", content: message }]);
     setSending(true);
     try {
-      const reply = await invoke<string>("send_message", { message });
+      const reply = await sendMessage(message);
       setHistory((h) => [...h, { role: "assistant", content: reply }]);
     } catch (e) {
       setError(String(e));
