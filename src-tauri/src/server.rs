@@ -1,4 +1,4 @@
-use crate::core::Core;
+use crate::core::{Core, SendMessageError};
 use axum::{
     extract::State,
     http::StatusCode,
@@ -21,10 +21,13 @@ async fn send_message(
     State(core): State<Arc<Core>>,
     Json(req): Json<SendMessageRequest>,
 ) -> Result<Json<String>, (StatusCode, String)> {
-    core.send_message(req.message)
-        .await
-        .map(Json)
-        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))
+    core.send_message(req.message).await.map(Json).map_err(|e| {
+        let status = match &e {
+            SendMessageError::Busy => StatusCode::CONFLICT,
+            SendMessageError::Other(_) => StatusCode::INTERNAL_SERVER_ERROR,
+        };
+        (status, e.to_string())
+    })
 }
 
 async fn get_history(State(core): State<Arc<Core>>) -> impl IntoResponse {
