@@ -1,0 +1,12 @@
+# Copy this to ~/.config/loki/config.toml and fill in real values.
+# The real config.toml is gitignored — never commit it.
+
+[ollama]
+host = "gpu-box"       # Tailscale hostname or IP of the workstation AI Workstation 300
+port = 11434
+model = "qwen3.6:35b-a3b"
+
+[obsidian]
+host = "192.168.50.153"  # Pi 5 vault server, LAN IP (or Tailscale IP if remote)
+port = 27123
+api_key = "REPLACE_ME"
