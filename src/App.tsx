@@ -6,6 +6,7 @@ function App() {
   const [history, setHistory] = useState<Turn[]>([]);
   const [input, setInput] = useState("");
   const [sending, setSending] = useState(false);
+  const [elapsedSec, setElapsedSec] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
 
@@ -16,6 +17,19 @@ function App() {
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [history]);
+
+  // A visible, ticking timer while waiting — without this, a genuinely-still-working
+  // 60-90s response (this model explores the vault more than Claude would before
+  // answering) looks indistinguishable from a hang.
+  useEffect(() => {
+    if (!sending) {
+      setElapsedSec(0);
+      return;
+    }
+    const start = Date.now();
+    const id = setInterval(() => setElapsedSec(Math.floor((Date.now() - start) / 1000)), 1000);
+    return () => clearInterval(id);
+  }, [sending]);
 
   async function send() {
     const message = input.trim();
@@ -28,7 +42,12 @@ function App() {
       const reply = await sendMessage(message);
       setHistory((h) => [...h, { role: "assistant", content: reply }]);
     } catch (e) {
-      setError(String(e));
+      const raw = String(e);
+      const hint =
+        raw.includes("Failed to fetch") || raw.includes("NetworkError")
+          ? " — this usually means the connection dropped mid-request, not that Loki crashed. Open-ended questions can genuinely take 60-90+ seconds with this model; if it's been under a minute, try again rather than assuming something's broken."
+          : "";
+      setError(raw + hint);
     } finally {
       setSending(false);
     }
@@ -51,7 +70,12 @@ function App() {
             <div className="loki-turn-content">{turn.content}</div>
           </div>
         ))}
-        {sending && <div className="loki-turn loki-turn-assistant loki-thinking">Loki is thinking…</div>}
+        {sending && (
+          <div className="loki-turn loki-turn-assistant loki-thinking">
+            Loki is thinking… {elapsedSec}s
+            {elapsedSec > 20 && <span className="loki-thinking-note"> — open-ended questions can take 60-90s+ with this model</span>}
+          </div>
+        )}
         {error && <div className="loki-error">Error: {error}</div>}
         <div ref={bottomRef} />
       </div>
