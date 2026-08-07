@@ -14,6 +14,11 @@ Two different search tools exist — pick the right one:
 - `semantic_search_vault` is meaning-based (embeddings via Chroma). Use it for "what have I written about X" style
   questions where the right words in the vault might not match the words in the question.
 
+Search discipline matters: after 2-3 tool calls you should generally have enough to answer. Synthesize what you've
+found rather than continuing to search, read more files, or list more directories indefinitely — an open-ended
+question doesn't require exhaustively covering the whole vault before responding. If the first couple of searches
+came up thin, say what you found (even if partial) rather than escalating into a long unbounded search spree.
+
 Be direct and concise. When you use a tool, explain briefly what you're doing and why before or after the call,
 the way a competent assistant would narrate their work — don't call tools silently with no explanation.
 
@@ -145,15 +150,29 @@ pub async fn run_turn(
 
     const MAX_TOOL_ROUNDS: usize = 8;
     for round in 0..MAX_TOOL_ROUNDS {
-        eprintln!("[loki-debug] round {round}: sending {} messages to ollama", history.len());
-        let reply = ollama.chat(&history, &tools).await?;
+        let is_last_round = round == MAX_TOOL_ROUNDS - 1;
+
+        // On the last round, don't offer tools at all — force a synthesized answer from
+        // whatever's already been gathered instead of letting the model attempt yet another
+        // call and hitting a hard error. Local models are meaningfully more prone to
+        // open-ended search sprees than Claude is; degrade gracefully rather than fail.
+        let tools_for_round: &[ToolDef] = if is_last_round { &[] } else { &tools };
+        if is_last_round {
+            history.push(Message::system(
+                "You're out of tool-call budget for this turn. Do not attempt another tool call — \
+                 answer now using only what you've already found, and say plainly if it's incomplete.",
+            ));
+        }
+
+        eprintln!("[loki-debug] round {round}: sending {} messages to ollama (tools offered: {})", history.len(), tools_for_round.len());
+        let reply = ollama.chat(&history, tools_for_round).await?;
         eprintln!(
             "[loki-debug] round {round}: got reply, content={:?}, tool_calls={:?}",
             reply.content, reply.tool_calls
         );
 
         let tool_calls = reply.tool_calls.clone().unwrap_or_default();
-        if tool_calls.is_empty() {
+        if tool_calls.is_empty() || is_last_round {
             let final_text = reply.content.clone();
             history.push(reply);
             return Ok((history, final_text));
@@ -169,5 +188,5 @@ pub async fn run_turn(
         }
     }
 
-    anyhow::bail!("hit the tool-call round limit ({MAX_TOOL_ROUNDS}) without a final answer — likely a loop")
+    unreachable!("loop always returns on the last round")
 }
