@@ -10,3 +10,11 @@ model = "qwen3.6:35b-a3b"
 host = "192.168.50.153"  # Pi 5 vault server, LAN IP (or Tailscale IP if remote)
 port = 27123
 api_key = "REPLACE_ME"
+
+[chroma]
+# Same Chroma instance the "vault-search" MCP server (for Hermes) already queries —
+# see /home/user/vault-search-mcp/server.py on loki-host for the reference implementation.
+host = "192.168.50.153"  # Pi 5, same host as Obsidian — Chroma runs alongside it
+port = 8010
+collection_id = "bcf05e40-8719-424b-8886-ede139f3956a"
+embed_model = "nomic-embed-text"  # served by the same Ollama instance as [ollama] above

@@ -16,9 +16,18 @@ pub struct ObsidianConfig {
 }
 
 #[derive(Debug, Clone, Deserialize)]
+pub struct ChromaConfig {
+    pub host: String,
+    pub port: u16,
+    pub collection_id: String,
+    pub embed_model: String,
+}
+
+#[derive(Debug, Clone, Deserialize)]
 pub struct Config {
     pub ollama: OllamaConfig,
     pub obsidian: ObsidianConfig,
+    pub chroma: ChromaConfig,
 }
 
 impl OllamaConfig {
@@ -30,6 +39,17 @@ impl OllamaConfig {
 impl ObsidianConfig {
     pub fn base_url(&self) -> String {
         format!("http://{}:{}", self.host, self.port)
+    }
+}
+
+impl ChromaConfig {
+    /// Base URL through the tenant/database path — matches Chroma's v2 API shape,
+    /// same as the reference vault-search-mcp implementation on loki-host.
+    pub fn base_url(&self) -> String {
+        format!(
+            "http://{}:{}/api/v2/tenants/default_tenant/databases/default_database",
+            self.host, self.port
+        )
     }
 }
 

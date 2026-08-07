@@ -1,4 +1,5 @@
 use crate::agent;
+use crate::chroma::ChromaClient;
 use crate::config::Config;
 use crate::obsidian::ObsidianClient;
 use crate::ollama::{Message, OllamaClient};
@@ -11,6 +12,7 @@ use tokio::sync::Mutex;
 pub struct Core {
     ollama: OllamaClient,
     obsidian: ObsidianClient,
+    chroma: ChromaClient,
     history: Mutex<Vec<Message>>,
 }
 
@@ -22,9 +24,11 @@ pub struct ChatTurn {
 
 impl Core {
     pub fn new(config: Config) -> Self {
+        let chroma = ChromaClient::new(config.ollama.clone(), config.chroma);
         Self {
             ollama: OllamaClient::new(config.ollama),
             obsidian: ObsidianClient::new(config.obsidian),
+            chroma,
             history: Mutex::new(Vec::new()),
         }
     }
@@ -36,7 +40,8 @@ impl Core {
             guard.clone()
         };
 
-        let (updated_history, reply) = agent::run_turn(&self.ollama, &self.obsidian, history).await?;
+        let (updated_history, reply) =
+            agent::run_turn(&self.ollama, &self.obsidian, &self.chroma, history).await?;
 
         let mut guard = self.history.lock().await;
         *guard = updated_history;

@@ -1,3 +1,4 @@
+use crate::chroma::ChromaClient;
 use crate::obsidian::ObsidianClient;
 use crate::ollama::{Message, OllamaClient, ToolDef};
 use serde_json::json;
@@ -7,6 +8,11 @@ const SYSTEM_PROMPT: &str = r#"You are Loki, the owner's personal agent for his 
 You have read access to the whole vault and can append content to files. You do NOT have delete access yet —
 that capability is deliberately not wired up in this version; if something needs to be deleted, tell the owner
 to do it himself for now.
+
+Two different search tools exist — pick the right one:
+- `simple_search` is exact keyword/full-text matching. Use it when you know roughly what words appear in the note.
+- `semantic_search_vault` is meaning-based (embeddings via Chroma). Use it for "what have I written about X" style
+  questions where the right words in the vault might not match the words in the question.
 
 Be direct and concise. When you use a tool, explain briefly what you're doing and why before or after the call,
 the way a competent assistant would narrate their work — don't call tools silently with no explanation.
@@ -59,7 +65,18 @@ fn tool_definitions() -> Vec<ToolDef> {
         ),
         ToolDef::function(
             "simple_search",
-            "Full-text search across the whole vault.",
+            "Exact keyword/full-text search across the whole vault.",
+            json!({
+                "type": "object",
+                "properties": {
+                    "query": { "type": "string" }
+                },
+                "required": ["query"]
+            }),
+        ),
+        ToolDef::function(
+            "semantic_search_vault",
+            "Meaning-based search across the vault via embeddings — finds conceptually related notes even when the wording doesn't match the query.",
             json!({
                 "type": "object",
                 "properties": {
@@ -71,7 +88,7 @@ fn tool_definitions() -> Vec<ToolDef> {
     ]
 }
 
-async fn execute_tool(obsidian: &ObsidianClient, name: &str, args: &serde_json::Value) -> String {
+async fn execute_tool(obsidian: &ObsidianClient, chroma: &ChromaClient, name: &str, args: &serde_json::Value) -> String {
     let result = match name {
         "list_files_in_vault" => obsidian.list_files(None).await.map(|f| json!(f).to_string()),
         "list_files_in_dir" => {
@@ -94,6 +111,13 @@ async fn execute_tool(obsidian: &ObsidianClient, name: &str, args: &serde_json::
                 .await
                 .map(|results| json!(results).to_string())
         }
+        "semantic_search_vault" => {
+            let query = args.get("query").and_then(|v| v.as_str()).unwrap_or_default();
+            chroma
+                .semantic_search(query, 5)
+                .await
+                .map(|results| json!(results).to_string())
+        }
         other => return format!("error: unknown tool '{other}'"),
     };
 
@@ -109,6 +133,7 @@ async fn execute_tool(obsidian: &ObsidianClient, name: &str, args: &serde_json::
 pub async fn run_turn(
     ollama: &OllamaClient,
     obsidian: &ObsidianClient,
+    chroma: &ChromaClient,
     mut history: Vec<Message>,
 ) -> anyhow::Result<(Vec<Message>, String)> {
     let tools = tool_definitions();
@@ -138,7 +163,7 @@ pub async fn run_turn(
 
         for call in tool_calls {
             eprintln!("[loki-debug] executing tool {} with args {:?}", call.function.name, call.function.arguments);
-            let result = execute_tool(obsidian, &call.function.name, &call.function.arguments).await;
+            let result = execute_tool(obsidian, chroma, &call.function.name, &call.function.arguments).await;
             eprintln!("[loki-debug] tool result: {}", &result[..result.len().min(300)]);
             history.push(Message::tool_result(call.function.name, result));
         }

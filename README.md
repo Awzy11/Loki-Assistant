@@ -9,6 +9,7 @@ A local-first agent harness for the owner's Obsidian vault and Personal Scrum sy
 - **`src-tauri/`** — Rust core. Nothing that matters is Tauri-specific:
   - `ollama.rs` — client for Ollama's `/api/chat`, including tool-calling
   - `obsidian.rs` — client for the Obsidian Local REST API (same plugin/API Claude Code uses against this vault)
+  - `chroma.rs` — client for the vault's Chroma semantic-search index (same collection the `vault-search` MCP server on `loki-host` already queries for Hermes — see `/home/user/vault-search-mcp/server.py` for the reference implementation this was ported from)
   - `agent.rs` — the tool-calling loop: system prompt, tool definitions, execute-and-loop-until-final-answer
   - `config.rs` — loads `~/.config/loki/config.toml` (never committed — see Setup below)
   - `core.rs` — `Core`, the transport-agnostic shared state (Ollama client + Obsidian client + conversation history). Both front doors below wrap this in an `Arc` and call the same two methods — one implementation, not two that can drift apart.
@@ -21,6 +22,10 @@ A local-first agent harness for the owner's Obsidian vault and Personal Scrum sy
 Deliberate choice, made 2026-08-06: the sovereignty story matters more than v0 polish. Real tradeoff worth remembering — local open-weight models are meaningfully weaker than Claude at complex, multi-step tool orchestration. The agent loop and system prompt are written with that honestly in mind: keep tasks simple and let the model say when something's beyond it, rather than pretending it has Claude-level reliability.
 
 **Target model:** `qwen3.6:35b-a3b` on `gpu-box` (the workstation AI Workstation 300, reachable via Tailscale). Confirmed working with native tool-calling as of 2026-08-06. One real perf note: Ollama unloads idle models after 5 minutes by default — a cold reload measured at ~46s against this model. The client sets `keep_alive: "30m"` on every request to avoid paying that penalty mid-conversation.
+
+## Semantic search (Chroma)
+
+Two search tools, deliberately different: `simple_search` is exact keyword matching (via Obsidian's own search). `semantic_search_vault` is meaning-based — embeds the query with `nomic-embed-text` (same Ollama instance as the chat model) and queries the vault's existing Chroma index, the same one the `vault-search` MCP server already serves to Hermes. The system prompt tells the model when to prefer each. Validated end-to-end 2026-08-07: confirmed via trace logging that the model correctly picks `semantic_search_vault` for conceptual queries ("what have I written about my relationship with Alex") and grounds its answer in real, relevant journal content — not just plausible-sounding output.
 
 ## Setup
 
