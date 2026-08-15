@@ -18,3 +18,10 @@ host = "192.168.50.153"  # Pi 5, same host as Obsidian — Chroma runs alongside
 port = 8010
 collection_id = "bcf05e40-8719-424b-8886-ede139f3956a"
 embed_model = "nomic-embed-text"  # served by the same Ollama instance as [ollama] above
+
+# Optional — omit this whole section to use the defaults (claude on PATH, 120s timeout).
+# Escalation runs `claude -p` non-interactively, authenticated with whatever `claude` login
+# session already exists on this machine (the owner's own Pro/Max subscription) — no API key.
+# [claude]
+# binary_path = "claude"
+# timeout_secs = 120

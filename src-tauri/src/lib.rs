@@ -1,9 +1,11 @@
 pub mod agent;
 pub mod chroma;
+pub mod claude;
 pub mod config;
 pub mod core;
 pub mod obsidian;
 pub mod ollama;
+pub mod permissions;
 pub mod server;
 
 use core::{ChatTurn, Core};

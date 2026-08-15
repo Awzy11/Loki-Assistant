@@ -24,10 +24,36 @@ pub struct ChromaConfig {
 }
 
 #[derive(Debug, Clone, Deserialize)]
+pub struct ClaudeConfig {
+    #[serde(default = "default_claude_binary")]
+    pub binary_path: String,
+    #[serde(default = "default_claude_timeout_secs")]
+    pub timeout_secs: u64,
+}
+
+impl Default for ClaudeConfig {
+    fn default() -> Self {
+        Self { binary_path: default_claude_binary(), timeout_secs: default_claude_timeout_secs() }
+    }
+}
+
+fn default_claude_binary() -> String {
+    "claude".to_string()
+}
+
+fn default_claude_timeout_secs() -> u64 {
+    120
+}
+
+#[derive(Debug, Clone, Deserialize)]
 pub struct Config {
     pub ollama: OllamaConfig,
     pub obsidian: ObsidianConfig,
     pub chroma: ChromaConfig,
+    /// Optional — an existing config.toml with no [claude] section still loads fine and
+    /// falls back to `claude` on PATH with a 120s timeout.
+    #[serde(default)]
+    pub claude: ClaudeConfig,
 }
 
 impl OllamaConfig {

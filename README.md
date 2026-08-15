@@ -10,6 +10,8 @@ A local-first agent harness for the owner's Obsidian vault and Personal Scrum sy
   - `ollama.rs` — client for Ollama's `/api/chat`, including tool-calling
   - `obsidian.rs` — client for the Obsidian Local REST API (same plugin/API Claude Code uses against this vault)
   - `chroma.rs` — client for the vault's Chroma semantic-search index (same collection the `vault-search` MCP server on `loki-host` already queries for Hermes — see `/home/user/vault-search-mcp/server.py` for the reference implementation this was ported from)
+  - `claude.rs` — escalation path to Claude Code, shelled out to non-interactively (`claude -p`) for one question at a time. See "Escalating to Claude" below.
+  - `permissions.rs` — tool tiering (Ambient / FreeWrite / ConfirmRequired / LocalOnly), mirroring the vault's CLAUDE.md AI Permission Model. See "Permission tiers" below.
   - `agent.rs` — the tool-calling loop: system prompt, tool definitions, execute-and-loop-until-final-answer
   - `config.rs` — loads `~/.config/loki/config.toml` (never committed — see Setup below)
   - `core.rs` — `Core`, the transport-agnostic shared state (Ollama client + Obsidian client + conversation history). Both front doors below wrap this in an `Arc` and call the same two methods — one implementation, not two that can drift apart.
@@ -22,6 +24,22 @@ A local-first agent harness for the owner's Obsidian vault and Personal Scrum sy
 Deliberate choice, made 2026-08-06: the sovereignty story matters more than v0 polish. Real tradeoff worth remembering — local open-weight models are meaningfully weaker than Claude at complex, multi-step tool orchestration. The agent loop and system prompt are written with that honestly in mind: keep tasks simple and let the model say when something's beyond it, rather than pretending it has Claude-level reliability.
 
 **Target model:** `qwen3.6:35b-a3b` on `gpu-box` (the workstation AI Workstation 300, reachable via Tailscale). Confirmed working with native tool-calling as of 2026-08-06. One real perf note: Ollama unloads idle models after 5 minutes by default — a cold reload measured at ~46s against this model. The client sets `keep_alive: "30m"` on every request to avoid paying that penalty mid-conversation.
+
+## Escalating to Claude
+
+Local-first doesn't mean local-only. Loki has one escape hatch: `escalate_to_claude`, a tool the local model can call when a question needs better reasoning than it can reliably provide. It shells out to `claude -p "<prompt>"` — Claude Code's non-interactive mode — authenticated with whatever `claude` login session already exists on the machine running Loki. That's the owner's own Claude Pro/Max subscription; usage is billed the same as any other Claude Code session, no separate API key.
+
+This is personal-use only, by design — the escalation path assumes the machine's `claude` login belongs to whoever's running Loki. It is **not** a BYOK story for other users; if Loki is ever handed to anyone else, their path to Claude would be a separate, standard API-key integration (their own `ANTHROPIC_API_KEY`), not this one.
+
+Mechanically: the Claude Agent SDK — the library that actually carries subscription billing — only ships for Python and TypeScript, and Loki's core is Rust. Shelling out to the CLI (`src-tauri/src/claude.rs`) sidesteps that without a second language runtime or a sidecar service. The escalated call gets **no vault access of its own** — the local model is instructed to pass along whatever context it's already gathered, so Claude reasons over that directly rather than re-discovering it. Configurable via an optional `[claude]` section in `config.toml` (binary path, timeout) — omit it entirely and it defaults to `claude` on `PATH` with a 120s timeout.
+
+The `claude -p "..." --output-format text` invocation itself is confirmed working (2026-08-15) — clean plain-text output, no extra formatting to parse around. **Not yet validated through Loki itself**, though: needs `claude` installed and logged in on whichever machine actually runs `loki-server` / the desktop app (may not be the machine this was written on), and a real conversation where the local model reaches for `escalate_to_claude` at the right moments — not too eagerly, not too reluctantly.
+
+### Permission tiers
+
+Some future tools will return content that must never leave this machine — mirrors the vault's own CLAUDE.md AI Permission Model (Tier 3, "Local Only"): things like raw Firefly III transaction data, Gmail body content, or raw biometrics, once those get wired into Loki as tools. `permissions.rs` tags every registered tool with a tier (`Ambient`, `FreeWrite`, `ConfirmRequired`, `LocalOnly`); `agent::run_turn` tracks which `LocalOnly` tools were touched anywhere in the current turn and hard-refuses `escalate_to_claude` for the rest of that turn if any were — **before** `claude.rs` is ever called, so nothing local-only can leak via what the model chooses to put in the escalation prompt. This is enforced in code, not requested via the system prompt (the local model is explicitly not reliable enough to police that itself).
+
+Currently inert in practice — every tool Loki has today (vault reads, `append_content`) is `Ambient` or `FreeWrite`, so nothing is blocked yet. It's built ahead of need: a new tool that touches genuinely sensitive data just needs one line in `permissions.rs`'s `tier_of()` match. Unrecognized tool names default to `LocalOnly` (fail closed) rather than `Ambient`, so forgetting to classify a new tool blocks escalation instead of silently leaking it.
 
 ## Semantic search (Chroma)
 
@@ -64,3 +82,5 @@ Validated end-to-end 2026-08-06: real tool-calling round trip through the HTTP A
 - No streaming — replies land all at once after the full tool-calling loop completes
 - No conversation persistence across app restarts — history lives in memory only
 - The actual Personal Scrum skill logic (BOD/EOD/BOW/EOW/bom/boq/journal/backlog-triage/etc.) isn't ported yet — this version is a general vault-chat client, not yet a Claude Code replacement
+- `escalate_to_claude` (2026-08-15) is untested against a real `claude` login — needs a live run to confirm the CLI invocation, output parsing, and that the local model actually reaches for it at the right moments (not too eagerly, not too reluctantly)
+- Permission tiers (2026-08-15) have no `LocalOnly` tool to actually test the block against yet — the enforcement path (`agent::run_turn` refusing `escalate_to_claude`) hasn't been exercised end-to-end, only reasoned through and compiled

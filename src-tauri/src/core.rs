@@ -1,5 +1,6 @@
 use crate::agent;
 use crate::chroma::ChromaClient;
+use crate::claude::ClaudeClient;
 use crate::config::Config;
 use crate::obsidian::ObsidianClient;
 use crate::ollama::{Message, OllamaClient};
@@ -21,6 +22,7 @@ pub struct Core {
     ollama: OllamaClient,
     obsidian: ObsidianClient,
     chroma: ChromaClient,
+    claude: ClaudeClient,
     history: Mutex<Vec<Message>>,
     busy: AtomicBool,
 }
@@ -61,6 +63,7 @@ impl Core {
             ollama: OllamaClient::new(config.ollama),
             obsidian: ObsidianClient::new(config.obsidian),
             chroma,
+            claude: ClaudeClient::new(config.claude),
             history: Mutex::new(Vec::new()),
             busy: AtomicBool::new(false),
         }
@@ -79,7 +82,7 @@ impl Core {
         };
 
         let (updated_history, reply) =
-            agent::run_turn(&self.ollama, &self.obsidian, &self.chroma, history).await?;
+            agent::run_turn(&self.ollama, &self.obsidian, &self.chroma, &self.claude, history).await?;
 
         let mut guard = self.history.lock().await;
         *guard = updated_history;

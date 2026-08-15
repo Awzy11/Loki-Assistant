@@ -1,6 +1,8 @@
 use crate::chroma::ChromaClient;
+use crate::claude::ClaudeClient;
 use crate::obsidian::ObsidianClient;
 use crate::ollama::{Message, OllamaClient, ToolDef};
+use crate::permissions::{tier_of, Tier};
 use serde_json::json;
 
 const SYSTEM_PROMPT: &str = r#"You are Loki, the owner's personal agent for his Obsidian vault and daily Personal Scrum system.
@@ -18,6 +20,17 @@ Search discipline matters: after 2-3 tool calls you should generally have enough
 found rather than continuing to search, read more files, or list more directories indefinitely — an open-ended
 question doesn't require exhaustively covering the whole vault before responding. If the first couple of searches
 came up thin, say what you found (even if partial) rather than escalating into a long unbounded search spree.
+
+You also have `escalate_to_claude`, which hands a question to Claude Code running on the owner's own subscription on
+this machine. Use it when a question genuinely needs better reasoning than you can reliably provide — complex
+multi-step logic, nuanced writing, or something you're just not confident about — rather than guessing or hedging.
+Don't reach for it by default; you're capable of most day-to-day requests yourself. Claude has no vault access of
+its own in that call, so give it a self-contained prompt including whatever context you've already gathered.
+
+Some tools return local-only content that must never leave this machine. If you've touched anything local-only
+earlier in the same turn, `escalate_to_claude` will be refused automatically — this is enforced in code, not a
+request you can reason your way around. If that happens, answer from local reasoning and what you've already
+gathered instead of retrying the escalation.
 
 Be direct and concise. When you use a tool, explain briefly what you're doing and why before or after the call,
 the way a competent assistant would narrate their work — don't call tools silently with no explanation.
@@ -90,10 +103,27 @@ fn tool_definitions() -> Vec<ToolDef> {
                 "required": ["query"]
             }),
         ),
+        ToolDef::function(
+            "escalate_to_claude",
+            "Hand a question to Claude Code (the owner's own Pro subscription, running non-interactively on this machine) when it needs better reasoning than you can reliably provide. Pass a complete, self-contained prompt — Claude has no vault access of its own in this call, so include any relevant context you've already gathered.",
+            json!({
+                "type": "object",
+                "properties": {
+                    "prompt": { "type": "string", "description": "A complete, self-contained question or task for Claude, including any relevant context or vault content you've already gathered." }
+                },
+                "required": ["prompt"]
+            }),
+        ),
     ]
 }
 
-async fn execute_tool(obsidian: &ObsidianClient, chroma: &ChromaClient, name: &str, args: &serde_json::Value) -> String {
+async fn execute_tool(
+    obsidian: &ObsidianClient,
+    chroma: &ChromaClient,
+    claude: &ClaudeClient,
+    name: &str,
+    args: &serde_json::Value,
+) -> String {
     let result = match name {
         "list_files_in_vault" => obsidian.list_files(None).await.map(|f| json!(f).to_string()),
         "list_files_in_dir" => {
@@ -123,6 +153,10 @@ async fn execute_tool(obsidian: &ObsidianClient, chroma: &ChromaClient, name: &s
                 .await
                 .map(|results| json!(results).to_string())
         }
+        "escalate_to_claude" => {
+            let prompt = args.get("prompt").and_then(|v| v.as_str()).unwrap_or_default();
+            claude.ask(prompt).await
+        }
         other => return format!("error: unknown tool '{other}'"),
     };
 
@@ -139,6 +173,7 @@ pub async fn run_turn(
     ollama: &OllamaClient,
     obsidian: &ObsidianClient,
     chroma: &ChromaClient,
+    claude: &ClaudeClient,
     mut history: Vec<Message>,
 ) -> anyhow::Result<(Vec<Message>, String)> {
     let tools = tool_definitions();
@@ -147,6 +182,11 @@ pub async fn run_turn(
     if history.first().map(|m| m.role.as_str()) != Some("system") {
         history.insert(0, Message::system(SYSTEM_PROMPT));
     }
+
+    // Names of every Tier::LocalOnly tool called so far this turn (across all rounds, not
+    // just the current one) — see `permissions.rs`. Once non-empty, `escalate_to_claude` is
+    // refused for the rest of the turn, regardless of what the model puts in its prompt.
+    let mut local_only_touched: Vec<String> = Vec::new();
 
     const MAX_TOOL_ROUNDS: usize = 8;
     for round in 0..MAX_TOOL_ROUNDS {
@@ -181,10 +221,31 @@ pub async fn run_turn(
         history.push(reply);
 
         for call in tool_calls {
+            let name = call.function.name.clone();
+
+            // Hard-block escalation if any local-only tool was touched earlier this turn.
+            // Checked before execute_tool runs, so claude.ask() is never even called —
+            // this can't be argued around by what the model puts in the prompt text.
+            if name == "escalate_to_claude" {
+                if let Some(blocker) = local_only_touched.first() {
+                    let msg = format!(
+                        "error: escalation refused — this turn already touched local-only content \
+                         via '{blocker}' (Tier: local-only, per the vault's AI Permission Model). \
+                         That content must not reach a cloud model. Answer using local reasoning \
+                         and what you've already gathered instead."
+                    );
+                    eprintln!("[loki-debug] blocked escalate_to_claude: local_only_touched={local_only_touched:?}");
+                    history.push(Message::tool_result(name, msg));
+                    continue;
+                }
+            } else if tier_of(&name) == Tier::LocalOnly {
+                local_only_touched.push(name.clone());
+            }
+
             eprintln!("[loki-debug] executing tool {} with args {:?}", call.function.name, call.function.arguments);
-            let result = execute_tool(obsidian, chroma, &call.function.name, &call.function.arguments).await;
+            let result = execute_tool(obsidian, chroma, claude, &name, &call.function.arguments).await;
             eprintln!("[loki-debug] tool result: {}", &result[..result.len().min(300)]);
-            history.push(Message::tool_result(call.function.name, result));
+            history.push(Message::tool_result(name, result));
         }
     }
 
