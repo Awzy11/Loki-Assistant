@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
-import { getLlmConfig, saveLlmConfig, type PublicBackend } from "./transport";
+import { isTauri } from "@tauri-apps/api/core";
+import { getLlmConfig, getStoredApiToken, saveLlmConfig, setStoredApiToken, type PublicBackend } from "./transport";
 
 type Vendor = "ollama" | "openai_compatible" | "anthropic";
 
@@ -104,6 +105,49 @@ function BackendForm({ section, label }: { section: "llm" | "embedding"; label: 
   );
 }
 
+/**
+ * Web-only — the standalone `loki-server` deployment guards `/api/config/*` and `/api/v1/*`
+ * behind a bearer token (see `auth.rs`), and the browser has no way to read that token off
+ * disk itself. Paste it once from `~/.config/loki/api_token` on the machine running
+ * `loki-server`; stored in `localStorage`, never sent anywhere except as the Authorization
+ * header on Loki's own API calls. The Tauri desktop app doesn't need this at all — its chat
+ * and Routine Mode commands call `Core` directly over IPC, which is already the trust
+ * boundary auth exists to establish for the HTTP surface (see `transport.ts`'s module doc).
+ */
+function ApiTokenSettings() {
+  const [token, setToken] = useState(() => getStoredApiToken());
+  const [status, setStatus] = useState<string | null>(null);
+
+  function save() {
+    setStoredApiToken(token);
+    setStatus(token.trim() ? "Saved." : "Cleared.");
+  }
+
+  return (
+    <div className="loki-settings-section">
+      <h2>Loki API token</h2>
+      <p className="loki-settings-note">
+        Required for Routine Mode (running /bod, /eod, etc.) and for saving model config from
+        this web deployment. Find it at <code>~/.config/loki/api_token</code> on the machine
+        running <code>loki-server</code>.
+      </p>
+      <label className="loki-settings-field">
+        Token
+        <input
+          type="password"
+          value={token}
+          onChange={(e) => setToken(e.currentTarget.value)}
+          placeholder="paste token here"
+        />
+      </label>
+      <button type="button" onClick={save}>
+        Save token
+      </button>
+      {status && <div className="loki-settings-status">{status}</div>}
+    </div>
+  );
+}
+
 export default function Settings() {
   return (
     <div className="loki-settings">
@@ -112,6 +156,7 @@ export default function Settings() {
         feature (the owner's personal Claude Code subscription) is a separate, non-BYOK feature and
         isn't configured here — it's not selectable as a chat/embedding backend by design.
       </p>
+      {!isTauri() && <ApiTokenSettings />}
       <BackendForm section="llm" label="Chat model" />
       <BackendForm section="embedding" label="Embedding model" />
     </div>

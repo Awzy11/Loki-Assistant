@@ -287,6 +287,14 @@ impl Core {
         });
     }
 
+    /// Whether `session_id` is currently mid-Routine-Mode — used by the `/api/v1/chat`
+    /// handler and the Tauri desktop command to surface a UX signal (so the frontend can show
+    /// "type /exit to leave") without the caller needing to know anything about
+    /// `SessionState`'s internals.
+    pub fn is_in_routine_mode(&self, session_id: &str) -> bool {
+        self.sessions.lock().unwrap().get(session_id).map(|s| s.routine_claude_session.is_some()).unwrap_or(false)
+    }
+
     pub async fn get_history(&self) -> Vec<ChatTurn> {
         self.get_history_in_session(DEFAULT_SESSION).await
     }

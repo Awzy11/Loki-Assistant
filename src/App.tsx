@@ -10,6 +10,7 @@ function App() {
   const [sending, setSending] = useState(false);
   const [elapsedSec, setElapsedSec] = useState(0);
   const [error, setError] = useState<string | null>(null);
+  const [inRoutineMode, setInRoutineMode] = useState(false);
   const bottomRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -41,8 +42,9 @@ function App() {
     setHistory((h) => [...h, { role: "user", content: message }]);
     setSending(true);
     try {
-      const reply = await sendMessage(message);
+      const { reply, inRoutineMode: nowInRoutine } = await sendMessage(message);
       setHistory((h) => [...h, { role: "assistant", content: reply }]);
+      setInRoutineMode(nowInRoutine);
     } catch (e) {
       const raw = String(e);
       const hint =
@@ -84,6 +86,11 @@ function App() {
         <Settings />
       ) : (
         <>
+      {inRoutineMode && (
+        <div className="loki-routine-banner">
+          Routine mode active — talking to Claude Code directly. Type <code>/exit</code> to leave.
+        </div>
+      )}
       <div className="loki-messages">
         {history.length === 0 && (
           <div className="loki-empty">Ask about your vault, your backlog, or today's plan.</div>
@@ -115,7 +122,7 @@ function App() {
           autoFocus
           value={input}
           onChange={(e) => setInput(e.currentTarget.value)}
-          placeholder="Message Loki..."
+          placeholder={inRoutineMode ? "Reply to Claude, or type /exit..." : "Message Loki..."}
           disabled={sending}
         />
         <button type="submit" disabled={sending || !input.trim()}>

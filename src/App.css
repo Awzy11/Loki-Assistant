@@ -193,6 +193,22 @@ body {
   font-size: 0.85rem;
 }
 
+.loki-routine-banner {
+  background: #2a2416;
+  border: 1px solid #6b5a22;
+  color: #e6c76b;
+  border-radius: 6px;
+  padding: 0.5rem 0.75rem;
+  font-size: 0.85rem;
+  margin-bottom: 0.5rem;
+}
+
+.loki-routine-banner code {
+  background: #3a3220;
+  padding: 0.05rem 0.35rem;
+  border-radius: 3px;
+}
+
 .loki-input-row {
   display: flex;
   gap: 0.5rem;

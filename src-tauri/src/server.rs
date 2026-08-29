@@ -67,6 +67,9 @@ struct V1ChatRequest {
 struct V1ChatResponse {
     session_id: String,
     reply: String,
+    /// Lets the frontend show a "you're mid-routine, type /exit to leave" indicator without
+    /// knowing anything about how Routine Mode works internally. See `Core::is_in_routine_mode`.
+    in_routine_mode: bool,
 }
 
 /// Session-scoped chat — unlike legacy `/api/message` (always `DEFAULT_SESSION`), an
@@ -81,7 +84,10 @@ async fn v1_chat(
     // which is the deliberate gate for Routine Mode's real Claude Code session access.
     core.send_message_in_session(&session_id, req.message, true)
         .await
-        .map(|reply| Json(V1ChatResponse { session_id, reply }))
+        .map(|reply| {
+            let in_routine_mode = core.is_in_routine_mode(&session_id);
+            Json(V1ChatResponse { session_id, reply, in_routine_mode })
+        })
         .map_err(|e| {
             let status = match &e {
                 SendMessageError::Busy => StatusCode::CONFLICT,

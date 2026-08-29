@@ -26,6 +26,35 @@ async fn get_history(core: State<'_, Arc<Core>>) -> Result<Vec<ChatTurn>, String
     Ok(core.get_history().await)
 }
 
+#[derive(serde::Serialize)]
+struct SendMessageV1Response {
+    session_id: String,
+    reply: String,
+    in_routine_mode: bool,
+}
+
+/// Desktop-side equivalent of `server::v1_chat` (Routine Mode enabled) — but no bearer-token
+/// auth involved, because Tauri IPC is already the trust boundary that auth exists to
+/// establish for the HTTP surface. Same `Core::send_message_in_session(..., true)` call
+/// either way; this just skips the HTTP/token plumbing that only makes sense across a
+/// network boundary.
+#[tauri::command]
+async fn send_message_v1(
+    session_id: Option<String>,
+    message: String,
+    core: State<'_, Arc<Core>>,
+) -> Result<SendMessageV1Response, String> {
+    let session_id = session_id.unwrap_or_else(|| core.new_session());
+    let reply = core.send_message_in_session(&session_id, message, true).await.map_err(|e| e.to_string())?;
+    let in_routine_mode = core.is_in_routine_mode(&session_id);
+    Ok(SendMessageV1Response { session_id, reply, in_routine_mode })
+}
+
+#[tauri::command]
+async fn get_history_v1(session_id: String, core: State<'_, Arc<Core>>) -> Result<Vec<ChatTurn>, String> {
+    Ok(core.get_history_in_session(&session_id).await)
+}
+
 /// `section` is `"llm"` or `"embedding"`. Reads straight from disk, independent of the
 /// running `Core`/provider instances — see `config_api`'s module doc for why.
 #[tauri::command]
@@ -50,7 +79,14 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .manage(core)
-        .invoke_handler(tauri::generate_handler![send_message, get_history, get_llm_config, save_llm_config])
+        .invoke_handler(tauri::generate_handler![
+            send_message,
+            get_history,
+            send_message_v1,
+            get_history_v1,
+            get_llm_config,
+            save_llm_config
+        ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
 }
