@@ -1,40 +1,70 @@
 use crate::agent;
-use crate::chroma::ChromaClient;
+use crate::agent::tools::{ToolCtx, ToolRegistry};
 use crate::claude::ClaudeClient;
-use crate::config::Config;
+use crate::config::{self, Config};
+use crate::knowledge::{IngestDoc, KnowledgeStore, QueryFilter, SearchResult, SqliteKnowledgeStore};
 use crate::obsidian::ObsidianClient;
-use crate::ollama::{Message, OllamaClient};
-use std::sync::atomic::{AtomicBool, Ordering};
-use tokio::sync::Mutex;
+use crate::providers::{LlmProvider, Message};
+use rand::Rng;
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex as StdMutex};
 
-/// Shared application logic, transport-agnostic. Tauri's IPC commands and the
-/// standalone web server both wrap this in an `Arc` and call the same methods —
-/// one implementation, two front doors, so the desktop app and the web app behave
-/// identically instead of drifting apart.
-///
-/// There is exactly one conversation, globally — no per-session isolation yet.
-/// `busy` exists to make that limitation safe rather than silent: without it, two
-/// overlapping `send_message` calls (e.g. a client that thinks its first request
-/// failed and retries while the server is still actually working on it — this
-/// happened for real 2026-08-07, confirmed via trace logs) would race on the same
-/// `history` and interleave one conversation into two, silently corrupting both.
-pub struct Core {
-    ollama: OllamaClient,
-    obsidian: ObsidianClient,
-    chroma: ChromaClient,
-    claude: ClaudeClient,
-    history: Mutex<Vec<Message>>,
-    busy: AtomicBool,
+/// One conversation's state. `busy` guards against overlapping `send_message` calls on the
+/// *same* session racing on the same history (a client retry landing while the first request
+/// is still in flight — happened for real 2026-08-07). Different sessions never contend with
+/// each other: the outer `Core::sessions` lock is only ever held for the brief synchronous
+/// bookkeeping around a call, never across the actual (slow) `agent::run_turn`.
+struct SessionState {
+    history: Vec<Message>,
+    busy: bool,
+    /// Set while this session is mid-Routine-Mode — a real Claude Code session UUID being
+    /// relayed to via `ClaudeClient::run_routine_turn` (`--resume`). `None` means ordinary
+    /// local-model chat. See `send_message_in_session`'s routine-mode branching.
+    routine_claude_session: Option<String>,
 }
 
-/// Releases the busy flag when dropped — including on early return via `?` or on
-/// task cancellation (e.g. the client disconnects and axum drops the future), not
-/// just on the happy path.
-struct BusyGuard<'a>(&'a AtomicBool);
+/// Loki's one-and-only conversation before Phase 2.5 always used this key — kept as the
+/// default so the existing Tauri/web chat UI (which has no notion of session ids) keeps
+/// working unchanged, addressing the same conversation it always has.
+const DEFAULT_SESSION: &str = "default";
 
-impl Drop for BusyGuard<'_> {
+/// Shared application logic, transport-agnostic. Tauri's IPC commands, the web server, and
+/// (Phase 2.5) the MCP server all wrap this in an `Arc` and call the same methods — one
+/// implementation, multiple front doors, so none of them can drift apart from the others.
+///
+/// `llm`/`knowledge` are trait objects — `Core` no longer knows or cares whether the model
+/// backend is Ollama or a cloud provider (Phase 1), nor whether the knowledge store is the
+/// old query-only Chroma wrapper or the owned SQLite store (Phase 2).
+///
+/// `sessions` (Phase 2.5) replaced a single global `Mutex<Vec<Message>>` + one `busy` flag —
+/// real per-session state, so an external caller (REST API, MCP) can hold its own
+/// conversation without blocking or corrupting the owner's own chat window, or vice versa.
+pub struct Core {
+    llm: Arc<dyn LlmProvider>,
+    knowledge: Arc<dyn KnowledgeStore>,
+    obsidian: ObsidianClient,
+    claude: ClaudeClient,
+    tools: ToolRegistry,
+    sessions: StdMutex<HashMap<String, SessionState>>,
+}
+
+/// Clears a session's busy flag on drop — including on early return via `?` or task
+/// cancellation, not just the happy path. `std::sync::Mutex`, not `tokio::sync::Mutex`, is
+/// deliberate here: it's only ever locked for brief synchronous HashMap bookkeeping, never
+/// held across an `.await`, which is what makes a plain synchronous `Drop` impl safe to use
+/// for cleanup — an async mutex can't be locked from `drop()`.
+struct SessionBusyGuard<'a> {
+    sessions: &'a StdMutex<HashMap<String, SessionState>>,
+    session_id: String,
+}
+
+impl Drop for SessionBusyGuard<'_> {
     fn drop(&mut self) {
-        self.0.store(false, Ordering::SeqCst);
+        if let Ok(mut sessions) = self.sessions.lock() {
+            if let Some(state) = sessions.get_mut(&self.session_id) {
+                state.busy = false;
+            }
+        }
     }
 }
 
@@ -47,56 +77,266 @@ pub struct ChatTurn {
 #[derive(Debug, thiserror::Error)]
 pub enum SendMessageError {
     #[error(
-        "Loki is still working on your previous message. Wait for it to finish before sending \
-         another — there's only one conversation right now, no per-session isolation yet, so \
-         overlapping requests would corrupt each other's history rather than queue politely."
+        "Loki is still working on a previous message in this conversation. Wait for it to \
+         finish before sending another — overlapping requests to the *same* session would \
+         corrupt each other's history rather than queue politely. Other sessions aren't \
+         affected by this."
     )]
     Busy,
     #[error(transparent)]
     Other(#[from] anyhow::Error),
 }
 
+fn new_session_id() -> String {
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+    let suffix: u32 = rand::thread_rng().gen();
+    format!("session-{now}-{suffix:x}")
+}
+
+/// A real RFC 4122 v4 UUID, required by `claude --session-id` ("must be a valid UUID") — not
+/// the same shape as `new_session_id()`, which is Loki's own conversation-key format. Built
+/// from `rand`/`OsRng` (already a dependency, same pattern `auth.rs` uses) rather than adding
+/// a `uuid` crate dependency for one string.
+fn new_claude_session_uuid() -> String {
+    let mut bytes = [0u8; 16];
+    rand::RngCore::fill_bytes(&mut rand::rngs::OsRng, &mut bytes);
+    bytes[6] = (bytes[6] & 0x0f) | 0x40; // version 4
+    bytes[8] = (bytes[8] & 0x3f) | 0x80; // variant 10 (RFC 4122)
+    format!(
+        "{:02x}{:02x}{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}{:02x}{:02x}{:02x}{:02x}",
+        bytes[0],
+        bytes[1],
+        bytes[2],
+        bytes[3],
+        bytes[4],
+        bytes[5],
+        bytes[6],
+        bytes[7],
+        bytes[8],
+        bytes[9],
+        bytes[10],
+        bytes[11],
+        bytes[12],
+        bytes[13],
+        bytes[14],
+        bytes[15]
+    )
+}
+
+/// Exit command for leaving Routine Mode mid-conversation, back to ordinary local-model chat.
+const ROUTINE_EXIT_COMMAND: &str = "/exit";
+
 impl Core {
     pub fn new(config: Config) -> Self {
-        let chroma = ChromaClient::new(config.ollama.clone(), config.chroma);
+        // Build the provider handles first — they only need shared borrows of
+        // config.llm/config.embedding — before partially moving the rest of `config` by value.
+        let llm = crate::providers::factory::build(&config.llm);
+        let embedder = crate::providers::factory::build(config.embedding_backend());
+        let db_path = config::knowledge_db_path().expect("couldn't determine knowledge store path");
+        let knowledge: Arc<dyn KnowledgeStore> = Arc::new(
+            SqliteKnowledgeStore::open(&db_path, embedder, llm.clone())
+                .expect("couldn't open the knowledge store — see the error above"),
+        );
+        let obsidian = ObsidianClient::new(config.obsidian);
+        let claude = ClaudeClient::new(config.claude);
         Self {
-            ollama: OllamaClient::new(config.ollama),
-            obsidian: ObsidianClient::new(config.obsidian),
-            chroma,
-            claude: ClaudeClient::new(config.claude),
-            history: Mutex::new(Vec::new()),
-            busy: AtomicBool::new(false),
+            llm,
+            knowledge,
+            obsidian,
+            claude,
+            tools: ToolRegistry::default_registry(),
+            sessions: StdMutex::new(HashMap::new()),
         }
     }
 
+    /// Generates a fresh session id — used by external callers (REST/MCP) that want a new,
+    /// independent conversation rather than continuing an existing one or sharing
+    /// `DEFAULT_SESSION` with the owner's own chat window.
+    pub fn new_session(&self) -> String {
+        new_session_id()
+    }
+
+    /// Backward-compatible entry point for the existing Tauri/web chat UI, which has no
+    /// concept of sessions — always addresses `DEFAULT_SESSION`, same conversation it always
+    /// has since before Phase 2.5.
+    /// Backward-compatible entry point for the existing Tauri/web chat UI — always
+    /// `allow_routines: false`. Routine Mode (relaying to a real Claude Code session running
+    /// an actual `~/.claude/commands/*.md` file, with genuine vault/MCP tool access) is a
+    /// materially higher-trust surface than ordinary local-model chat, so it's deliberately
+    /// gated to callers that came through bearer-token auth (`/api/v1/chat`) rather than this
+    /// legacy, unauthenticated path — see `send_message_in_session`'s doc comment.
     pub async fn send_message(&self, message: String) -> Result<String, SendMessageError> {
-        if self.busy.swap(true, Ordering::SeqCst) {
-            return Err(SendMessageError::Busy);
-        }
-        let _release = BusyGuard(&self.busy);
+        self.send_message_in_session(DEFAULT_SESSION, message, false).await
+    }
 
-        let history = {
-            let mut guard = self.history.lock().await;
-            guard.push(Message::user(message));
-            guard.clone()
+    /// `allow_routines` gates Routine Mode, not just a default — it's the actual enforcement
+    /// point (not convention, not session-id pattern-matching) for keeping that surface behind
+    /// `/api/v1/chat`'s bearer-token auth. Callers: `send_message` (legacy, always `false`) and
+    /// `server::v1_chat` (always `true`).
+    pub async fn send_message_in_session(
+        &self,
+        session_id: &str,
+        message: String,
+        allow_routines: bool,
+    ) -> Result<String, SendMessageError> {
+        let (history, active_routine_session) = {
+            let mut sessions = self.sessions.lock().unwrap();
+            let state = sessions.entry(session_id.to_string()).or_insert_with(|| SessionState {
+                history: Vec::new(),
+                busy: false,
+                routine_claude_session: None,
+            });
+            if state.busy {
+                return Err(SendMessageError::Busy);
+            }
+            state.busy = true;
+            state.history.push(Message::user(message.clone()));
+            (state.history.clone(), state.routine_claude_session.clone())
         };
+        let _release = SessionBusyGuard { sessions: &self.sessions, session_id: session_id.to_string() };
 
-        let (updated_history, reply) =
-            agent::run_turn(&self.ollama, &self.obsidian, &self.chroma, &self.claude, history).await?;
+        if allow_routines {
+            if let Some(claude_session_id) = active_routine_session {
+                if message.trim().eq_ignore_ascii_case(ROUTINE_EXIT_COMMAND) {
+                    return self.finish_routine_turn(session_id, history, "Exited routine mode — back to normal chat.".to_string(), None, &message).await;
+                }
+                let reply = self.claude.run_routine_turn(&claude_session_id, &message, false).await?;
+                return self.finish_routine_turn(session_id, history, reply, Some(claude_session_id), &message).await;
+            }
 
-        let mut guard = self.history.lock().await;
-        *guard = updated_history;
+            let trigger = message.trim().trim_start_matches('/').to_lowercase();
+            if !trigger.is_empty() {
+                if let Ok(commands) = self.claude.list_available_commands() {
+                    if commands.contains(&trigger) {
+                        let claude_session_id = new_claude_session_uuid();
+                        let reply = self.claude.run_routine_turn(&claude_session_id, &message, true).await?;
+                        return self.finish_routine_turn(session_id, history, reply, Some(claude_session_id), &message).await;
+                    }
+                }
+            }
+        }
+
+        let ctx = ToolCtx { obsidian: &self.obsidian, knowledge: self.knowledge.clone(), claude: &self.claude };
+        let (updated_history, reply) = agent::run_turn(self.llm.as_ref(), &self.tools, &ctx, session_id, history).await?;
+
+        {
+            let mut sessions = self.sessions.lock().unwrap();
+            if let Some(state) = sessions.get_mut(session_id) {
+                state.history = updated_history;
+            }
+        }
+
+        self.log_chat_turn(session_id, "user", &message);
+        self.log_chat_turn(session_id, "assistant", &reply);
 
         Ok(reply)
     }
 
-    pub async fn get_history(&self) -> Vec<ChatTurn> {
-        let guard = self.history.lock().await;
-        guard
-            .iter()
-            .filter(|m| m.role == "user" || m.role == "assistant")
-            .filter(|m| !m.content.is_empty())
-            .map(|m| ChatTurn { role: m.role.clone(), content: m.content.clone() })
-            .collect()
+    /// Shared tail for both Routine Mode branches (continuing, exiting, and starting a
+    /// routine): appends the reply to `history` as an assistant turn, writes the session's
+    /// `routine_claude_session` to `new_routine_session` (`None` on exit, `Some(uuid)` while
+    /// active), persists history, and logs both turns — the same bookkeeping the local-model
+    /// path does at the end of `send_message_in_session`, just without going through
+    /// `agent::run_turn`.
+    async fn finish_routine_turn(
+        &self,
+        session_id: &str,
+        mut history: Vec<Message>,
+        reply: String,
+        new_routine_session: Option<String>,
+        user_message: &str,
+    ) -> Result<String, SendMessageError> {
+        history.push(Message::assistant(reply.clone()));
+        {
+            let mut sessions = self.sessions.lock().unwrap();
+            if let Some(state) = sessions.get_mut(session_id) {
+                state.history = history;
+                state.routine_claude_session = new_routine_session;
+            }
+        }
+        self.log_chat_turn(session_id, "user", user_message);
+        self.log_chat_turn(session_id, "assistant", &reply);
+        Ok(reply)
     }
+
+    /// Write-through chat logging: fire-and-forget, never blocks the reply reaching the
+    /// caller and never fails the turn if it errors — embedding a message is best-effort
+    /// context-retrieval plumbing, not something a slow/unreachable embedding backend should
+    /// be able to break the actual conversation over.
+    fn log_chat_turn(&self, session_id: &str, role: &str, content: &str) {
+        if content.is_empty() {
+            return;
+        }
+        let knowledge = self.knowledge.clone();
+        let session_id = session_id.to_string();
+        let source_id = format!("{session_id}:{role}:{}", now_unix_nanos());
+        let content = content.to_string();
+        let role = role.to_string();
+        tokio::spawn(async move {
+            let doc = IngestDoc {
+                source_type: "chat_message".to_string(),
+                source_id,
+                title: Some(format!("{role} message")),
+                content,
+                tags: Vec::new(),
+                session_id: Some(session_id),
+            };
+            if let Err(e) = knowledge.ingest(doc).await {
+                eprintln!("[loki-debug] chat-turn logging failed (non-fatal, conversation continues): {e}");
+            }
+        });
+    }
+
+    pub async fn get_history(&self) -> Vec<ChatTurn> {
+        self.get_history_in_session(DEFAULT_SESSION).await
+    }
+
+    pub async fn get_history_in_session(&self, session_id: &str) -> Vec<ChatTurn> {
+        let sessions = self.sessions.lock().unwrap();
+        sessions
+            .get(session_id)
+            .map(|s| {
+                s.history
+                    .iter()
+                    .filter(|m| m.role == "user" || m.role == "assistant")
+                    .filter(|m| !m.content.is_empty())
+                    .map(|m| ChatTurn { role: m.role.clone(), content: m.content.clone() })
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    /// Direct knowledge-store query, bypassing the chat loop entirely — the "plug context
+    /// into other things" capability (Phase 2.5): another caller (REST or MCP) asks "what
+    /// does Loki know about X" and gets ranked context back to use in its own prompt, without
+    /// a conversational round-trip or the latency/cost of a full agent turn. Shared by both
+    /// the `/api/v1/query` handler and the `loki_query` MCP tool — one implementation.
+    pub async fn query_knowledge(
+        &self,
+        query: &str,
+        n: u32,
+        session_id: Option<String>,
+    ) -> anyhow::Result<Vec<SearchResult>> {
+        self.knowledge.query(query, n, QueryFilter { source_type: None, session_id }).await
+    }
+
+    /// Lets an external caller push content directly into the knowledge store — the inverse
+    /// of a query, and the inverse direction of Phase 4/5's pull-based PKMS import/connect.
+    /// Shared by `/api/v1/ingest` and the `loki_ingest` MCP tool.
+    pub async fn ingest_external(
+        &self,
+        title: Option<String>,
+        content: String,
+        tags: Vec<String>,
+        session_id: Option<String>,
+    ) -> anyhow::Result<Vec<String>> {
+        let source_id = format!("external:{}", now_unix_nanos());
+        self.knowledge
+            .ingest(IngestDoc { source_type: "external_ingest".to_string(), source_id, title, content, tags, session_id })
+            .await
+    }
+}
+
+fn now_unix_nanos() -> u128 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0)
 }

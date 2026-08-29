@@ -1,0 +1,110 @@
+use super::types::{Message, ToolDef};
+use super::LlmProvider;
+use crate::config::OllamaConfig;
+use async_trait::async_trait;
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Serialize)]
+struct ChatRequest<'a> {
+    model: &'a str,
+    messages: &'a [Message],
+    tools: &'a [ToolDef],
+    stream: bool,
+    /// Keeps the model resident in memory between calls. Ollama's default unload-after-5min
+    /// means every message after a short pause pays a ~45s cold-load penalty (measured against
+    /// qwen3.6:35b-a3b on the workstation, 2026-08-06) — 30m keeps it warm for a normal work session.
+    keep_alive: &'a str,
+    /// `None` lets the model use its own default (extended "thinking" reasoning enabled, for
+    /// the main conversational path — that reasoning is the point there). `Some(false)` is
+    /// used only by `chat_low_effort` (see below): measured against real vault content, a
+    /// thinking-enabled call for a trivial classification task (auto-tagging) took 67s;
+    /// `think: false` on the identical prompt/content took 0.9s with a comparably good
+    /// answer — a real fix for a real bottleneck at bulk-import scale, not a quality
+    /// compromise on the path where reasoning quality actually matters.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    think: Option<bool>,
+}
+
+#[derive(Debug, Deserialize)]
+struct ChatResponse {
+    message: Message,
+}
+
+#[derive(Debug, serde::Serialize)]
+struct EmbedRequest<'a> {
+    model: &'a str,
+    input: &'a str,
+}
+
+#[derive(Debug, Deserialize)]
+struct EmbedResponse {
+    embeddings: Vec<Vec<f32>>,
+}
+
+pub struct OllamaClient {
+    http: reqwest::Client,
+    config: OllamaConfig,
+}
+
+impl OllamaClient {
+    pub fn new(config: OllamaConfig) -> Self {
+        Self { http: reqwest::Client::new(), config }
+    }
+
+    async fn chat_impl(&self, messages: &[Message], tools: &[ToolDef], think: Option<bool>) -> anyhow::Result<Message> {
+        let url = format!("{}/api/chat", self.config.base_url());
+        let req = ChatRequest { model: &self.config.model, messages, tools, stream: false, keep_alive: "30m", think };
+
+        let resp = self.http.post(&url).json(&req).send().await?;
+        if !resp.status().is_success() {
+            let status = resp.status();
+            let body = resp.text().await.unwrap_or_default();
+            anyhow::bail!("Ollama returned {status}: {body}");
+        }
+        let parsed: ChatResponse = resp.json().await?;
+        Ok(parsed.message)
+    }
+}
+
+#[async_trait]
+impl LlmProvider for OllamaClient {
+    /// Sends the conversation + available tools to the model, returns its reply
+    /// (which may itself contain tool_calls the agent loop needs to execute).
+    async fn chat(&self, messages: &[Message], tools: &[ToolDef]) -> anyhow::Result<Message> {
+        self.chat_impl(messages, tools, None).await
+    }
+
+    /// See the `think` field's doc comment on `ChatRequest` — this is the 67s-vs-0.9s fix,
+    /// used by low-stakes classification-shaped calls (today: `knowledge::tags::auto_tag`)
+    /// rather than the main conversational path.
+    async fn chat_low_effort(&self, messages: &[Message]) -> anyhow::Result<Message> {
+        self.chat_impl(messages, &[], Some(false)).await
+    }
+
+    /// Ollama runs locally — never sends data off this machine.
+    fn is_cloud(&self) -> bool {
+        false
+    }
+
+    fn name(&self) -> &str {
+        "ollama"
+    }
+
+    /// Uses whatever model this `OllamaClient` was configured with — for the `[embedding]`
+    /// section that's a real embedding model (e.g. `nomic-embed-text`), a separate config
+    /// instance from whatever chat model `[llm]` points at, even though both are "ollama".
+    async fn embed(&self, text: &str) -> anyhow::Result<Vec<f32>> {
+        let url = format!("{}/api/embed", self.config.base_url());
+        let resp = self
+            .http
+            .post(&url)
+            .json(&EmbedRequest { model: &self.config.model, input: text })
+            .send()
+            .await?;
+        if !resp.status().is_success() {
+            anyhow::bail!("embed failed: {}", resp.status());
+        }
+        let parsed: EmbedResponse = resp.json().await?;
+        parsed.embeddings.into_iter().next().ok_or_else(|| anyhow::anyhow!("embed returned no vectors"))
+    }
+}

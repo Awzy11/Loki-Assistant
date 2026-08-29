@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState } from "react";
 import { sendMessage, getHistory, type Turn } from "./transport";
+import Settings from "./Settings";
 import "./App.css";
 
 function App() {
+  const [view, setView] = useState<"chat" | "settings">("chat");
   const [history, setHistory] = useState<Turn[]>([]);
   const [input, setInput] = useState("");
   const [sending, setSending] = useState(false);
@@ -56,10 +58,32 @@ function App() {
   return (
     <main className="loki-shell">
       <header className="loki-header">
-        <h1>Loki</h1>
-        <span className="loki-subtitle">v0 — local, via qwen3.6:35b-a3b on the workstation</span>
+        <div className="loki-header-row">
+          <h1>Loki</h1>
+          <nav className="loki-nav">
+            <button
+              type="button"
+              className={view === "chat" ? "loki-nav-active" : ""}
+              onClick={() => setView("chat")}
+            >
+              Chat
+            </button>
+            <button
+              type="button"
+              className={view === "settings" ? "loki-nav-active" : ""}
+              onClick={() => setView("settings")}
+            >
+              Settings
+            </button>
+          </nav>
+        </div>
+        <span className="loki-subtitle">v0 — BYOK model layer, local-first by default</span>
       </header>
 
+      {view === "settings" ? (
+        <Settings />
+      ) : (
+        <>
       <div className="loki-messages">
         {history.length === 0 && (
           <div className="loki-empty">Ask about your vault, your backlog, or today's plan.</div>
@@ -98,6 +122,8 @@ function App() {
           Send
         </button>
       </form>
+        </>
+      )}
     </main>
   );
 }

@@ -1,15 +1,51 @@
 use crate::config::ClaudeConfig;
+use std::collections::HashSet;
 use std::time::Duration;
 use tokio::process::Command;
 use tokio::time::timeout;
 
-/// Escalates a single self-contained question to Claude Code, run non-interactively via
-/// `claude -p`. Authenticates with whatever login session already exists on this machine
-/// (the owner's own Claude Pro/Max account, via `claude /login`) — no API key involved, billed
-/// under the subscription exactly like any other Claude Code session. This is the only
-/// practical way to reach Claude from Loki's Rust core: the Claude Agent SDK that actually
-/// carries subscription billing only ships as a Python/TypeScript library, so shelling out
-/// to the CLI is the bridge rather than a second language runtime embedded in the app.
+/// The exact set of tools a headless Routine Mode session is allowed to call, scoped to
+/// Tier 0 (ambient read) and Tier 1 (free write) per the vault's CLAUDE.md AI Permission
+/// Model — never Tier 2/3 tools like `obsidian_delete_file`. Enumerated explicitly rather
+/// than wildcarded (`mcp__obsidian__*` would also grant delete) so a Tier change in
+/// CLAUDE.md requires a deliberate, visible edit here too, not silent drift. `ToolSearch`
+/// is included because the weather tool is deferred and BOD/EOD-style routines load it via
+/// `ToolSearch` before first use (see `~/.claude/commands/bod.md`).
+///
+/// This list may need extending as more routines get exercised through Routine Mode — if a
+/// routine needs a tool not on this list, it fails closed (blocked) rather than silently
+/// reaching for something outside Tier 0/1. That's the intended behavior, not a bug to
+/// work around by widening the list reflexively.
+const TIER01_ALLOWED_TOOLS: &[&str] = &[
+    "ToolSearch",
+    "mcp__obsidian__obsidian_list_files_in_vault",
+    "mcp__obsidian__obsidian_list_files_in_dir",
+    "mcp__obsidian__obsidian_get_file_contents",
+    "mcp__obsidian__obsidian_batch_get_file_contents",
+    "mcp__obsidian__obsidian_simple_search",
+    "mcp__obsidian__obsidian_complex_search",
+    "mcp__obsidian__obsidian_get_periodic_note",
+    "mcp__obsidian__obsidian_get_recent_periodic_notes",
+    "mcp__obsidian__obsidian_get_recent_changes",
+    "mcp__obsidian__obsidian_append_content",
+    "mcp__obsidian__obsidian_patch_content",
+    "mcp__openweather__weather",
+];
+
+/// Bridges Loki to the owner's own Claude Code subscription via the CLI, non-interactively.
+/// Authenticates with whatever login session already exists on this machine (the owner's own
+/// Claude Pro/Max account, via `claude /login`) — no API key involved, billed under the
+/// subscription exactly like any other Claude Code session. This is the only practical way
+/// to reach Claude from Loki's Rust core: the Claude Agent SDK that actually carries
+/// subscription billing only ships as a Python/TypeScript library, so shelling out to the
+/// CLI is the bridge rather than a second language runtime embedded in the app.
+///
+/// Two distinct call shapes:
+/// - `ask()` — one-shot, no vault access, no session. "Answer this one hard question."
+/// - `run_routine_turn()` — Routine Mode: a resumable, multi-turn session with real vault/MCP
+///   tool access (scoped to `TIER01_ALLOWED_TOOLS`), running an actual `~/.claude/commands/`
+///   file end to end. See `core.rs`'s `send_message_in_session` for the relay logic that
+///   decides which one a given message uses.
 pub struct ClaudeClient {
     config: ClaudeConfig,
 }
@@ -19,24 +55,18 @@ impl ClaudeClient {
         Self { config }
     }
 
-    /// Runs one headless Claude Code turn on `prompt` and returns its final text answer.
-    /// The subprocess has no vault access of its own — the caller must pass along whatever
-    /// context Loki's local model has already gathered, so Claude reasons over it directly
-    /// rather than re-discovering it. Keeps this a pure "smarter reasoning for one question"
-    /// bridge instead of a second, harder-to-audit vault-editing surface.
-    pub async fn ask(&self, prompt: &str) -> anyhow::Result<String> {
-        if prompt.trim().is_empty() {
-            anyhow::bail!("escalate_to_claude called with an empty prompt");
+    /// Spawns `claude` with `args`, optionally in `cwd`, and returns trimmed stdout. Shared
+    /// by `ask()` and `run_routine_turn()` — the only things that differ between them are the
+    /// arguments and whether a working directory is set, not the process/timeout/error
+    /// handling around the call.
+    async fn spawn_and_capture(&self, args: &[String], cwd: Option<&str>) -> anyhow::Result<String> {
+        let mut cmd = Command::new(&self.config.binary_path);
+        cmd.args(args);
+        if let Some(dir) = cwd {
+            cmd.current_dir(dir);
         }
 
-        let run = Command::new(&self.config.binary_path)
-            .arg("-p")
-            .arg(prompt)
-            .arg("--output-format")
-            .arg("text")
-            .output();
-
-        let output = timeout(Duration::from_secs(self.config.timeout_secs), run)
+        let output = timeout(Duration::from_secs(self.config.timeout_secs), cmd.output())
             .await
             .map_err(|_| {
                 anyhow::anyhow!("claude CLI timed out after {}s", self.config.timeout_secs)
@@ -59,5 +89,81 @@ impl ClaudeClient {
             anyhow::bail!("claude CLI returned no output");
         }
         Ok(text)
+    }
+
+    /// Runs one headless Claude Code turn on `prompt` and returns its final text answer.
+    /// The subprocess has no vault access of its own — the caller must pass along whatever
+    /// context Loki's local model has already gathered, so Claude reasons over it directly
+    /// rather than re-discovering it. Keeps this a pure "smarter reasoning for one question"
+    /// bridge instead of a second, harder-to-audit vault-editing surface.
+    pub async fn ask(&self, prompt: &str) -> anyhow::Result<String> {
+        if prompt.trim().is_empty() {
+            anyhow::bail!("escalate_to_claude called with an empty prompt");
+        }
+        let args = vec!["-p".to_string(), prompt.to_string(), "--output-format".to_string(), "text".to_string()];
+        self.spawn_and_capture(&args, None).await
+    }
+
+    /// The set of routine names Loki will recognize as a Routine Mode trigger — the file
+    /// stems under `~/.claude/commands/` (e.g. `bod`, `eod`, `bow`). Deliberately reads the
+    /// real directory rather than hardcoding a list, so a new command the owner adds there works
+    /// immediately with no Loki code change.
+    pub fn list_available_commands(&self) -> anyhow::Result<HashSet<String>> {
+        let dir = dirs::home_dir()
+            .ok_or_else(|| anyhow::anyhow!("couldn't determine home directory"))?
+            .join(".claude")
+            .join("commands");
+        let mut names = HashSet::new();
+        for entry in std::fs::read_dir(&dir)
+            .map_err(|e| anyhow::anyhow!("couldn't read {}: {e}", dir.display()))?
+        {
+            let entry = entry?;
+            let path = entry.path();
+            if path.extension().and_then(|e| e.to_str()) == Some("md") {
+                if let Some(stem) = path.file_stem().and_then(|s| s.to_str()) {
+                    names.insert(stem.to_lowercase());
+                }
+            }
+        }
+        Ok(names)
+    }
+
+    /// Runs one turn of a Routine Mode session — a real, resumable Claude Code conversation
+    /// running an actual `~/.claude/commands/<name>.md` file, with scoped vault/MCP tool
+    /// access (`TIER01_ALLOWED_TOOLS`). `is_new_session` picks `--session-id` (start) vs.
+    /// `--resume` (continue) for `claude_session_id`; every reply on the same Loki
+    /// conversation while Routine Mode is active should reuse the same id and pass `false`.
+    ///
+    /// Requires `config.routine_working_dir` — errors clearly if unset rather than running
+    /// with an unpredictable cwd, since CLAUDE.md/command-file/MCP-config resolution depends
+    /// on it (see the field's doc comment in `config.rs`).
+    pub async fn run_routine_turn(
+        &self,
+        claude_session_id: &str,
+        message: &str,
+        is_new_session: bool,
+    ) -> anyhow::Result<String> {
+        let working_dir = self.config.routine_working_dir.as_deref().ok_or_else(|| {
+            anyhow::anyhow!(
+                "Routine Mode requires claude.routine_working_dir to be set in config.toml — \
+                 point it at the vault-aware CLAUDE.md project directory (e.g. the directory \
+                 containing ~/.claude/commands' matching project CLAUDE.md), so command files \
+                 and MCP config resolve the same way they do in an interactive session."
+            )
+        })?;
+
+        let mut args = vec!["-p".to_string(), message.to_string(), "--output-format".to_string(), "text".to_string()];
+        if is_new_session {
+            args.push("--session-id".to_string());
+        } else {
+            args.push("--resume".to_string());
+        }
+        args.push(claude_session_id.to_string());
+        args.push("--permission-mode".to_string());
+        args.push("acceptEdits".to_string());
+        args.push("--allowedTools".to_string());
+        args.push(TIER01_ALLOWED_TOOLS.join(" "));
+
+        self.spawn_and_capture(&args, Some(working_dir)).await
     }
 }

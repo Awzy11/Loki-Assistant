@@ -1,5 +1,43 @@
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
+
+/// A swappable chat/embedding backend, tagged by `vendor` in TOML (`"ollama"` |
+/// `"openai_compatible"` | `"anthropic"`). The same shape backs both the `[llm]` (chat) and
+/// `[embedding]` sections — they don't have to be the same vendor (e.g. a cloud chat model
+/// paired with local embeddings).
+///
+/// Not on this list, deliberately: the owner's personal Claude Code CLI subscription
+/// (`crate::claude::ClaudeClient`). That's a separate, non-BYOK escalation feature — see its
+/// own doc comment and `providers::LlmProvider`'s.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(tag = "vendor", rename_all = "snake_case")]
+pub enum LlmBackend {
+    Ollama { host: String, port: u16, model: String },
+    OpenaiCompatible {
+        base_url: String,
+        /// Plaintext here is fine for the hand-edited bootstrap path; omit it and save
+        /// through the Settings UI/API instead to store it encrypted (see `crate::secrets`
+        /// and `crate::config_api`).
+        #[serde(default)]
+        api_key: Option<String>,
+        model: String,
+    },
+    Anthropic {
+        #[serde(default)]
+        api_key: Option<String>,
+        model: String,
+    },
+}
+
+impl LlmBackend {
+    pub fn vendor(&self) -> &'static str {
+        match self {
+            LlmBackend::Ollama { .. } => "ollama",
+            LlmBackend::OpenaiCompatible { .. } => "openai_compatible",
+            LlmBackend::Anthropic { .. } => "anthropic",
+        }
+    }
+}
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct OllamaConfig {
@@ -16,24 +54,29 @@ pub struct ObsidianConfig {
 }
 
 #[derive(Debug, Clone, Deserialize)]
-pub struct ChromaConfig {
-    pub host: String,
-    pub port: u16,
-    pub collection_id: String,
-    pub embed_model: String,
-}
-
-#[derive(Debug, Clone, Deserialize)]
 pub struct ClaudeConfig {
     #[serde(default = "default_claude_binary")]
     pub binary_path: String,
     #[serde(default = "default_claude_timeout_secs")]
     pub timeout_secs: u64,
+    /// Working directory for Routine Mode's headless `claude` sessions specifically — the
+    /// vault-aware CLAUDE.md project directory (e.g. `/home/user/Desktop`), so command
+    /// files, CLAUDE.md, and the vault's MCP config resolve exactly as they do in an
+    /// interactive session. No default on purpose: `escalate_to_claude` deliberately stays
+    /// cwd-agnostic (it's a vault-context-free "answer one question" bridge), but Routine
+    /// Mode needs this set correctly or it's silently running with the wrong context — see
+    /// `ClaudeClient::run_routine_turn`, which errors clearly if this is `None`.
+    #[serde(default)]
+    pub routine_working_dir: Option<String>,
 }
 
 impl Default for ClaudeConfig {
     fn default() -> Self {
-        Self { binary_path: default_claude_binary(), timeout_secs: default_claude_timeout_secs() }
+        Self {
+            binary_path: default_claude_binary(),
+            timeout_secs: default_claude_timeout_secs(),
+            routine_working_dir: None,
+        }
     }
 }
 
@@ -47,13 +90,24 @@ fn default_claude_timeout_secs() -> u64 {
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct Config {
-    pub ollama: OllamaConfig,
+    pub llm: LlmBackend,
+    /// Defaults to `llm` if omitted — most setups don't need a different backend for
+    /// embeddings than for chat. Ollama users typically DO want this set explicitly
+    /// (a real embedding model like `nomic-embed-text`, not the chat model) — see
+    /// `config.example.toml`.
+    #[serde(default)]
+    pub embedding: Option<LlmBackend>,
     pub obsidian: ObsidianConfig,
-    pub chroma: ChromaConfig,
     /// Optional — an existing config.toml with no [claude] section still loads fine and
     /// falls back to `claude` on PATH with a 120s timeout.
     #[serde(default)]
     pub claude: ClaudeConfig,
+}
+
+impl Config {
+    pub fn embedding_backend(&self) -> &LlmBackend {
+        self.embedding.as_ref().unwrap_or(&self.llm)
+    }
 }
 
 impl OllamaConfig {
@@ -68,20 +122,39 @@ impl ObsidianConfig {
     }
 }
 
-impl ChromaConfig {
-    /// Base URL through the tenant/database path — matches Chroma's v2 API shape,
-    /// same as the reference vault-search-mcp implementation on loki-host.
-    pub fn base_url(&self) -> String {
-        format!(
-            "http://{}:{}/api/v2/tenants/default_tenant/databases/default_database",
-            self.host, self.port
-        )
-    }
+pub(crate) fn config_dir() -> anyhow::Result<PathBuf> {
+    let dir = dirs::config_dir().ok_or_else(|| anyhow::anyhow!("no config dir found for this OS"))?.join("loki");
+    std::fs::create_dir_all(&dir)?;
+    Ok(dir)
 }
 
 fn config_path() -> anyhow::Result<PathBuf> {
-    let dir = dirs::config_dir().ok_or_else(|| anyhow::anyhow!("no config dir found for this OS"))?;
-    Ok(dir.join("loki").join("config.toml"))
+    Ok(config_dir()?.join("config.toml"))
+}
+
+pub(crate) fn secrets_path() -> anyhow::Result<PathBuf> {
+    Ok(config_dir()?.join("llm.secrets.toml"))
+}
+
+/// The owned knowledge store's SQLite file — data, not config, so it lives under the OS data
+/// dir rather than alongside `config.toml`/`llm.secrets.toml`.
+pub fn knowledge_db_path() -> anyhow::Result<PathBuf> {
+    let dir = dirs::data_dir().ok_or_else(|| anyhow::anyhow!("no data dir found for this OS"))?.join("loki");
+    std::fs::create_dir_all(&dir)?;
+    Ok(dir.join("knowledge.db"))
+}
+
+#[derive(Debug, Default, Deserialize)]
+struct LlmSecrets {
+    #[serde(default)]
+    llm: Option<SecretApiKey>,
+    #[serde(default)]
+    embedding: Option<SecretApiKey>,
+}
+
+#[derive(Debug, Deserialize)]
+struct SecretApiKey {
+    api_key: String, // ciphertext
 }
 
 pub fn load() -> anyhow::Result<Config> {
@@ -92,6 +165,32 @@ pub fn load() -> anyhow::Result<Config> {
             path.display()
         )
     })?;
-    let config: Config = toml::from_str(&raw)?;
+    let mut config: Config = toml::from_str(&raw)?;
+
+    // If a backend needs an api_key but config.toml didn't have one inline (the Settings
+    // UI/API save path, not the hand-edited bootstrap path), fill it in from the encrypted
+    // secrets file written by `config_api::save_backend`.
+    if let Ok(secrets_raw) = std::fs::read_to_string(secrets_path()?) {
+        let secrets: LlmSecrets = toml::from_str(&secrets_raw).unwrap_or_default();
+        if let Some(s) = secrets.llm {
+            fill_in_api_key(&mut config.llm, &s.api_key)?;
+        }
+        if let (Some(embedding), Some(s)) = (config.embedding.as_mut(), secrets.embedding) {
+            fill_in_api_key(embedding, &s.api_key)?;
+        }
+    }
+
     Ok(config)
+}
+
+fn fill_in_api_key(backend: &mut LlmBackend, ciphertext: &str) -> anyhow::Result<()> {
+    let slot = match backend {
+        LlmBackend::OpenaiCompatible { api_key, .. } => api_key,
+        LlmBackend::Anthropic { api_key, .. } => api_key,
+        LlmBackend::Ollama { .. } => return Ok(()), // no api_key concept for this vendor
+    };
+    if slot.is_none() {
+        *slot = Some(crate::secrets::decrypt(ciphertext)?);
+    }
+    Ok(())
 }

@@ -2,54 +2,139 @@
 
 A local-first agent harness for the owner's Obsidian vault and Personal Scrum system — the desktop-first slice of a larger "commercialize agentic AI for non-technical users" product vision (see `Long-Term Vision.md` → Projects/Creative Work in the vault itself).
 
-**v0 status:** a working thin client, available as both a desktop app and a standalone web app — same frontend, same Rust core, two front doors. Chat with a local model (via Ollama on the workstation) that can read, search, and append to the vault. No delete capability yet — deliberately not wired up. Not yet doing any of the actual Personal Scrum skill logic (BOD/EOD/BOW/EOW/bom/boq/etc.) — that's the next slice, once this foundation is proven.
+**Status:** v0 shipped as a working thin client (desktop app + standalone web app, same frontend/Rust core, two front doors — now three, see below). Now mid-migration to the v1 three-layer architecture — see `/home/user/.claude/plans/build-a-plan-first-happy-karp.md` for the full plan. **Phases 0 through 3 are code-complete** (trait-based core refactor, BYOK model layer, owned knowledge store, external API/integration layer, vault migration). **The vault importer has not been run against the real vault yet** — that's a deliberate stop: importing the owner's actual life-management system is a real action worth his own call, ideally against a copy first (see "Vault import" below). Phase 4 (PKMS import) and Phase 5 (PKMS live-connect) are still ahead and need the owner to name a concrete second system to target before there's anything specific to build.
 
 ## Architecture
 
 - **`src-tauri/`** — Rust core. Nothing that matters is Tauri-specific:
-  - `ollama.rs` — client for Ollama's `/api/chat`, including tool-calling
-  - `obsidian.rs` — client for the Obsidian Local REST API (same plugin/API Claude Code uses against this vault)
-  - `chroma.rs` — client for the vault's Chroma semantic-search index (same collection the `vault-search` MCP server on `loki-host` already queries for Hermes — see `/home/user/vault-search-mcp/server.py` for the reference implementation this was ported from)
-  - `claude.rs` — escalation path to Claude Code, shelled out to non-interactively (`claude -p`) for one question at a time. See "Escalating to Claude" below.
-  - `permissions.rs` — tool tiering (Ambient / FreeWrite / ConfirmRequired / LocalOnly), mirroring the vault's CLAUDE.md AI Permission Model. See "Permission tiers" below.
-  - `agent.rs` — the tool-calling loop: system prompt, tool definitions, execute-and-loop-until-final-answer
-  - `config.rs` — loads `~/.config/loki/config.toml` (never committed — see Setup below)
-  - `core.rs` — `Core`, the transport-agnostic shared state (Ollama client + Obsidian client + conversation history). Both front doors below wrap this in an `Arc` and call the same two methods — one implementation, not two that can drift apart.
-  - `lib.rs` — the **desktop front door**: Tauri commands (`send_message`, `get_history`) that call `Core` directly, in-process, over Tauri's IPC.
-  - `server.rs` + `bin/server.rs` — the **web front door**: an axum HTTP server (`loki-server` binary) exposing `POST /api/message` and `GET /api/history`, plus serving the built frontend (`dist/`) as static files with an SPA fallback. A genuine standalone deployment — one binary + one `dist/` folder, run it anywhere on the network.
-- **`src/`** — React frontend, used unchanged by both front doors. `transport.ts` picks the right transport at runtime via Tauri's `isTauri()` check — `invoke()` inside the desktop app, `fetch()` against `/api/*` everywhere else. Everything above that file (the actual UI) doesn't know or care which one it's using.
+  - `providers/` — the swappable **model layer** (Phase 1). `LlmProvider` trait (`chat`, `is_cloud`, `name`, `embed`); `ollama.rs`, `openai_compatible.rs` (covers OpenAI + any wire-compatible endpoint), `anthropic.rs` (Anthropic's Messages API — genuinely different tool-calling wire format from OpenAI's) each implement it. `factory.rs` builds a provider from `config::LlmBackend`. `types.rs` holds the provider-agnostic `Message`/`ToolCall`/`ToolDef` vocabulary every provider adapts to/from.
+  - `knowledge/` — the swappable **knowledge/context store** (Phase 2). `KnowledgeStore` trait (`query`/`ingest`/`delete`); `sqlite_store.rs` is the real, owned implementation — one SQLite file (`~/.local/share/loki/knowledge.db`) holding both relational metadata and vector search (via the `sqlite-vec` `vec0` virtual table, no external Chroma server). `chunking.rs` (fixed-size + overlap, Muninn's pattern) and `tags.rs` (best-effort LLM auto-tagging) are its two helpers.
+  - `obsidian.rs` — client for the Obsidian Local REST API (same plugin/API Claude Code uses against this vault). Still the only way Loki reads/writes the vault — Phase 3 is what teaches the knowledge store to actually hold vault content, not this file changing.
+  - `claude.rs` — bridge to the owner's own Claude Code subscription, shelled out non-interactively. Two shapes: `ask()` (one question, no vault access — "Escalating to Claude" below) and `run_routine_turn()` (a resumable, multi-turn session with real scoped vault/MCP access, running an actual `~/.claude/commands/*.md` file — "Routine Mode" below). Deliberately **not** a `LlmProvider` impl — see "BYOK model layer" below for why that separation is structural, not just a convention.
+  - `secrets.rs` — ChaCha20-Poly1305 encryption at rest for BYOK API keys saved through the Settings UI (`~/.config/loki/secret.key`, `0600`). The hand-edited `config.toml` bootstrap path stays plaintext, same as it always was for the Obsidian key.
+  - `config.rs` / `config_api.rs` — `config.rs` loads `~/.config/loki/config.toml`; `config_api.rs` backs the Settings UI's read/write of `[llm]`/`[embedding]`, encrypting API keys into a separate `llm.secrets.toml` rather than the plaintext bootstrap file.
+  - `permissions.rs` — the `Tier` enum (Ambient / FreeWrite / ConfirmRequired / LocalOnly), mirroring the vault's CLAUDE.md AI Permission Model. See "Permission tiers" below.
+  - `agent/mod.rs` — the tool-calling loop, now provider- and store-agnostic (`&dyn LlmProvider`, not a concrete Ollama client). Also owns the context-budget logic (Phase 2): only the most recent messages go to the model verbatim, older content is replaced by a retrieved-and-labeled summary from the knowledge store.
+  - `agent/tools.rs` — the `Tool` trait + `ToolRegistry` (Phase 0). Adding a tool is one `impl Tool` + one registry line, not the three-file hand-edit v0 required. Fail-closed by construction: a tool name the registry doesn't recognize defaults to `Tier::LocalOnly`.
+  - `core.rs` — `Core`, the transport-agnostic shared state. Holds `Arc<dyn LlmProvider>` and `Arc<dyn KnowledgeStore>` rather than concrete clients. Also does write-through chat logging: every user/assistant turn gets embedded into the knowledge store via a fire-and-forget `tokio::spawn`, never blocking the reply.
+  - `lib.rs` — the **desktop front door**: Tauri commands (`send_message`, `get_history`, `get_llm_config`, `save_llm_config`) that call `Core`/`config_api` directly, in-process, over Tauri's IPC.
+  - `server.rs` + `bin/server.rs` — the **web front door**: an axum HTTP server (`loki-server` binary) exposing the legacy `POST /api/message`/`GET /api/history` (unauthenticated, same as v0) plus the Phase 2.5 authenticated surface: `GET|POST /api/config/:section` and the versioned `/api/v1/chat|query|ingest|history`. Also serves the built frontend (`dist/`) as static files with an SPA fallback.
+  - `mcp_server.rs` + `bin/mcp_server.rs` — the **MCP front door** (Phase 2.5): `loki-mcp`, a stdio MCP server (via the `rmcp` SDK) exposing `loki_chat`/`loki_query`/`loki_ingest` as MCP tools, for Claude Code, n8n, or any other MCP client — the same pattern as every other MCP server in the owner's stack. Calls the exact same `Core` methods the REST `/api/v1/*` handlers do.
+  - `auth.rs` — bearer-token middleware for the routes added since Phase 1 (`/api/config/*`, `/api/v1/*`). A single shared token, auto-generated at `~/.config/loki/api_token` (`0600`) on first use. Legacy `/api/message`/`/api/history` stay unauthenticated — no token plumbing was added to the existing desktop/web chat UI.
+- **`src/`** — React frontend. `transport.ts` picks the right transport at runtime via Tauri's `isTauri()` check. `App.tsx` now has a Chat/Settings nav toggle; `Settings.tsx` is the new BYOK provider config screen (vendor dropdown, conditional fields, masked API key).
 
-## Why local-first (Ollama/workstation), not Claude API
+## BYOK model layer (Phase 1)
 
-Deliberate choice, made 2026-08-06: the sovereignty story matters more than v0 polish. Real tradeoff worth remembering — local open-weight models are meaningfully weaker than Claude at complex, multi-step tool orchestration. The agent loop and system prompt are written with that honestly in mind: keep tasks simple and let the model say when something's beyond it, rather than pretending it has Claude-level reliability.
+Any LLM, local or cloud, configured per-section in `config.toml`'s `[llm]` (chat) and `[embedding]` (defaults to `[llm]` if omitted) — see `config.example.toml` for all three vendor shapes. Switching providers is a config change + restart, no hot-swap yet.
 
-**Target model:** `qwen3.6:35b-a3b` on `gpu-box` (the workstation AI Workstation 300, reachable via Tailscale). Confirmed working with native tool-calling as of 2026-08-06. One real perf note: Ollama unloads idle models after 5 minutes by default — a cold reload measured at ~46s against this model. The client sets `keep_alive: "30m"` on every request to avoid paying that penalty mid-conversation.
+**`crate::claude::ClaudeClient` is structurally excluded from this system, not just conventionally kept separate.** It doesn't implement `LlmProvider` and never appears in the `LlmBackend` config enum — a compile-time guarantee that the owner's personal Claude Code subscription shell-out can never be selected as a BYOK provider, even by accident. `providers::anthropic::AnthropicClient` is the real BYOK path to Claude models — a genuine HTTP client against Anthropic's Messages API using the user's own API key, a completely different code path and auth model from `claude.rs`.
+
+**The local-only guard generalizes with BYOK.** Phase 0's guard only blocked the `escalate_to_claude` tool call from firing after local-only content was touched. Once the *primary chat model itself* can be cloud-backed, that's not enough — `agent::run_turn` now also refuses to send the next `llm.chat()` call if any `LocalOnly`-tiered tool fired earlier in the turn and the configured provider `is_cloud()`. Unlike the escalation case, there's no separate local fallback here (the cloud model *is* the daily driver), so the turn stops and says why instead of silently forwarding local-only content off-machine.
+
+## Owned knowledge store (Phase 2)
+
+One SQLite file (`~/.local/share/loki/knowledge.db`), `sqlite-vec`'s `vec0` virtual table for embeddings, a `knowledge_items` table for metadata — no external Chroma server, no second embedded engine. Same schema handles both vault notes and chat messages (`source_type` distinguishes them), which is the actual generalization relative to the two reference implementations this was designed against (Muninn: notes-shaped only, no chat; `vault-search-mcp`: thinner still, no tags/timestamps at all).
+
+**Write-through chat logging.** Every `send_message` reply triggers two `ingest()` calls (user message, assistant reply) via `tokio::spawn` — fire-and-forget, logged on failure, never blocking the reply or crashing the turn if the embedding backend is unreachable.
+
+**Context-budget management.** `agent::run_turn` no longer sends the full conversation history to the model every round. The most recent 12 messages go verbatim; anything older is replaced by up to 5 retrieved, labeled excerpts from the knowledge store, scoped to the current (single, for now) session. Simple first cut, not re-ranked or tuned — the point was proving the mechanism, not optimizing it yet.
+
+**Known limitation:** the vector table's dimension is fixed at first ingest (`vec0(embedding float[N])`) and recorded in a `knowledge_meta` row. Switching `[embedding]` to a model with a different output dimension after that point is a clear ingest error, not silent corruption — delete `knowledge.db` and re-ingest if you change embedding models.
+
+**Vault content isn't in here yet** — that's Phase 3's job (a dedicated importer walking the vault via the existing `ObsidianClient`). Until then, `semantic_search_vault` queries a knowledge store that only contains chat history, not vault notes — a real, expected gap between Phase 2 and Phase 3, not a bug.
+
+## External API / MCP (Phase 2.5)
+
+Loki can now be a thing other apps and agents plug into, not just a standalone chat client — Core gained real per-session state (`sessions: HashMap<SessionId, SessionState>`, replacing the old single global conversation) specifically so external callers don't share or block the owner's own chat window.
+
+**REST**, behind bearer-token auth (`Authorization: Bearer <token>`, token at `~/.config/loki/api_token`):
+- `POST /api/v1/chat` — `{session_id?, message}` → `{session_id, reply}`. Omit `session_id` to start a new conversation.
+- `POST /api/v1/query` — `{query, n?, session_id?}` → ranked knowledge-store results, no chat loop involved.
+- `POST /api/v1/ingest` — `{title?, content, tags?, session_id?}` → push content directly into the knowledge store.
+- `GET /api/v1/history?session_id=...`
+
+**MCP** (`loki-mcp` binary, stdio transport): `loki_chat`, `loki_query`, `loki_ingest` — same semantics as the REST routes, same underlying `Core` methods. Register it as an MCP server the way any other stdio MCP server gets registered (e.g. wrapped by `mcp-proxy` to match the rest of `~/.docker/mcp/config.yaml`, or directly in a Claude Code MCP config pointing at the built `loki-mcp` binary).
+
+**Known gap, called out honestly rather than quietly left in**: `/api/config/*` predates this auth layer (added in Phase 1) and was flagged then as riskier than the pre-existing routes since a write there redirects Loki's model traffic/API key. It's retrofitted behind the same bearer-token middleware now.
+
+## Vault import (Phase 3)
+
+`knowledge::import::vault::import_vault` walks the whole vault via the existing
+`ObsidianClient` (no second vault-reading path) and ingests every note as
+`source_type: "vault_note"`, idempotent by path — frontmatter tags (both `tags: [a, b]` and
+block-list `tags:\n  - a` forms) and a title are extracted rather than discarded, fixing
+`vault-search-mcp`'s documented gap. `99 - Archive/` **is included**, not skipped (an earlier
+version matched vault-search-mcp's own convention of excluding it, but archived notes are
+still real knowledge — closed-out projects, completed backlog items — worth being able to
+search, not something to silently drop just because the vault's own workflow moved it out of
+active status). Writes still go through the real vault files — Obsidian stays the source of
+truth for note *content*; only read/search now goes through the owned knowledge store.
+
+**Validated against a real copy of the vault, 2026-08-24**: 615 notes (excluding the archive,
+before the include-archive change above) then all 1035 with the archive included, 0 failures
+either way, ~7 minutes for the smaller run. Two real bugs were found and fixed in the
+process, not just exercised: auto-tagging via the full reasoning model took 67s/note on real
+content (fixed with a `think: false` fast path used only for tagging, not the main
+conversational chat); and `ObsidianClient` never percent-encoded path segments, so filenames
+containing `;` broke URL construction client-side before the request was even sent (fixed
+with a proper per-segment `encode_path` helper — this would have hit the real Obsidian REST
+API identically, not a mock-server artifact).
+
+**Not wired up to run automatically anywhere** — no CLI flag, no startup hook, nothing calls
+it yet. That's deliberate: running it is a real action against the owner's actual vault, not a
+build step. **Recommended first run: against a copy of the vault, not the live one**, per the
+migration plan's own verification step — spot-check note count roughly matches file count,
+a known query (the README's own past example — "what have I written about my relationship
+with Alex") returns results, and a note with a known tag is actually findable by it (wasn't
+possible before this phase).
+
+**Incremental re-sync, working today without running the importer at all**: `agent::tools`'s
+`ReadFile` and `AppendContent` tools re-ingest whatever note they touch, fire-and-forget, via
+`vault_import::ingest_note_content`. `AppendContent` re-fetches the note's full content first
+(the tool's own `content` arg is only the appended fragment, not the whole note — ingesting
+just that would silently drop everything ingested before it). This means notes Loki actually
+reads or edits become searchable over time even before a full import ever runs — genuinely
+useful on its own, not just a consolation prize while Phase 3's importer sits unexecuted.
 
 ## Escalating to Claude
 
-Local-first doesn't mean local-only. Loki has one escape hatch: `escalate_to_claude`, a tool the local model can call when a question needs better reasoning than it can reliably provide. It shells out to `claude -p "<prompt>"` — Claude Code's non-interactive mode — authenticated with whatever `claude` login session already exists on the machine running Loki. That's the owner's own Claude Pro/Max subscription; usage is billed the same as any other Claude Code session, no separate API key.
+Local-first doesn't mean local-only. Loki has one escape hatch: `escalate_to_claude`, a tool the model can call when a question needs better reasoning than it can reliably provide. It shells out to `claude -p "<prompt>"` — Claude Code's non-interactive mode — authenticated with whatever `claude` login session already exists on the machine running Loki. That's the owner's own Claude Pro/Max subscription; usage is billed the same as any other Claude Code session, no separate API key.
 
-This is personal-use only, by design — the escalation path assumes the machine's `claude` login belongs to whoever's running Loki. It is **not** a BYOK story for other users; if Loki is ever handed to anyone else, their path to Claude would be a separate, standard API-key integration (their own `ANTHROPIC_API_KEY`), not this one.
+This is personal-use only, by design — the escalation path assumes the machine's `claude` login belongs to whoever's running Loki. It is **not** a BYOK story for other users; if Loki is ever handed to anyone else, their path to Claude is the real Anthropic BYOK provider (`providers/anthropic.rs`), not this one.
 
-Mechanically: the Claude Agent SDK — the library that actually carries subscription billing — only ships for Python and TypeScript, and Loki's core is Rust. Shelling out to the CLI (`src-tauri/src/claude.rs`) sidesteps that without a second language runtime or a sidecar service. The escalated call gets **no vault access of its own** — the local model is instructed to pass along whatever context it's already gathered, so Claude reasons over that directly rather than re-discovering it. Configurable via an optional `[claude]` section in `config.toml` (binary path, timeout) — omit it entirely and it defaults to `claude` on `PATH` with a 120s timeout.
+Mechanically: the Claude Agent SDK — the library that actually carries subscription billing — only ships for Python and TypeScript, and Loki's core is Rust. Shelling out to the CLI (`src-tauri/src/claude.rs`) sidesteps that without a second language runtime or a sidecar service. The escalated call gets **no vault access of its own** — the model is instructed to pass along whatever context it's already gathered, so Claude reasons over that directly rather than re-discovering it. Configurable via an optional `[claude]` section in `config.toml` (binary path, timeout) — omit it entirely and it defaults to `claude` on `PATH` with a 120s timeout.
 
-The `claude -p "..." --output-format text` invocation itself is confirmed working (2026-08-15) — clean plain-text output, no extra formatting to parse around. **Not yet validated through Loki itself**, though: needs `claude` installed and logged in on whichever machine actually runs `loki-server` / the desktop app (may not be the machine this was written on), and a real conversation where the local model reaches for `escalate_to_claude` at the right moments — not too eagerly, not too reluctantly.
+**Not yet validated through Loki itself**: needs `claude` installed and logged in on whichever machine actually runs `loki-server` / the desktop app, and a real conversation where the model reaches for `escalate_to_claude` at the right moments.
+
+## Routine Mode
+
+the owner's periodic Personal Scrum routines (`/bod`, `/eod`, `/bow`, `/eow`, `/bom`, `/boq`, `/journal`, `/haid`, etc.) already exist as real Claude Code commands (`~/.claude/commands/*.md`) — rich, multi-turn workflows needing real back-and-forth (BOD alone asks for morning weight/SAVERS/capacity, MIT confirmation, and Focus Window placement decisions across separate steps), a weather MCP tool Loki doesn't have, and precise vault-patch conventions. `escalate_to_claude`'s one-shot, no-vault-access shape can't run these — so rather than reimplementing each routine against the local model, Loki **relays**: it hands the whole conversation to a real, resumable Claude Code CLI session running the actual command file, unmodified. This works uniformly for every command in `~/.claude/commands/`, with zero per-routine porting.
+
+**Mechanics.** `ClaudeClient::run_routine_turn` spawns `claude -p "<message>" --session-id <uuid>` (starting) or `--resume <uuid>` (continuing), with `.current_dir(routine_working_dir)` so `CLAUDE.md`, command files, and MCP config resolve exactly as they do interactively. `Core::send_message_in_session` does the actual branching (see its doc comments): if a session isn't in Routine Mode and the message matches a name from `claude.list_available_commands()` (the real `~/.claude/commands/` directory, not a hardcoded list), it starts one; while active, every message on that session relays to the same Claude session until `/exit`; otherwise it's ordinary local-model chat, unchanged.
+
+**Tool-call permissions**, not to be confused with conversational interactivity: the headless session runs with `--allowedTools` scoped to an explicit `TIER01_ALLOWED_TOOLS` list in `claude.rs` (Obsidian MCP read/search/append/patch + weather + `ToolSearch`) — Tier 0/1 only, per the vault's CLAUDE.md AI Permission Model, enumerated rather than wildcarded so it can't accidentally cover Tier 2 (`obsidian_delete_file`). A routine that ever needs something outside that list blocks rather than silently getting it, matching this codebase's fail-closed philosophy (`permissions.rs`). This has nothing to do with the routine's actual Q&A back-and-forth — that's the whole point of the `--resume` relay, and works exactly as it would in an interactive terminal regardless of the tool-call allowlist.
+
+**Deliberately gated to bearer-token auth.** Routine Mode is a materially higher-trust surface than ordinary chat (real Claude Code session, real vault/MCP access), so it's reachable only through `/api/v1/chat` (`allow_routines: true`) — never the legacy unauthenticated `/api/message` the desktop/web chat UI uses today (`allow_routines: false`), enforced as an explicit parameter on `send_message_in_session`, not by convention. `loki-mcp`'s `loki_chat` also stays `false` for now — a reasonable candidate to extend later, deliberately not assumed.
+
+**Known gap**: the actual desktop/web chat UI (`transport.ts`) has no session_id concept and only calls the unauthenticated legacy endpoint — so Routine Mode is real and testable via `/api/v1/chat` + the bearer token today, but not yet reachable from the app itself. Wiring the frontend (token entry, session-aware chat state) is separate, real work, not yet started.
+
+Requires `claude.routine_working_dir` in `config.toml` — see `config.example.toml`. Errors clearly (not silently wrong-context) if unset when a routine is invoked.
 
 ### Permission tiers
 
-Some future tools will return content that must never leave this machine — mirrors the vault's own CLAUDE.md AI Permission Model (Tier 3, "Local Only"): things like raw Firefly III transaction data, Gmail body content, or raw biometrics, once those get wired into Loki as tools. `permissions.rs` tags every registered tool with a tier (`Ambient`, `FreeWrite`, `ConfirmRequired`, `LocalOnly`); `agent::run_turn` tracks which `LocalOnly` tools were touched anywhere in the current turn and hard-refuses `escalate_to_claude` for the rest of that turn if any were — **before** `claude.rs` is ever called, so nothing local-only can leak via what the model chooses to put in the escalation prompt. This is enforced in code, not requested via the system prompt (the local model is explicitly not reliable enough to police that itself).
+Mirrors the vault's own CLAUDE.md AI Permission Model (Tier 3, "Local Only"): things like raw Firefly III transaction data, Gmail body content, or raw biometrics, once those get wired into Loki as tools. Every registered `Tool` (`agent/tools.rs`) declares its own `tier()`; `ToolRegistry::tier_of` is the single source of truth at runtime, falling back to `Tier::LocalOnly` for any name it doesn't recognize — fail-closed, tested (`permissions::tests`).
 
-Currently inert in practice — every tool Loki has today (vault reads, `append_content`) is `Ambient` or `FreeWrite`, so nothing is blocked yet. It's built ahead of need: a new tool that touches genuinely sensitive data just needs one line in `permissions.rs`'s `tier_of()` match. Unrecognized tool names default to `LocalOnly` (fail closed) rather than `Ambient`, so forgetting to classify a new tool blocks escalation instead of silently leaking it.
+`agent::run_turn` tracks which `LocalOnly` tools were touched anywhere in the current turn and hard-refuses `escalate_to_claude` — and, as of Phase 1, any cloud-backed primary chat call — for the rest of that turn if any were. Enforced in code, checked before the call is ever made, not requested via the system prompt.
 
-## Semantic search (Chroma)
+## Semantic search
 
-Two search tools, deliberately different: `simple_search` is exact keyword matching (via Obsidian's own search). `semantic_search_vault` is meaning-based — embeds the query with `nomic-embed-text` (same Ollama instance as the chat model) and queries the vault's existing Chroma index, the same one the `vault-search` MCP server already serves to Hermes. The system prompt tells the model when to prefer each. Validated end-to-end 2026-08-07: confirmed via trace logging that the model correctly picks `semantic_search_vault` for conceptual queries ("what have I written about my relationship with Alex") and grounds its answer in real, relevant journal content — not just plausible-sounding output.
+Two search tools: `simple_search` is exact keyword matching (via Obsidian's own search API). `semantic_search_vault` is meaning-based, querying the owned knowledge store (see above) — currently chat-history-only until Phase 3 populates it with vault content too.
 
 ## Setup
 
 ```bash
 cp config.example.toml ~/.config/loki/config.toml
-# edit in your real Obsidian API key (same one used in ~/.docker/mcp/config.yaml)
+# edit in your real values — see config.example.toml for all three [llm] vendor shapes
 
 npm install
 ```
@@ -60,7 +145,7 @@ npm install
 npm run tauri dev
 ```
 
-Requires Rust (`rustup`) and, on Linux, `libwebkit2gtk-4.1-dev` + friends (see Tauri's Linux prerequisites) — both already installed on the Pi 500+ as of 2026-08-06.
+Requires Rust (`rustup`) and, on Linux, `libwebkit2gtk-4.1-dev` + friends (see Tauri's Linux prerequisites).
 
 ### Web app (standalone deployment)
 
@@ -70,17 +155,22 @@ cargo build --release --bin loki-server    # from src-tauri/
 LOKI_PORT=8420 ./target/release/loki-server  # run from the project root, or set LOKI_STATIC_DIR
 ```
 
-Then visit `http://<host>:8420/` from any browser on the network (or over Tailscale). Env vars: `LOKI_BIND` (default `0.0.0.0`), `LOKI_PORT` (default `8420`), `LOKI_STATIC_DIR` (default `dist`, relative to CWD). CORS is wide open (`Any`) — fine for a personal LAN/Tailscale deployment, not meant for a public-facing one yet.
-
-Validated end-to-end 2026-08-06: real tool-calling round trip through the HTTP API, confirmed via server-side trace logging (`agent.rs` currently has `eprintln!` tracing left in intentionally — genuinely useful for a v0 this young, not just debug noise to strip later without thought).
+Then visit `http://<host>:8420/` from any browser on the network (or over Tailscale). Env vars: `LOKI_BIND` (default `0.0.0.0`), `LOKI_PORT` (default `8420`), `LOKI_STATIC_DIR` (default `dist`, relative to CWD). CORS is wide open (`Any`) — fine for a personal LAN/Tailscale deployment, explicitly not meant for a public-facing one yet. `/api/config/*` and `/api/v1/*` require a bearer token (`~/.config/loki/api_token`, see "External API / MCP" above); the legacy `/api/message`/`/api/history` routes the existing chat UI uses stay unauthenticated, same trust model as v0.
 
 ## Known gaps / next slices
 
+- **The vault importer hasn't been run yet** (see "Vault import" above) — `semantic_search_vault` only has whatever the incremental re-sync has picked up (notes Loki has actually read/edited since Phase 3 landed) until the owner runs it, ideally against a copy first.
+- **Phase 4 (PKMS import) / Phase 5 (PKMS live-connect)** — not started, and can't really be scoped further without the owner naming a concrete second system to target (the plan is deliberately narrow here — "whatever the owner's actual next system is," not speculative universal import machinery).
+- **Phase 2.5's REST/MCP surface is untested against a live client** — compiles clean, unit-tested where logic is pure (session busy-guard behavior isn't covered by a test yet), but nobody has actually pointed a real MCP client or a `curl`/token round trip at it. Worth doing before relying on it.
+- The single-shared-token auth model doesn't scale past "the owner's own integrations" — fine for now, would need real per-caller tokens for anything wider.
 - No delete capability (by design, for now — `ObsidianClient::delete_file` exists but isn't registered as an agent tool)
-- No `patch_content` (targeted heading/frontmatter edits) — only whole-file append, which is the lower-risk operation to start with
-- No confirmation-gating UI yet for anything above Tier 1 (append) — needs building before delete or any Tier 2-equivalent capability gets wired in, mirroring the vault's own AI Permission Model
+- No `patch_content` (targeted heading/frontmatter edits) — only whole-file append
+- No confirmation-gating UI yet for anything above Tier 1 (append) — needs building before delete or any Tier 2-equivalent capability gets wired in
 - No streaming — replies land all at once after the full tool-calling loop completes
-- No conversation persistence across app restarts — history lives in memory only
-- The actual Personal Scrum skill logic (BOD/EOD/BOW/EOW/bom/boq/journal/backlog-triage/etc.) isn't ported yet — this version is a general vault-chat client, not yet a Claude Code replacement
-- `escalate_to_claude` (2026-08-15) is untested against a real `claude` login — needs a live run to confirm the CLI invocation, output parsing, and that the local model actually reaches for it at the right moments (not too eagerly, not too reluctantly)
-- Permission tiers (2026-08-15) have no `LocalOnly` tool to actually test the block against yet — the enforcement path (`agent::run_turn` refusing `escalate_to_claude`) hasn't been exercised end-to-end, only reasoned through and compiled
+- No conversation persistence across app restarts — the `history: Vec<Message>` `Core` returns/displays lives in memory only (separate from the knowledge store's own persistent chat logging, which is durable — the *display* history isn't yet)
+- **Routine Mode is built but not yet exercised end-to-end** — compiles, but needs a live run confirming `/bod` actually starts a real BOD conversation, `--resume` genuinely continues it (not restarting), `/exit` returns to local-model chat, and the legacy unauthenticated endpoint genuinely can't trigger it.
+- **Routine Mode has no frontend yet** — testable via `/api/v1/chat` + the bearer token (curl or any authenticated client), not from the desktop/web app itself. Wiring `transport.ts` to the authenticated, session-aware endpoint is the next real piece of work if this is meant to be the owner's actual daily-use interface.
+- `TIER01_ALLOWED_TOOLS` (in `claude.rs`) was enumerated from CLAUDE.md's documented Tier 0/1 Obsidian/weather tools, not verified against every routine's actual needs live — a routine that reaches for something outside that list will block; expect to extend the list as more commands get exercised through Routine Mode.
+- `escalate_to_claude` is untested against a real `claude` login — needs a live run to confirm the CLI invocation, output parsing, and that the model actually reaches for it at the right moments
+- BYOK providers (`openai_compatible.rs`, `anthropic.rs`) are untested against real endpoints/keys — compiled and unit-testable-in-isolation only; the actual scenario matrix (real Ollama unchanged, real OpenAI-compatible round trip, real Anthropic round trip, the cloud-guard safety scenario) needs the owner's live infra to run
+- No MCP resources/prompts exposed, only tools — `ServerHandler`'s other capabilities (resources, prompts, completions) are all still the `rmcp` defaults (unimplemented/empty), which is fine for the three tools Loki exposes today but worth knowing if a future MCP client expects more

@@ -1,27 +1,54 @@
 # Copy this to ~/.config/loki/config.toml and fill in real values.
 # The real config.toml is gitignored — never commit it.
 
-[ollama]
+# Chat model backend. vendor = "ollama" | "openai_compatible" | "anthropic".
+[llm]
+vendor = "ollama"
 host = "gpu-box"       # Tailscale hostname or IP of the workstation AI Workstation 300
 port = 11434
 model = "qwen3.6:35b-a3b"
+
+# Cloud backends instead of the [llm] block above — pick one:
+#
+# [llm]
+# vendor = "openai_compatible"
+# base_url = "https://api.openai.com/v1"   # or any OpenAI-wire-compatible endpoint (vLLM, LM Studio, ...)
+# api_key = "sk-..."                        # omit to load from the encrypted secrets store instead (Settings UI)
+# model = "gpt-4o"
+#
+# [llm]
+# vendor = "anthropic"
+# api_key = "sk-ant-..."                    # a real Anthropic API key — NOT the same thing as [claude] below
+# model = "claude-sonnet-4-5"
+
+# Embedding backend — usually still Ollama even when [llm] is a cloud vendor, since Anthropic
+# has no embeddings API and a real embedding model (not a chat model) is what you want here.
+# Omit this whole section to reuse [llm] for embeddings too.
+[embedding]
+vendor = "ollama"
+host = "gpu-box"
+port = 11434
+model = "nomic-embed-text"
 
 [obsidian]
 host = "192.168.50.153"  # Pi 5 vault server, LAN IP (or Tailscale IP if remote)
 port = 27123
 api_key = "REPLACE_ME"
 
-[chroma]
-# Same Chroma instance the "vault-search" MCP server (for Hermes) already queries —
-# see /home/user/vault-search-mcp/server.py on loki-host for the reference implementation.
-host = "192.168.50.153"  # Pi 5, same host as Obsidian — Chroma runs alongside it
-port = 8010
-collection_id = "bcf05e40-8719-424b-8886-ede139f3956a"
-embed_model = "nomic-embed-text"  # served by the same Ollama instance as [ollama] above
-
-# Optional — omit this whole section to use the defaults (claude on PATH, 120s timeout).
-# Escalation runs `claude -p` non-interactively, authenticated with whatever `claude` login
-# session already exists on this machine (the owner's own Pro/Max subscription) — no API key.
+# Optional — omit this whole section to use the defaults (claude on PATH, 120s timeout, no
+# Routine Mode). Both escalate_to_claude and Routine Mode run `claude -p` non-interactively,
+# authenticated with whatever `claude` login session already exists on this machine (the owner's
+# own Pro/Max subscription) — no API key. This is NOT one of the [llm]/[embedding] BYOK
+# backends above and is never selectable there — see providers::LlmProvider's doc comment for
+# why they're kept structurally separate.
 # [claude]
 # binary_path = "claude"
 # timeout_secs = 120
+#
+# Required for Routine Mode (running /bod, /eod, etc. — see README "Routine Mode") — not
+# needed for plain escalate_to_claude, which is deliberately vault-context-free. Must point
+# at the directory containing the vault-aware CLAUDE.md project and ~/.claude/commands'
+# matching setup, on THIS machine (wherever loki-server/the desktop app actually runs) — so
+# command files, CLAUDE.md, and MCP config resolve exactly as they do in an interactive
+# `claude` session. Routine Mode errors clearly if this is unset rather than guessing.
+# routine_working_dir = "/home/user/Desktop"

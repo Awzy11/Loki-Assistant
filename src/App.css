@@ -27,10 +27,107 @@ body {
   border-bottom: 1px solid #26262e;
 }
 
+.loki-header-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
 .loki-header h1 {
   margin: 0;
   font-size: 1.3rem;
   letter-spacing: 0.02em;
+}
+
+.loki-nav {
+  display: flex;
+  gap: 0.4rem;
+}
+
+.loki-nav button {
+  padding: 0.3rem 0.7rem;
+  border-radius: 6px;
+  border: 1px solid #33333d;
+  background: transparent;
+  color: #a3a3ad;
+  font-size: 0.8rem;
+  cursor: pointer;
+}
+
+.loki-nav button.loki-nav-active {
+  background: #1f2028;
+  color: #e6e6ea;
+  border-color: #4a6fd6;
+}
+
+.loki-settings {
+  flex: 1;
+  overflow-y: auto;
+  padding: 1rem 0 2rem;
+  display: flex;
+  flex-direction: column;
+  gap: 1.5rem;
+}
+
+.loki-settings-note {
+  font-size: 0.8rem;
+  color: #7a7a86;
+  margin: 0;
+}
+
+.loki-settings-section {
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+  padding: 1rem;
+  border: 1px solid #26262e;
+  border-radius: 10px;
+  background: #1c1d24;
+}
+
+.loki-settings-section h2 {
+  margin: 0;
+  font-size: 1rem;
+}
+
+.loki-settings-field {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  font-size: 0.8rem;
+  color: #a3a3ad;
+}
+
+.loki-settings-field input,
+.loki-settings-field select {
+  padding: 0.5rem 0.6rem;
+  border-radius: 6px;
+  border: 1px solid #33333d;
+  background: #14151a;
+  color: #e6e6ea;
+  font-size: 0.9rem;
+}
+
+.loki-settings-hint {
+  font-weight: 400;
+  opacity: 0.7;
+  font-size: 0.75rem;
+}
+
+.loki-settings-section button {
+  align-self: flex-start;
+  padding: 0.4rem 1rem;
+  border-radius: 8px;
+  border: none;
+  background: #4a6fd6;
+  color: white;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.loki-settings-status {
+  font-size: 0.8rem;
+  color: #8fd694;
 }
 
 .loki-subtitle {
