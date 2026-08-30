@@ -1,4 +1,6 @@
 import { useEffect, useRef, useState } from "react";
+import ReactMarkdown from "react-markdown";
+import remarkGfm from "remark-gfm";
 import { sendMessage, getHistory, type Turn } from "./transport";
 import Settings from "./Settings";
 import "./App.css";
@@ -111,7 +113,9 @@ function App() {
         {history.map((turn, i) => (
           <div key={i} className={`loki-turn loki-turn-${turn.role}`}>
             <div className="loki-turn-role">{turn.role === "user" ? "You" : "Loki"}</div>
-            <div className="loki-turn-content">{turn.content}</div>
+            <div className="loki-turn-content">
+              <ReactMarkdown remarkPlugins={[remarkGfm]}>{turn.content}</ReactMarkdown>
+            </div>
           </div>
         ))}
         {sending && (
