@@ -16,28 +16,6 @@ use std::sync::Arc;
 use tower_http::cors::{Any, CorsLayer};
 use tower_http::services::{ServeDir, ServeFile};
 
-#[derive(Deserialize)]
-struct SendMessageRequest {
-    message: String,
-}
-
-async fn send_message(
-    State(core): State<Arc<Core>>,
-    Json(req): Json<SendMessageRequest>,
-) -> Result<Json<String>, (StatusCode, String)> {
-    core.send_message(req.message).await.map(Json).map_err(|e| {
-        let status = match &e {
-            SendMessageError::Busy => StatusCode::CONFLICT,
-            SendMessageError::Other(_) => StatusCode::INTERNAL_SERVER_ERROR,
-        };
-        (status, e.to_string())
-    })
-}
-
-async fn get_history(State(core): State<Arc<Core>>) -> impl IntoResponse {
-    Json(core.get_history().await)
-}
-
 /// `section` is `"llm"` or `"embedding"`. Reads/writes `config.toml` + the encrypted
 /// secrets file directly, independent of `core` — a save here takes effect on Loki's next
 /// restart, not live.
@@ -162,28 +140,25 @@ async fn v1_history(State(core): State<Arc<Core>>, Query(params): Query<HashMap<
 /// app — served at `/`, with unmatched routes falling back to `index.html` so
 /// this is a genuine standalone deployment, not just an API.
 ///
-/// Two trust levels: legacy `/api/message`/`/api/history` (unauthenticated, same as v0 —
-/// the existing desktop/web chat UI calls these with no token plumbing) and everything else
-/// added since Phase 1 (`/api/config/*`, `/api/v1/*`), which sits behind bearer-token auth
-/// — see `auth.rs`. `/api/config/*` predates this middleware (added in Phase 1) and was
-/// flagged then as riskier than the legacy routes; it's retrofitted here rather than left
-/// exposed.
+/// Every route sits behind bearer-token auth (`auth.rs`) — `/api/config/*`, `/api/v1/*`.
+/// There used to also be an unauthenticated legacy `/api/message`/`/api/history` pair (v0,
+/// predating sessions and Routine Mode), justified at the time by "the chat UI has no token
+/// plumbing to call anything else with." That stopped being true once the frontend migrated
+/// to the session-scoped v1 path — the UI does have token plumbing now, it just doesn't call
+/// the legacy routes — but the routes themselves stayed open with no remaining justification:
+/// full local-model chat, real vault reads/writes, unauthenticated, reachable by anything on
+/// the LAN/Tailscale. Removed entirely (2026-08-30) rather than patched, since nothing legit
+/// depends on them anymore — see `core.rs`'s `new_session` doc comment for the fuller story.
 pub fn router(core: Arc<Core>, static_dir: Option<PathBuf>) -> Router {
-    let legacy = Router::new()
-        .route("/api/message", post(send_message))
-        .route("/api/history", get(get_history))
-        .with_state(core.clone());
-
-    let authenticated = Router::new()
+    let api = Router::new()
         .route("/api/config/{section}", get(get_llm_config).post(save_llm_config))
         .route("/api/v1/chat", post(v1_chat))
         .route("/api/v1/query", post(v1_query))
         .route("/api/v1/ingest", post(v1_ingest))
         .route("/api/v1/history", get(v1_history))
         .route_layer(middleware::from_fn(crate::auth::require_bearer_token))
-        .with_state(core);
-
-    let api = legacy.merge(authenticated).layer(CorsLayer::new().allow_origin(Any).allow_methods(Any).allow_headers(Any));
+        .with_state(core)
+        .layer(CorsLayer::new().allow_origin(Any).allow_methods(Any).allow_headers(Any));
 
     match static_dir {
         Some(dir) => {

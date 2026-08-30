@@ -36,11 +36,6 @@ struct SessionState {
     routine_name: Option<String>,
 }
 
-/// Loki's one-and-only conversation before Phase 2.5 always used this key — kept as the
-/// default so the existing Tauri/web chat UI (which has no notion of session ids) keeps
-/// working unchanged, addressing the same conversation it always has.
-const DEFAULT_SESSION: &str = "default";
-
 /// Shared application logic, transport-agnostic. Tauri's IPC commands, the web server, and
 /// (Phase 2.5) the MCP server all wrap this in an `Arc` and call the same methods — one
 /// implementation, multiple front doors, so none of them can drift apart from the others.
@@ -166,30 +161,24 @@ impl Core {
         }
     }
 
-    /// Generates a fresh session id — used by external callers (REST/MCP) that want a new,
-    /// independent conversation rather than continuing an existing one or sharing
-    /// `DEFAULT_SESSION` with the owner's own chat window.
+    /// Generates a fresh session id — used by every caller (Tauri, web, REST/MCP) that wants
+    /// a new, independent conversation. There's no shared default session anymore — see the
+    /// removed `Core::send_message`/`Core::get_history` and their matching legacy HTTP routes
+    /// (`/api/message`/`/api/history`) and Tauri commands, deleted once the frontend finished
+    /// migrating to the session-scoped, bearer-token-authenticated v1 path and nothing called
+    /// the unauthenticated legacy path anymore — it had stopped being a real "no token
+    /// plumbing exists yet" tradeoff and become unnecessary open attack surface (full chat +
+    /// real vault reads/writes, unauthenticated, reachable by anything on the LAN/Tailscale).
     pub fn new_session(&self) -> String {
         new_session_id()
     }
 
-    /// Backward-compatible entry point for the existing Tauri/web chat UI, which has no
-    /// concept of sessions — always addresses `DEFAULT_SESSION`, same conversation it always
-    /// has since before Phase 2.5.
-    /// Backward-compatible entry point for the existing Tauri/web chat UI — always
-    /// `allow_routines: false`. Routine Mode (relaying to a real Claude Code session running
-    /// an actual `~/.claude/commands/*.md` file, with genuine vault/MCP tool access) is a
-    /// materially higher-trust surface than ordinary local-model chat, so it's deliberately
-    /// gated to callers that came through bearer-token auth (`/api/v1/chat`) rather than this
-    /// legacy, unauthenticated path — see `send_message_in_session`'s doc comment.
-    pub async fn send_message(&self, message: String) -> Result<String, SendMessageError> {
-        self.send_message_in_session(DEFAULT_SESSION, message, false).await
-    }
-
     /// `allow_routines` gates Routine Mode, not just a default — it's the actual enforcement
     /// point (not convention, not session-id pattern-matching) for keeping that surface behind
-    /// `/api/v1/chat`'s bearer-token auth. Callers: `send_message` (legacy, always `false`) and
-    /// `server::v1_chat` (always `true`).
+    /// `/api/v1/chat`'s bearer-token auth. Callers: `server::v1_chat` (always `true`),
+    /// `mcp_server`'s `loki_chat` (always `false` — see its own comment for why) and the
+    /// Tauri `send_message_v1` command (always `true` — IPC is its own trust boundary, no
+    /// token needed there).
     pub async fn send_message_in_session(
         &self,
         session_id: &str,
@@ -321,10 +310,6 @@ impl Core {
     /// `SessionState`'s internals.
     pub fn is_in_routine_mode(&self, session_id: &str) -> bool {
         self.sessions.lock().unwrap().get(session_id).map(|s| s.routine_claude_session.is_some()).unwrap_or(false)
-    }
-
-    pub async fn get_history(&self) -> Vec<ChatTurn> {
-        self.get_history_in_session(DEFAULT_SESSION).await
     }
 
     pub async fn get_history_in_session(&self, session_id: &str) -> Vec<ChatTurn> {
