@@ -52,8 +52,8 @@ wording of something that got summarized, say so and ask the owner rather than g
 /// which is always true now that Phase 2 exists, so this is currently a fixed concat rather
 /// than a real template — deliberately not over-built ahead of Phase 3/4/5 actually adding
 /// more describable sources (imported/connected PKMS content).
-fn system_prompt() -> String {
-    format!("{SYSTEM_PROMPT_BASE}{KNOWLEDGE_STORE_NOTE}")
+fn system_prompt(local_context: &str) -> String {
+    format!("{SYSTEM_PROMPT_BASE}{KNOWLEDGE_STORE_NOTE}{local_context}")
 }
 
 /// How many of the most recent raw messages (after the system prompt) get sent to the model
@@ -118,12 +118,13 @@ pub async fn run_turn(
     ctx: &ToolCtx<'_>,
     session_id: &str,
     mut history: Vec<Message>,
+    local_context: &str,
 ) -> anyhow::Result<(Vec<Message>, String)> {
     let tools = registry.definitions();
 
     // Ensure the system prompt is present exactly once, at the front.
     if history.first().map(|m| m.role.as_str()) != Some("system") {
-        history.insert(0, Message::system(system_prompt()));
+        history.insert(0, Message::system(system_prompt(local_context)));
     }
 
     let mut context_for_model = build_context_window(ctx, session_id, &history).await;

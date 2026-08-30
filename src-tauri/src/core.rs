@@ -58,6 +58,10 @@ pub struct Core {
     claude: ClaudeClient,
     tools: ToolRegistry,
     sessions: StdMutex<HashMap<String, SessionState>>,
+    /// Identity/memory block appended to the local-model system prompt — see
+    /// `local_context::build`'s doc comment for what this is and why it exists. Computed once
+    /// at startup, same "restart to pick up a change" convention as the rest of `Config`.
+    local_context: String,
 }
 
 /// Clears a session's busy flag on drop — including on early return via `?` or task
@@ -150,7 +154,9 @@ impl Core {
                 .expect("couldn't open the knowledge store — see the error above"),
         );
         let obsidian = Arc::new(ObsidianClient::new(config.obsidian));
+        let routine_working_dir = config.claude.routine_working_dir.clone();
         let claude = ClaudeClient::new(config.claude);
+        let local_context = crate::local_context::build(routine_working_dir.as_deref());
         Self {
             llm,
             knowledge,
@@ -158,6 +164,7 @@ impl Core {
             claude,
             tools: ToolRegistry::default_registry(),
             sessions: StdMutex::new(HashMap::new()),
+            local_context,
         }
     }
 
@@ -272,7 +279,8 @@ impl Core {
         }
 
         let ctx = ToolCtx { obsidian: &self.obsidian, knowledge: self.knowledge.clone(), claude: &self.claude };
-        let (updated_history, reply) = agent::run_turn(self.llm.as_ref(), &self.tools, &ctx, session_id, history).await?;
+        let (updated_history, reply) =
+            agent::run_turn(self.llm.as_ref(), &self.tools, &ctx, session_id, history, &self.local_context).await?;
 
         {
             let mut sessions = self.sessions.lock().unwrap();

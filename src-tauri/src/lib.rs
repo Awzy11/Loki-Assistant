@@ -6,6 +6,7 @@ pub mod config_api;
 pub mod conversation_log;
 pub mod core;
 pub mod knowledge;
+pub mod local_context;
 pub mod mcp_server;
 pub mod obsidian;
 pub mod permissions;

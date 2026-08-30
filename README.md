@@ -145,7 +145,17 @@ Mirrors the vault's own CLAUDE.md AI Permission Model (Tier 3, "Local Only"): th
 
 ## Semantic search
 
-Two search tools: `simple_search` is exact keyword matching (via Obsidian's own search API). `semantic_search_vault` is meaning-based, querying the owned knowledge store (see above) — currently chat-history-only until Phase 3 populates it with vault content too.
+Two search tools: `simple_search` is exact keyword matching (via Obsidian's own search API). `semantic_search_vault` is meaning-based, querying the owned knowledge store (see above) — currently chat-history-only; a full vault-wide semantic re-index was deliberately **not** built (see "Identity & memory grounding" below for why).
+
+## Identity & memory grounding
+
+Routine Mode (above) gets a real Claude Code session's identity and memory for free, just by relaying to `claude` running in `routine_working_dir` — that process loads the project's `CLAUDE.md` and Claude Code's own auto-memory system (`~/.claude/projects/<slug>/memory/`) automatically, as part of its own runtime. Local-model chat (`agent::run_turn`) went through neither and had none of that — just a hand-written static system prompt (`agent::SYSTEM_PROMPT_BASE`) describing Loki in the abstract, with no actual grounding in the owner's vault conventions or persistent memory.
+
+`local_context.rs` closes that gap directly: reads `{routine_working_dir}/CLAUDE.md` and the memory system's `MEMORY.md` index (not the individual memory files — same as what a real session gets automatically without an explicit recall) once at startup, and appends both to the local-model system prompt. Read-once, not hot-reloaded, matching the rest of this codebase's config conventions. Best-effort: a missing/unreadable file degrades to an empty block, never a startup failure.
+
+**Deliberately not a vault-wide RAG re-index.** The first attempt at "context parity" (2026-08-30) ran `import_production_vault` against the real vault — embedding all ~1069 notes into the knowledge store. Caught mid-run: this duplicates content the vault already holds and Loki can already query live (`simple_search` hits the Obsidian REST API on demand, no copy needed) — the actual ask was identity + memory + commands, not a second copy of everything. Aborted, the ~313 partial rows it wrote were cleaned up, and `local_context.rs` above is the corrected, much smaller fix. Commands were already solved (Routine Mode's `--resume` relay reads `~/.claude/commands/*.md` live, no duplication needed either).
+
+Confirmed live: asked local-model chat (no Routine Mode) what vault folder daily notes live in (`CLAUDE.md`-sourced) and about the AuDHD diagnosis (memory-index-sourced) — both answered correctly.
 
 ## Setup
 
