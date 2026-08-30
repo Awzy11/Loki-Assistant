@@ -45,13 +45,24 @@ pub async fn import_vault(obsidian: &ObsidianClient, knowledge: &dyn KnowledgeSt
 /// `append_content` calls — see `agent::tools`) doesn't need a full vault walk.
 pub async fn import_one_note(obsidian: &ObsidianClient, knowledge: &dyn KnowledgeStore, path: &str) -> anyhow::Result<()> {
     let content = obsidian.read_file(path).await?;
-    ingest_note_content(knowledge, path, &content).await
+    ingest_note_content(knowledge, path, &content, None).await
 }
 
 /// Split out from `import_one_note` so callers that already have the note's content in hand
 /// (e.g. `AppendContent`'s tool, which just wrote it and knows what it wrote) don't need a
 /// redundant `read_file` round trip just to re-ingest.
-pub async fn ingest_note_content(knowledge: &dyn KnowledgeStore, path: &str, content: &str) -> anyhow::Result<()> {
+///
+/// `session_id` is `None` for ordinary vault notes (the vast majority of callers) and
+/// `Some(...)` only for `conversation_log`'s re-ingest of a `98 - Loki Conversations/*.md`
+/// file — letting `agent::build_context_window`'s existing session-scoped query keep working
+/// unchanged even though conversation history is now vault-note-backed, not a separate
+/// `chat_message` source type.
+pub async fn ingest_note_content(
+    knowledge: &dyn KnowledgeStore,
+    path: &str,
+    content: &str,
+    session_id: Option<&str>,
+) -> anyhow::Result<()> {
     let (tags, title, body) = parse_frontmatter(content, path);
     knowledge
         .ingest(IngestDoc {
@@ -60,7 +71,7 @@ pub async fn ingest_note_content(knowledge: &dyn KnowledgeStore, path: &str, con
             title: Some(title),
             content: body,
             tags,
-            session_id: None,
+            session_id: session_id.map(|s| s.to_string()),
         })
         .await?;
     Ok(())

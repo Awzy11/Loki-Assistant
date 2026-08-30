@@ -1,0 +1,193 @@
+use crate::knowledge::KnowledgeStore;
+use crate::obsidian::ObsidianClient;
+use std::sync::Arc;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+/// Where Loki's own conversations live in the vault — replaces the old direct-to-SQLite
+/// `chat_message` logging (see git history on `core.rs`'s `log_chat_turn`). The vault is now
+/// the source of truth for conversation history, same as everything else Loki touches; the
+/// SQLite knowledge store remains the *derived search index* over it, populated the same
+/// incremental-reingest way `agent::tools`'s `ReadFile`/`AppendContent` already populate it
+/// for ordinary vault notes — not a second, hidden record of what was said.
+pub const CONVERSATION_LOG_DIR: &str = "98 - Loki Conversations";
+
+/// Local-time formatting, pulled from the machine's own configured timezone via the system
+/// `date` command — DST-aware for free (confirmed: this machine is `America/New_York`, so a
+/// conversation logged in EDT or EST gets the correct label either way, no hardcoded offset).
+/// Deliberately shells out rather than adding a date/time crate (chrono/time) — this codebase
+/// has none, `date` already knows the machine's real timezone via `/etc/localtime`, and a
+/// conversation-log timestamp is logged once per turn, not a hot path where a subprocess call
+/// would matter. `Command` (blocking), not `tokio::process::Command`, even inside the async
+/// task below — a few-ms blocking call this infrequent is the same tradeoff this codebase
+/// already makes with `std::sync::Mutex` for "brief and rare" synchronous work.
+///
+/// Falls back to a UTC Unix-time render (`civil_from_days` below) if the `date` subprocess
+/// is ever unavailable or fails — logging a conversation turn should never hard-fail over a
+/// timestamp format.
+fn local_datetime_now() -> String {
+    run_date(&["+%Y-%m-%d %H:%M:%S %Z"]).unwrap_or_else(|| format!("{} (UTC fallback)", format_utc_datetime(now_unix_secs())))
+}
+
+fn local_date_today() -> String {
+    run_date(&["+%Y-%m-%d"]).unwrap_or_else(|| format_utc_date(now_unix_secs()))
+}
+
+fn run_date(args: &[&str]) -> Option<String> {
+    let output = std::process::Command::new("date").args(args).output().ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    String::from_utf8(output.stdout).ok().map(|s| s.trim().to_string()).filter(|s| !s.is_empty())
+}
+
+fn now_unix_secs() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
+}
+
+/// Howard Hinnant's `civil_from_days` (days since 1970-01-01 -> proleptic Gregorian y/m/d) —
+/// small and well-known enough to inline rather than pull in a date/time crate for it. Used
+/// only as the UTC fallback if the local `date` shell-out above ever fails.
+fn civil_from_days(z: i64) -> (i64, u32, u32) {
+    let z = z + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = (z - era * 146_097) as u64; // [0, 146096]
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365; // [0, 399]
+    let y = yoe as i64 + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100); // [0, 365]
+    let mp = (5 * doy + 2) / 153; // [0, 11]
+    let d = (doy - (153 * mp + 2) / 5 + 1) as u32; // [1, 31]
+    let m = if mp < 10 { mp + 3 } else { mp - 9 } as u32; // [1, 12]
+    (if m <= 2 { y + 1 } else { y }, m, d)
+}
+
+fn format_utc_date(unix_secs: u64) -> String {
+    let (y, mo, d) = civil_from_days((unix_secs / 86_400) as i64);
+    format!("{y:04}-{mo:02}-{d:02}")
+}
+
+fn format_utc_datetime(unix_secs: u64) -> String {
+    let (y, mo, d) = civil_from_days((unix_secs / 86_400) as i64);
+    let secs_of_day = unix_secs % 86_400;
+    let (h, mi, s) = (secs_of_day / 3600, (secs_of_day % 3600) / 60, secs_of_day % 60);
+    format!("{y:04}-{mo:02}-{d:02} {h:02}:{mi:02}:{s:02} UTC")
+}
+
+/// Vault path for a session's conversation log — computed once, the first time a turn is
+/// logged for that session, then kept on `SessionState` for the rest of the session's life.
+///
+/// Uses the **full** session_id, not a truncated suffix — the `/api/v1/chat` caller supplies
+/// its own arbitrary `session_id` string (it isn't required to be Loki's own generated
+/// `session-<unix>-<hex>` shape), so anything less than the full id risks two different
+/// caller-chosen ids colliding on the same filename (confirmed the hard way in testing: a
+/// custom id like `"my-test-1"` and another ending in `-1` would both truncate to `1.md`).
+/// The Claude Code session UUID (Routine Mode's `--resume` handle) is a different id for a
+/// different thing and never appears here.
+pub fn path_for_session(session_id: &str) -> String {
+    format!("{CONVERSATION_LOG_DIR}/{} - {session_id}.md", local_date_today())
+}
+
+fn frontmatter(session_id: &str, routine: Option<&str>) -> String {
+    let mut fm = format!("---\ntags: [loki-conversation]\nsession_id: {session_id}\nstarted: {}\n", local_datetime_now());
+    if let Some(r) = routine {
+        fm.push_str(&format!("routine: {r}\n"));
+    }
+    fm.push_str("---\n\n");
+    fm
+}
+
+fn turn_block(role: &str, content: &str) -> String {
+    format!("## {role} — {}\n\n{}\n\n", local_datetime_now(), content.trim())
+}
+
+/// Appends one completed exchange (the user's message + Loki's reply) to a session's vault
+/// conversation log — creating the file with frontmatter on the very first call for that
+/// session, otherwise just appending — then re-ingests the note's full current content into
+/// the knowledge store so `semantic_search_vault` can find it, via the same
+/// `ingest_note_content` path `agent::tools::spawn_reingest` uses for ordinary vault
+/// reads/writes (just with `session_id` set, which that path leaves `None` — see
+/// `knowledge::import::vault::ingest_note_content`'s doc comment).
+///
+/// Fire-and-forget by design, matching the write-through logging this replaced: logged on
+/// failure, never blocks or fails the actual reply reaching the caller. Both turns are
+/// written in **one** append (one HTTP call), not two independent fire-and-forget writes —
+/// unlike the old SQLite logging, two racing writes here could land out of order in a
+/// human-readable transcript file, which matters more than it did for a search index.
+#[allow(clippy::too_many_arguments)]
+pub fn log_conversation_turn(
+    obsidian: Arc<ObsidianClient>,
+    knowledge: Arc<dyn KnowledgeStore>,
+    session_id: String,
+    path: String,
+    is_first_write: bool,
+    routine: Option<String>,
+    user_message: String,
+    reply: String,
+) {
+    if user_message.is_empty() && reply.is_empty() {
+        return;
+    }
+    tokio::spawn(async move {
+        let mut block = String::new();
+        if is_first_write {
+            block.push_str(&frontmatter(&session_id, routine.as_deref()));
+        }
+        if !user_message.is_empty() {
+            block.push_str(&turn_block("User", &user_message));
+        }
+        if !reply.is_empty() {
+            block.push_str(&turn_block("Loki", &reply));
+        }
+
+        if let Err(e) = obsidian.append_content(&path, &block).await {
+            eprintln!("[loki-debug] conversation-log append to '{path}' failed (non-fatal): {e}");
+            return;
+        }
+
+        match obsidian.read_file(&path).await {
+            Ok(full_content) => {
+                if let Err(e) =
+                    crate::knowledge::import::vault::ingest_note_content(knowledge.as_ref(), &path, &full_content, Some(&session_id))
+                        .await
+                {
+                    eprintln!("[loki-debug] conversation-log reingest of '{path}' failed (non-fatal): {e}");
+                }
+            }
+            Err(e) => {
+                eprintln!("[loki-debug] conversation-log re-read of '{path}' failed, skipping reingest (non-fatal): {e}");
+            }
+        }
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn civil_from_days_matches_known_dates() {
+        // 1970-01-01 is day 0 by definition.
+        assert_eq!(civil_from_days(0), (1970, 1, 1));
+        // 2026-08-29 — sanity-checked against `date -d @1788040800 -u`.
+        assert_eq!(civil_from_days(1788040800 / 86_400), (2026, 8, 29));
+    }
+
+    #[test]
+    fn local_datetime_uses_the_real_date_command_not_the_utc_fallback() {
+        // Smoke test, not a wall-clock assertion — just confirms the `date` shell-out
+        // actually succeeded on this machine rather than silently falling back to UTC.
+        let dt = local_datetime_now();
+        assert!(!dt.is_empty());
+        assert!(!dt.contains("UTC fallback"), "got: {dt}");
+    }
+
+    #[test]
+    fn path_uses_the_full_session_id_not_a_truncated_suffix() {
+        // Regression test: an earlier version truncated to "everything after the last
+        // hyphen," which collided for caller-supplied session_ids like these two.
+        let a = path_for_session("my-test-1");
+        let b = path_for_session("other-1");
+        assert_ne!(a, b, "different session_ids must never produce the same path");
+        assert!(a.ends_with("my-test-1.md"), "path was: {a}");
+        assert!(a.starts_with(CONVERSATION_LOG_DIR), "path was: {a}");
+    }
+}

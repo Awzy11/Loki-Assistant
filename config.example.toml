@@ -45,6 +45,13 @@ api_key = "REPLACE_ME"
 # binary_path = "claude"
 # timeout_secs = 120
 #
+# If loki-server runs as a systemd service, "claude" (bare name, PATH lookup) will likely
+# fail with "No such file or directory" even though `claude` works fine in your interactive
+# shell — systemd services don't inherit your shell's PATH (~/.local/bin isn't on it by
+# default). Set binary_path to the absolute path (`which claude` in your normal shell) to
+# sidestep this entirely rather than fighting the unit's Environment=PATH.
+# binary_path = "/home/user/.local/bin/claude"
+#
 # Required for Routine Mode (running /bod, /eod, etc. — see README "Routine Mode") — not
 # needed for plain escalate_to_claude, which is deliberately vault-context-free. Must point
 # at the directory containing the vault-aware CLAUDE.md project and ~/.claude/commands'

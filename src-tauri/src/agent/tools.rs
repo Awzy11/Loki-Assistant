@@ -29,7 +29,7 @@ pub struct ToolCtx<'a> {
 /// this note's re-indexing for now.
 fn spawn_reingest(knowledge: Arc<dyn KnowledgeStore>, path: String, content: String) {
     tokio::spawn(async move {
-        if let Err(e) = vault_import::ingest_note_content(knowledge.as_ref(), &path, &content).await {
+        if let Err(e) = vault_import::ingest_note_content(knowledge.as_ref(), &path, &content, None).await {
             eprintln!("[loki-debug] background re-ingest of '{path}' failed (non-fatal): {e}");
         }
     });

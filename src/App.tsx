@@ -12,6 +12,7 @@ function App() {
   const [error, setError] = useState<string | null>(null);
   const [inRoutineMode, setInRoutineMode] = useState(false);
   const bottomRef = useRef<HTMLDivElement>(null);
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
 
   useEffect(() => {
     getHistory().then(setHistory).catch(() => {});
@@ -20,6 +21,18 @@ function App() {
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [history]);
+
+  // Auto-grow the textarea to fit its content (up to a CSS-enforced max-height, past which
+  // it scrolls internally) — routine-mode replies can genuinely run to several lines (EOD's
+  // reflection alone asks 8 questions), and a fixed single-row box makes that miserable to
+  // review before sending. Reset to "auto" first so shrinking (e.g. after clearing input)
+  // isn't stuck at the tallest height it ever reached.
+  useEffect(() => {
+    const el = textareaRef.current;
+    if (!el) return;
+    el.style.height = "auto";
+    el.style.height = `${el.scrollHeight}px`;
+  }, [input]);
 
   // A visible, ticking timer while waiting — without this, a genuinely-still-working
   // 60-90s response (this model explores the vault more than Claude would before
@@ -118,11 +131,21 @@ function App() {
           send();
         }}
       >
-        <input
+        <textarea
+          ref={textareaRef}
           autoFocus
+          rows={1}
           value={input}
           onChange={(e) => setInput(e.currentTarget.value)}
-          placeholder={inRoutineMode ? "Reply to Claude, or type /exit..." : "Message Loki..."}
+          onKeyDown={(e) => {
+            // Enter sends; Shift+Enter inserts a newline (the browser does that on its own —
+            // only intercept the plain-Enter case, don't preventDefault the shifted one).
+            if (e.key === "Enter" && !e.shiftKey) {
+              e.preventDefault();
+              send();
+            }
+          }}
+          placeholder={inRoutineMode ? "Reply to Claude, or type /exit... (Shift+Enter for a new line)" : "Message Loki... (Shift+Enter for a new line)"}
           disabled={sending}
         />
         <button type="submit" disabled={sending || !input.trim()}>

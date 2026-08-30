@@ -211,12 +211,13 @@ body {
 
 .loki-input-row {
   display: flex;
+  align-items: flex-end;
   gap: 0.5rem;
   padding: 0.75rem 0 1rem;
   border-top: 1px solid #26262e;
 }
 
-.loki-input-row input {
+.loki-input-row textarea {
   flex: 1;
   padding: 0.6rem 0.75rem;
   border-radius: 8px;
@@ -224,11 +225,45 @@ body {
   background: #1c1d24;
   color: #e6e6ea;
   font-size: 0.95rem;
+  font-family: inherit;
+  line-height: 1.4;
+  /* Auto-grow is handled in JS (App.tsx sets an explicit height per keystroke); this cap
+     keeps a very long paste from taking over the whole screen — past it, the box scrolls
+     internally instead of growing further. resize: none because the JS auto-grow and a
+     user drag-resize would fight each other. */
+  max-height: 12rem;
+  overflow-y: auto;
+  resize: none;
 }
 
-.loki-input-row input:focus {
+.loki-input-row textarea:focus {
   outline: none;
   border-color: #4a6fd6;
+}
+
+/* Thin, low-contrast scrollbars for both the textarea and the message pane — both already
+   use overflow: auto, so a scrollbar only appears at all once content actually overflows;
+   this just makes it unobtrusive when it does, instead of the browser-default chunky bar. */
+.loki-input-row textarea,
+.loki-messages {
+  scrollbar-width: thin;
+  scrollbar-color: #3a3a45 transparent;
+}
+
+.loki-input-row textarea::-webkit-scrollbar,
+.loki-messages::-webkit-scrollbar {
+  width: 6px;
+}
+
+.loki-input-row textarea::-webkit-scrollbar-track,
+.loki-messages::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.loki-input-row textarea::-webkit-scrollbar-thumb,
+.loki-messages::-webkit-scrollbar-thumb {
+  background: #3a3a45;
+  border-radius: 3px;
 }
 
 .loki-input-row button {

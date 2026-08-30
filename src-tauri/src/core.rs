@@ -2,6 +2,7 @@ use crate::agent;
 use crate::agent::tools::{ToolCtx, ToolRegistry};
 use crate::claude::ClaudeClient;
 use crate::config::{self, Config};
+use crate::conversation_log;
 use crate::knowledge::{IngestDoc, KnowledgeStore, QueryFilter, SearchResult, SqliteKnowledgeStore};
 use crate::obsidian::ObsidianClient;
 use crate::providers::{LlmProvider, Message};
@@ -21,6 +22,18 @@ struct SessionState {
     /// relayed to via `ClaudeClient::run_routine_turn` (`--resume`). `None` means ordinary
     /// local-model chat. See `send_message_in_session`'s routine-mode branching.
     routine_claude_session: Option<String>,
+    /// This session's vault conversation-log path (`98 - Loki Conversations/*.md`), set the
+    /// first time a turn is logged — `None` beforehand means "not created yet," which is how
+    /// `log_conversation_turn` decides whether to write frontmatter. See `conversation_log.rs`.
+    conversation_log_path: Option<String>,
+    /// The routine command name this session started with (e.g. `"bod"`), if any — captured
+    /// once when Routine Mode starts (see `finish_routine_turn`) and used only to decide the
+    /// `routine:` frontmatter field at the moment the conversation log file is first created.
+    /// A session that starts as ordinary chat and only later runs a routine won't get this
+    /// tag retroactively — the frontmatter reflects how the session started, once, not
+    /// everything that happened in it (patching it in after the fact isn't worth the
+    /// complexity for a label).
+    routine_name: Option<String>,
 }
 
 /// Loki's one-and-only conversation before Phase 2.5 always used this key — kept as the
@@ -42,7 +55,11 @@ const DEFAULT_SESSION: &str = "default";
 pub struct Core {
     llm: Arc<dyn LlmProvider>,
     knowledge: Arc<dyn KnowledgeStore>,
-    obsidian: ObsidianClient,
+    /// `Arc`, not a plain owned client — `conversation_log::log_conversation_turn` runs in a
+    /// detached `tokio::spawn`'d task (fire-and-forget, same as the old chat logging it
+    /// replaced), which needs an owned/`'static` handle rather than a borrow tied to the
+    /// calling scope.
+    obsidian: Arc<ObsidianClient>,
     claude: ClaudeClient,
     tools: ToolRegistry,
     sessions: StdMutex<HashMap<String, SessionState>>,
@@ -137,7 +154,7 @@ impl Core {
             SqliteKnowledgeStore::open(&db_path, embedder, llm.clone())
                 .expect("couldn't open the knowledge store — see the error above"),
         );
-        let obsidian = ObsidianClient::new(config.obsidian);
+        let obsidian = Arc::new(ObsidianClient::new(config.obsidian));
         let claude = ClaudeClient::new(config.claude);
         Self {
             llm,
@@ -185,6 +202,8 @@ impl Core {
                 history: Vec::new(),
                 busy: false,
                 routine_claude_session: None,
+                conversation_log_path: None,
+                routine_name: None,
             });
             if state.busy {
                 return Err(SendMessageError::Busy);
@@ -198,10 +217,12 @@ impl Core {
         if allow_routines {
             if let Some(claude_session_id) = active_routine_session {
                 if message.trim().eq_ignore_ascii_case(ROUTINE_EXIT_COMMAND) {
-                    return self.finish_routine_turn(session_id, history, "Exited routine mode — back to normal chat.".to_string(), None, &message).await;
+                    return self
+                        .finish_routine_turn(session_id, history, "Exited routine mode — back to normal chat.".to_string(), None, None, &message)
+                        .await;
                 }
                 let reply = self.claude.run_routine_turn(&claude_session_id, &message, false).await?;
-                return self.finish_routine_turn(session_id, history, reply, Some(claude_session_id), &message).await;
+                return self.finish_routine_turn(session_id, history, reply, Some(claude_session_id), None, &message).await;
             }
 
             let trigger = message.trim().trim_start_matches('/').to_lowercase();
@@ -210,7 +231,9 @@ impl Core {
                     if commands.contains(&trigger) {
                         let claude_session_id = new_claude_session_uuid();
                         let reply = self.claude.run_routine_turn(&claude_session_id, &message, true).await?;
-                        return self.finish_routine_turn(session_id, history, reply, Some(claude_session_id), &message).await;
+                        return self
+                            .finish_routine_turn(session_id, history, reply, Some(claude_session_id), Some(trigger), &message)
+                            .await;
                     }
                 }
             }
@@ -226,24 +249,25 @@ impl Core {
             }
         }
 
-        self.log_chat_turn(session_id, "user", &message);
-        self.log_chat_turn(session_id, "assistant", &reply);
+        self.log_conversation_turn(session_id, &message, &reply);
 
         Ok(reply)
     }
 
-    /// Shared tail for both Routine Mode branches (continuing, exiting, and starting a
-    /// routine): appends the reply to `history` as an assistant turn, writes the session's
+    /// Shared tail for all three Routine Mode branches (starting, continuing, exiting):
+    /// appends the reply to `history` as an assistant turn, writes the session's
     /// `routine_claude_session` to `new_routine_session` (`None` on exit, `Some(uuid)` while
-    /// active), persists history, and logs both turns — the same bookkeeping the local-model
+    /// active), persists history, and logs the turn — the same bookkeeping the local-model
     /// path does at the end of `send_message_in_session`, just without going through
-    /// `agent::run_turn`.
+    /// `agent::run_turn`. `routine_name_if_starting` is `Some(trigger)` only from the
+    /// "starting a new routine" call site — see `SessionState::routine_name`'s doc comment.
     async fn finish_routine_turn(
         &self,
         session_id: &str,
         mut history: Vec<Message>,
         reply: String,
         new_routine_session: Option<String>,
+        routine_name_if_starting: Option<String>,
         user_message: &str,
     ) -> Result<String, SendMessageError> {
         history.push(Message::assistant(reply.clone()));
@@ -252,39 +276,43 @@ impl Core {
             if let Some(state) = sessions.get_mut(session_id) {
                 state.history = history;
                 state.routine_claude_session = new_routine_session;
+                if let Some(name) = routine_name_if_starting {
+                    state.routine_name = Some(name);
+                }
             }
         }
-        self.log_chat_turn(session_id, "user", user_message);
-        self.log_chat_turn(session_id, "assistant", &reply);
+        self.log_conversation_turn(session_id, user_message, &reply);
         Ok(reply)
     }
 
-    /// Write-through chat logging: fire-and-forget, never blocks the reply reaching the
-    /// caller and never fails the turn if it errors — embedding a message is best-effort
-    /// context-retrieval plumbing, not something a slow/unreachable embedding backend should
-    /// be able to break the actual conversation over.
-    fn log_chat_turn(&self, session_id: &str, role: &str, content: &str) {
-        if content.is_empty() {
-            return;
-        }
-        let knowledge = self.knowledge.clone();
-        let session_id = session_id.to_string();
-        let source_id = format!("{session_id}:{role}:{}", now_unix_nanos());
-        let content = content.to_string();
-        let role = role.to_string();
-        tokio::spawn(async move {
-            let doc = IngestDoc {
-                source_type: "chat_message".to_string(),
-                source_id,
-                title: Some(format!("{role} message")),
-                content,
-                tags: Vec::new(),
-                session_id: Some(session_id),
-            };
-            if let Err(e) = knowledge.ingest(doc).await {
-                eprintln!("[loki-debug] chat-turn logging failed (non-fatal, conversation continues): {e}");
+    /// Write-through conversation logging — appends the completed exchange to the session's
+    /// vault note (`98 - Loki Conversations/*.md`, creating it with frontmatter on the first
+    /// call for a session) and re-ingests it into the knowledge store. Fire-and-forget: see
+    /// `conversation_log::log_conversation_turn`'s doc comment for why, and why both turns go
+    /// in one call rather than two.
+    fn log_conversation_turn(&self, session_id: &str, user_message: &str, reply: &str) {
+        let (path, is_first_write, routine) = {
+            let mut sessions = self.sessions.lock().unwrap();
+            let Some(state) = sessions.get_mut(session_id) else { return };
+            match &state.conversation_log_path {
+                Some(p) => (p.clone(), false, None),
+                None => {
+                    let p = conversation_log::path_for_session(session_id);
+                    state.conversation_log_path = Some(p.clone());
+                    (p, true, state.routine_name.clone())
+                }
             }
-        });
+        };
+        conversation_log::log_conversation_turn(
+            self.obsidian.clone(),
+            self.knowledge.clone(),
+            session_id.to_string(),
+            path,
+            is_first_write,
+            routine,
+            user_message.to_string(),
+            reply.to_string(),
+        );
     }
 
     /// Whether `session_id` is currently mid-Routine-Mode — used by the `/api/v1/chat`
