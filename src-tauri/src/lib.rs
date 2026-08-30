@@ -24,6 +24,12 @@ struct SendMessageV1Response {
     in_routine_mode: bool,
 }
 
+#[derive(serde::Serialize)]
+struct GetHistoryV1Response {
+    turns: Vec<ChatTurn>,
+    in_routine_mode: bool,
+}
+
 /// Desktop-side equivalent of `server::v1_chat` (Routine Mode enabled) — but no bearer-token
 /// auth involved, because Tauri IPC is already the trust boundary that auth exists to
 /// establish for the HTTP surface. Same `Core::send_message_in_session(..., true)` call
@@ -42,8 +48,10 @@ async fn send_message_v1(
 }
 
 #[tauri::command]
-async fn get_history_v1(session_id: String, core: State<'_, Arc<Core>>) -> Result<Vec<ChatTurn>, String> {
-    Ok(core.get_history_in_session(&session_id).await)
+async fn get_history_v1(session_id: String, core: State<'_, Arc<Core>>) -> Result<GetHistoryV1Response, String> {
+    let turns = core.get_history_in_session(&session_id).await;
+    let in_routine_mode = core.is_in_routine_mode(&session_id);
+    Ok(GetHistoryV1Response { turns, in_routine_mode })
 }
 
 /// `section` is `"llm"` or `"embedding"`. Reads straight from disk, independent of the
@@ -59,6 +67,17 @@ async fn save_llm_config(section: String, input: config_api::BackendInput) -> Re
     config_api::save_backend(&section, input).map_err(|e| e.to_string())
 }
 
+#[tauri::command]
+async fn get_claude_config() -> Result<config::ClaudeConfig, String> {
+    config_api::get_claude_config().map_err(|e| e.to_string())
+}
+
+/// Takes effect on Loki's next restart, not live — same as `save_llm_config`.
+#[tauri::command]
+async fn save_claude_config(input: config::ClaudeConfig) -> Result<(), String> {
+    config_api::save_claude_config(input).map_err(|e| e.to_string())
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let cfg = config::load().expect(
@@ -66,11 +85,19 @@ pub fn run() {
     );
 
     let core = Arc::new(Core::new(cfg));
+    core.spawn_knowledge_reconciliation();
 
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .manage(core)
-        .invoke_handler(tauri::generate_handler![send_message_v1, get_history_v1, get_llm_config, save_llm_config])
+        .invoke_handler(tauri::generate_handler![
+            send_message_v1,
+            get_history_v1,
+            get_llm_config,
+            save_llm_config,
+            get_claude_config,
+            save_claude_config
+        ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
 }

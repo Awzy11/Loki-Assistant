@@ -7,6 +7,7 @@ use std::sync::Arc;
 async fn main() -> anyhow::Result<()> {
     let cfg = config::load()?;
     let core = Arc::new(Core::new(cfg));
+    core.spawn_knowledge_reconciliation();
 
     let bind = std::env::var("LOKI_BIND").unwrap_or_else(|_| "0.0.0.0".to_string());
     let port: u16 = std::env::var("LOKI_PORT").ok().and_then(|p| p.parse().ok()).unwrap_or(8420);

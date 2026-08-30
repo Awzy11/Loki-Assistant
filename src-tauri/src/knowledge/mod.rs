@@ -1,5 +1,6 @@
 pub mod chunking;
 pub mod import;
+pub mod reconcile;
 pub mod sqlite_store;
 pub mod tags;
 
@@ -49,4 +50,16 @@ pub trait KnowledgeStore: Send + Sync {
     async fn ingest(&self, doc: IngestDoc) -> anyhow::Result<Vec<String>>;
 
     async fn delete(&self, chunk_ids: &[String]) -> anyhow::Result<()>;
+
+    /// All vault paths currently indexed as `source_type: "vault_note"` — used by
+    /// `reconcile::reconcile_deleted_notes` to find rows whose backing note no longer exists
+    /// (deletion happens entirely outside Loki's process, via the raw Obsidian MCP tool from
+    /// an interactive Claude Code session — see that module's doc comment).
+    async fn vault_note_paths(&self) -> anyhow::Result<Vec<String>>;
+
+    /// Removes a single item (its `knowledge_items` row *and* its chunks/vectors) by
+    /// `source_type`/`source_id` — unlike `delete`, which only takes already-known chunk ids
+    /// (the "replace on re-ingest" case), this is the "the source is just gone" case and needs
+    /// to look up and remove the item row itself too, or it'd stay orphaned same as today.
+    async fn delete_by_source(&self, source_type: &str, source_id: &str) -> anyhow::Result<()>;
 }

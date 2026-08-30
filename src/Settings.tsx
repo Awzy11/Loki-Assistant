@@ -1,6 +1,15 @@
 import { useEffect, useState } from "react";
 import { isTauri } from "@tauri-apps/api/core";
-import { getLlmConfig, getStoredApiToken, saveLlmConfig, setStoredApiToken, type PublicBackend } from "./transport";
+import {
+  getClaudeConfig,
+  getLlmConfig,
+  getStoredApiToken,
+  saveClaudeConfig,
+  saveLlmConfig,
+  setStoredApiToken,
+  type ClaudeConfig,
+  type PublicBackend,
+} from "./transport";
 
 type Vendor = "ollama" | "openai_compatible" | "anthropic";
 
@@ -148,17 +157,87 @@ function ApiTokenSettings() {
   );
 }
 
+/**
+ * `[claude]` — the CLI subprocess Routine Mode relays to. Not vendor/api_key-shaped like
+ * `[llm]`/`[embedding]` (see `BackendForm` above), so it's a separate small form rather than
+ * another `BackendForm` instance. Not selectable as a chat/embedding backend — this is
+ * Routine Mode's own subprocess config, unrelated to which model answers ordinary chat.
+ */
+function ClaudeConfigForm() {
+  const [config, setConfig] = useState<ClaudeConfig>({ binary_path: "claude", timeout_secs: 120, routine_working_dir: "" });
+  const [status, setStatus] = useState<string | null>(null);
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    getClaudeConfig()
+      .then((cfg) => setConfig({ ...cfg, routine_working_dir: cfg.routine_working_dir ?? "" }))
+      .catch(() => {})
+      .finally(() => setLoading(false));
+  }, []);
+
+  async function save() {
+    setStatus(null);
+    try {
+      await saveClaudeConfig({
+        ...config,
+        timeout_secs: Number(config.timeout_secs) || 120,
+        routine_working_dir: config.routine_working_dir?.trim() ? config.routine_working_dir.trim() : null,
+      });
+      setStatus("Saved — restart Loki for this to take effect.");
+    } catch (e) {
+      setStatus(`Error: ${String(e)}`);
+    }
+  }
+
+  if (loading) return <div className="loki-settings-section">Loading Claude subprocess…</div>;
+
+  return (
+    <div className="loki-settings-section">
+      <h2>Claude subprocess (Routine Mode)</h2>
+      <label className="loki-settings-field">
+        Binary path
+        <input
+          value={config.binary_path}
+          onChange={(e) => setConfig((c) => ({ ...c, binary_path: e.currentTarget.value }))}
+          placeholder="claude"
+        />
+      </label>
+      <label className="loki-settings-field">
+        Routine working directory
+        <input
+          value={config.routine_working_dir ?? ""}
+          onChange={(e) => setConfig((c) => ({ ...c, routine_working_dir: e.currentTarget.value }))}
+          placeholder="/home/user/Desktop"
+        />
+      </label>
+      <label className="loki-settings-field">
+        Timeout (seconds)
+        <input
+          type="number"
+          value={config.timeout_secs}
+          onChange={(e) => setConfig((c) => ({ ...c, timeout_secs: Number(e.currentTarget.value) }))}
+        />
+      </label>
+      <button type="button" onClick={save}>
+        Save Claude subprocess config
+      </button>
+      {status && <div className="loki-settings-status">{status}</div>}
+    </div>
+  );
+}
+
 export default function Settings() {
   return (
     <div className="loki-settings">
       <p className="loki-settings-note">
-        Changes take effect on Loki's next restart — no hot-swap yet. The "escalate to Claude"
-        feature (the owner's personal Claude Code subscription) is a separate, non-BYOK feature and
-        isn't configured here — it's not selectable as a chat/embedding backend by design.
+        Changes take effect on Loki's next restart — no hot-swap yet. "Claude subprocess" below
+        is Routine Mode's own subprocess config (the owner's personal Claude Code subscription) —
+        it's not selectable as a chat/embedding backend, that stays BYOK via the sections below.
       </p>
       {!isTauri() && <ApiTokenSettings />}
       <BackendForm section="llm" label="Chat model" />
       <BackendForm section="embedding" label="Embedding model" />
+      <ClaudeConfigForm />
     </div>
   );
 }

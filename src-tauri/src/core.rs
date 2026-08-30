@@ -161,6 +161,48 @@ impl Core {
         }
     }
 
+    /// Runs `knowledge::reconcile::reconcile_deleted_notes` once immediately, then on a 6-hour
+    /// interval for the life of the process — deletion happens entirely outside Loki (see that
+    /// module's doc comment), so this periodic sweep is the only thing that ever catches up
+    /// with it. Called once from each binary's startup (`bin/server.rs`, `lib.rs::run`) right
+    /// after `Core` is wrapped in an `Arc`.
+    pub fn spawn_knowledge_reconciliation(self: &Arc<Self>) {
+        let core = self.clone();
+        tokio::spawn(async move {
+            loop {
+                match crate::knowledge::reconcile::reconcile_deleted_notes(core.knowledge.as_ref(), core.obsidian.as_ref()).await {
+                    Ok(0) => {}
+                    Ok(n) => eprintln!("[loki-debug] knowledge reconciliation: removed {n} orphaned note row(s)"),
+                    Err(e) => eprintln!("[loki-debug] knowledge reconciliation failed (non-fatal): {e}"),
+                }
+                tokio::time::sleep(std::time::Duration::from_secs(6 * 3600)).await;
+            }
+        });
+    }
+
+    /// If `session_id` isn't in memory yet (a fresh process, or the first lookup of a
+    /// `session_id` a client persisted from a previous run), attempts to seed it from that
+    /// session's vault conversation log before it's touched — restores **display history**
+    /// only (see `conversation_log::load_history_from_log`'s doc comment for why this
+    /// deliberately doesn't also restore live Routine Mode state). A no-op, cheaply, for a
+    /// session already in memory or one with no matching log file (brand new conversation).
+    async fn ensure_session_seeded(&self, session_id: &str) {
+        if self.sessions.lock().unwrap().contains_key(session_id) {
+            return;
+        }
+        let Some(path) = conversation_log::find_log_path_for_session(&self.obsidian, session_id).await else { return };
+        let Ok(history) = conversation_log::load_history_from_log(&self.obsidian, &path).await else { return };
+
+        let mut sessions = self.sessions.lock().unwrap();
+        sessions.entry(session_id.to_string()).or_insert_with(|| SessionState {
+            history,
+            busy: false,
+            routine_claude_session: None,
+            conversation_log_path: Some(path),
+            routine_name: None,
+        });
+    }
+
     /// Generates a fresh session id — used by every caller (Tauri, web, REST/MCP) that wants
     /// a new, independent conversation. There's no shared default session anymore — see the
     /// removed `Core::send_message`/`Core::get_history` and their matching legacy HTTP routes
@@ -185,6 +227,7 @@ impl Core {
         message: String,
         allow_routines: bool,
     ) -> Result<String, SendMessageError> {
+        self.ensure_session_seeded(session_id).await;
         let (history, active_routine_session) = {
             let mut sessions = self.sessions.lock().unwrap();
             let state = sessions.entry(session_id.to_string()).or_insert_with(|| SessionState {
@@ -313,6 +356,7 @@ impl Core {
     }
 
     pub async fn get_history_in_session(&self, session_id: &str) -> Vec<ChatTurn> {
+        self.ensure_session_seeded(session_id).await;
         let sessions = self.sessions.lock().unwrap();
         sessions
             .get(session_id)

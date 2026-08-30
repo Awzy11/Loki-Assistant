@@ -2,6 +2,7 @@ import { invoke, isTauri } from "@tauri-apps/api/core";
 
 export type Turn = { role: "user" | "assistant"; content: string };
 export type ChatResult = { reply: string; inRoutineMode: boolean };
+export type HistoryResult = { turns: Turn[]; inRoutineMode: boolean };
 
 /**
  * Same UI, two front doors: inside the Tauri desktop app, calls go straight to
@@ -71,9 +72,10 @@ async function sendMessageTauri(message: string): Promise<ChatResult> {
   return { reply: res.reply, inRoutineMode: res.in_routine_mode };
 }
 
-async function getHistoryTauri(): Promise<Turn[]> {
-  if (!sessionId) return [];
-  return invoke<Turn[]>("get_history_v1", { sessionId });
+async function getHistoryTauri(): Promise<HistoryResult> {
+  if (!sessionId) return { turns: [], inRoutineMode: false };
+  const res = await invoke<{ turns: Turn[]; in_routine_mode: boolean }>("get_history_v1", { sessionId });
+  return { turns: res.turns, inRoutineMode: res.in_routine_mode };
 }
 
 async function sendMessageWeb(message: string): Promise<ChatResult> {
@@ -94,15 +96,16 @@ async function sendMessageWeb(message: string): Promise<ChatResult> {
   return { reply: body.reply, inRoutineMode: body.in_routine_mode };
 }
 
-async function getHistoryWeb(): Promise<Turn[]> {
-  if (!sessionId) return [];
+async function getHistoryWeb(): Promise<HistoryResult> {
+  if (!sessionId) return { turns: [], inRoutineMode: false };
   const token = getStoredApiToken();
-  if (!token) return [];
+  if (!token) return { turns: [], inRoutineMode: false };
   const res = await fetch(`/api/v1/history?session_id=${encodeURIComponent(sessionId)}`, {
     headers: { Authorization: `Bearer ${token}` },
   });
   if (!res.ok) throw new Error(await res.text());
-  return res.json();
+  const body = await res.json();
+  return { turns: body.turns, inRoutineMode: body.in_routine_mode };
 }
 
 export const sendMessage = isTauri() ? sendMessageTauri : sendMessageWeb;
@@ -151,3 +154,36 @@ function authHeaderIfPresent(): Record<string, string> {
 
 export const getLlmConfig = isTauri() ? getLlmConfigTauri : getLlmConfigWeb;
 export const saveLlmConfig = isTauri() ? saveLlmConfigTauri : saveLlmConfigWeb;
+
+/** Mirrors Rust's `ClaudeConfig` (`src-tauri/src/config.rs`). */
+export type ClaudeConfig = {
+  binary_path: string;
+  timeout_secs: number;
+  routine_working_dir: string | null;
+};
+
+async function getClaudeConfigTauri(): Promise<ClaudeConfig> {
+  return invoke<ClaudeConfig>("get_claude_config");
+}
+
+async function saveClaudeConfigTauri(input: ClaudeConfig): Promise<void> {
+  return invoke<void>("save_claude_config", { input });
+}
+
+async function getClaudeConfigWeb(): Promise<ClaudeConfig> {
+  const res = await fetch("/api/config/claude", { headers: authHeaderIfPresent() });
+  if (!res.ok) throw new Error(await res.text());
+  return res.json();
+}
+
+async function saveClaudeConfigWeb(input: ClaudeConfig): Promise<void> {
+  const res = await fetch("/api/config/claude", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...authHeaderIfPresent() },
+    body: JSON.stringify(input),
+  });
+  if (!res.ok) throw new Error(await res.text());
+}
+
+export const getClaudeConfig = isTauri() ? getClaudeConfigTauri : getClaudeConfigWeb;
+export const saveClaudeConfig = isTauri() ? saveClaudeConfigTauri : saveClaudeConfigWeb;

@@ -77,7 +77,9 @@ pub async fn ingest_note_content(
     Ok(())
 }
 
-async fn list_all_markdown_files(obsidian: &ObsidianClient) -> anyhow::Result<Vec<String>> {
+/// `pub` (not just crate-private) so `knowledge::reconcile` can reuse it for the "does this
+/// path still exist" sweep, rather than duplicating vault directory-walking a second time.
+pub async fn list_all_markdown_files(obsidian: &ObsidianClient) -> anyhow::Result<Vec<String>> {
     let mut out = Vec::new();
     // Each stack entry is a directory path already ending in "/" ("" for the vault root).
     let mut stack: Vec<String> = vec![String::new()];

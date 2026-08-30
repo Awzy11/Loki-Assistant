@@ -271,6 +271,30 @@ impl KnowledgeStore for SqliteKnowledgeStore {
         }
         Ok(())
     }
+
+    async fn vault_note_paths(&self) -> anyhow::Result<Vec<String>> {
+        let conn = self.conn.lock().unwrap();
+        let mut stmt = conn.prepare("SELECT source_id FROM knowledge_items WHERE source_type = 'vault_note'")?;
+        let paths: Vec<String> = stmt.query_map([], |r| r.get(0))?.collect::<Result<_, _>>()?;
+        Ok(paths)
+    }
+
+    async fn delete_by_source(&self, source_type: &str, source_id: &str) -> anyhow::Result<()> {
+        let item_id = format!("{source_type}:{source_id}");
+        let conn = self.conn.lock().unwrap();
+        let chunk_ids_json: Option<String> =
+            conn.query_row("SELECT chunk_ids FROM knowledge_items WHERE id = ?1", params![item_id], |r| r.get(0)).optional()?;
+        if let Some(json) = chunk_ids_json {
+            if let Ok(ids) = serde_json::from_str::<Vec<String>>(&json) {
+                for id in ids {
+                    conn.execute("DELETE FROM knowledge_chunks WHERE rowid = ?1", params![id])?;
+                    conn.execute("DELETE FROM knowledge_chunk_meta WHERE chunk_rowid = ?1", params![id])?;
+                }
+            }
+        }
+        conn.execute("DELETE FROM knowledge_items WHERE id = ?1", params![item_id])?;
+        Ok(())
+    }
 }
 
 #[cfg(test)]
@@ -359,6 +383,61 @@ mod tests {
         assert_eq!(count, 1, "re-ingesting the same source_id should replace, not duplicate the item row");
         let chunk_count: i64 = conn.query_row("SELECT COUNT(*) FROM knowledge_chunk_meta", [], |r| r.get(0)).unwrap();
         assert_eq!(chunk_count, 1, "old chunks should be deleted, not left orphaned, on re-ingest");
+    }
+
+    #[tokio::test]
+    async fn delete_by_source_removes_item_row_and_chunks() {
+        let store = store();
+        store
+            .ingest(IngestDoc {
+                source_type: "vault_note".into(),
+                source_id: "30 - Backlog/Tech/Throwaway.md".into(),
+                title: Some("Throwaway".into()),
+                content: "a note that will be deleted".into(),
+                tags: vec![],
+                session_id: None,
+            })
+            .await
+            .unwrap();
+
+        store.delete_by_source("vault_note", "30 - Backlog/Tech/Throwaway.md").await.unwrap();
+
+        let conn = store.conn.lock().unwrap();
+        let item_count: i64 =
+            conn.query_row("SELECT COUNT(*) FROM knowledge_items WHERE id = ?1", params!["vault_note:30 - Backlog/Tech/Throwaway.md"], |r| r.get(0)).unwrap();
+        assert_eq!(item_count, 0, "the knowledge_items row itself should be gone, not just its chunks");
+        let chunk_count: i64 = conn.query_row("SELECT COUNT(*) FROM knowledge_chunk_meta", [], |r| r.get(0)).unwrap();
+        assert_eq!(chunk_count, 0);
+    }
+
+    #[tokio::test]
+    async fn vault_note_paths_only_returns_vault_notes() {
+        let store = store();
+        store
+            .ingest(IngestDoc {
+                source_type: "vault_note".into(),
+                source_id: "50 - Notes/Some Idea.md".into(),
+                title: None,
+                content: "an idea".into(),
+                tags: vec![],
+                session_id: None,
+            })
+            .await
+            .unwrap();
+        store
+            .ingest(IngestDoc {
+                source_type: "external_ingest".into(),
+                source_id: "external:1".into(),
+                title: None,
+                content: "not a vault note".into(),
+                tags: vec![],
+                session_id: None,
+            })
+            .await
+            .unwrap();
+
+        let paths = store.vault_note_paths().await.unwrap();
+        assert_eq!(paths, vec!["50 - Notes/Some Idea.md".to_string()]);
     }
 
     #[tokio::test]

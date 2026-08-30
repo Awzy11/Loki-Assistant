@@ -17,7 +17,12 @@ function App() {
   const textareaRef = useRef<HTMLTextAreaElement>(null);
 
   useEffect(() => {
-    getHistory().then(setHistory).catch(() => {});
+    getHistory()
+      .then(({ turns, inRoutineMode: restored }) => {
+        setHistory(turns);
+        setInRoutineMode(restored);
+      })
+      .catch(() => {});
   }, []);
 
   useEffect(() => {

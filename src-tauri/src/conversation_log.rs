@@ -1,5 +1,6 @@
 use crate::knowledge::KnowledgeStore;
 use crate::obsidian::ObsidianClient;
+use crate::providers::Message;
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -159,6 +160,76 @@ pub fn log_conversation_turn(
     });
 }
 
+/// Finds the vault path for a session that already has a conversation log, without knowing
+/// what date it started on (a session can span days, so `path_for_session`'s `local_date_today`
+/// can't be reused for lookup — only for the first-ever write). Lists `98 - Loki
+/// Conversations/` and matches the file whose name ends with `- {session_id}.md`.
+pub async fn find_log_path_for_session(obsidian: &ObsidianClient, session_id: &str) -> Option<String> {
+    let entries = obsidian.list_files(Some(CONVERSATION_LOG_DIR)).await.ok()?;
+    let suffix = format!("- {session_id}.md");
+    entries.into_iter().find(|e| e.ends_with(&suffix)).map(|e| format!("{CONVERSATION_LOG_DIR}/{e}"))
+}
+
+/// Reads a session's conversation log back into the `Vec<Message>` shape `SessionState.history`
+/// expects — restores **display history only**. Deliberately doesn't attempt to restore live
+/// Routine Mode state (`SessionState.routine_claude_session`): that's a separate Claude CLI
+/// session UUID used for `--resume`, never persisted anywhere (including here), and recovering
+/// it is a bigger, separate problem — a process restart already silently drops live routine
+/// state today regardless of this function existing. See `Core::ensure_session_seeded`.
+pub async fn load_history_from_log(obsidian: &ObsidianClient, path: &str) -> anyhow::Result<Vec<Message>> {
+    let content = obsidian.read_file(path).await?;
+    Ok(parse_log(&content))
+}
+
+fn strip_frontmatter(content: &str) -> &str {
+    match content.strip_prefix("---\n") {
+        Some(rest) => match rest.find("\n---\n\n") {
+            Some(idx) => &rest[idx + "\n---\n\n".len()..],
+            None => content,
+        },
+        None => content,
+    }
+}
+
+/// Inverse of `turn_block`: splits the log body into one raw block per `## {role} —
+/// {datetime}` heading, line-by-line rather than via a fixed-offset split, so it's tolerant of
+/// blank lines inside a turn's content.
+fn split_turn_blocks(body: &str) -> Vec<String> {
+    let mut blocks: Vec<String> = Vec::new();
+    for line in body.lines() {
+        if let Some(heading) = line.strip_prefix("## ") {
+            blocks.push(heading.to_string());
+        } else if let Some(last) = blocks.last_mut() {
+            last.push('\n');
+            last.push_str(line);
+        }
+    }
+    blocks
+}
+
+/// Exact inverse of `frontmatter` + `turn_block` — parses a conversation log note's full
+/// content back into ordered `Message`s. Unknown/malformed headings are skipped rather than
+/// erroring, so a log file edited by hand (or a future format tweak) degrades gracefully
+/// instead of losing the whole session's display history.
+fn parse_log(content: &str) -> Vec<Message> {
+    let body = strip_frontmatter(content);
+    let mut messages = Vec::new();
+    for block in split_turn_blocks(body) {
+        let mut parts = block.splitn(2, '\n');
+        let heading = parts.next().unwrap_or("");
+        let turn_content = parts.next().unwrap_or("").trim();
+        let role = match heading.split(" — ").next().unwrap_or("").trim() {
+            "User" => "user",
+            "Loki" => "assistant",
+            _ => continue,
+        };
+        if !turn_content.is_empty() {
+            messages.push(Message { role: role.to_string(), content: turn_content.to_string(), tool_calls: None, tool_name: None });
+        }
+    }
+    messages
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -178,6 +249,35 @@ mod tests {
         let dt = local_datetime_now();
         assert!(!dt.is_empty());
         assert!(!dt.contains("UTC fallback"), "got: {dt}");
+    }
+
+    #[test]
+    fn parse_log_round_trips_a_written_conversation() {
+        // Exercises the exact same writer functions `log_conversation_turn` uses
+        // (`frontmatter` + `turn_block`), then parses the result back — catches format drift
+        // between the write and read sides going forward.
+        let mut written = frontmatter("session-abc", Some("bod"));
+        written.push_str(&turn_block("User", "What are today's MITs?"));
+        written.push_str(&turn_block("Loki", "Your Today's 3 are:\n1. Finish the report\n2. Gym"));
+        written.push_str(&turn_block("User", "Sounds good."));
+
+        let messages = parse_log(&written);
+        assert_eq!(messages.len(), 3);
+        assert_eq!(messages[0].role, "user");
+        assert_eq!(messages[0].content, "What are today's MITs?");
+        assert_eq!(messages[1].role, "assistant");
+        assert_eq!(messages[1].content, "Your Today's 3 are:\n1. Finish the report\n2. Gym");
+        assert_eq!(messages[2].role, "user");
+        assert_eq!(messages[2].content, "Sounds good.");
+    }
+
+    #[test]
+    fn parse_log_skips_frontmatter_and_handles_no_routine() {
+        let mut written = frontmatter("session-xyz", None);
+        written.push_str(&turn_block("User", "hello"));
+        let messages = parse_log(&written);
+        assert_eq!(messages.len(), 1);
+        assert_eq!(messages[0].content, "hello");
     }
 
     #[test]

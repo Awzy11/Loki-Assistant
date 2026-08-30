@@ -10,7 +10,7 @@
 //! wherever the caller wants. Phase 2.5 adds bearer-token auth to every route; until then this
 //! carries more risk than the existing routes did, not less.
 
-use crate::config::{config_dir, secrets_path};
+use crate::config::{config_dir, secrets_path, ClaudeConfig};
 use crate::secrets;
 use serde::{Deserialize, Serialize};
 use serde_json::Value as Json;
@@ -118,6 +118,26 @@ pub fn save_backend(section: &str, input: BackendInput) -> anyhow::Result<()> {
         write_secrets_toml(&secrets_doc)?;
     }
     Ok(())
+}
+
+/// `[claude]` (`binary_path`/`timeout_secs`/`routine_working_dir`) doesn't fit the
+/// vendor+api_key shape `get_backend`/`save_backend` assume — `save_backend` unconditionally
+/// writes a `vendor` key, which has no meaning here. Reads/writes the `[claude]` table
+/// directly instead, via the same `ClaudeConfig` struct `config::load` already deserializes
+/// into, so there's exactly one definition of what fields exist.
+pub fn get_claude_config() -> anyhow::Result<ClaudeConfig> {
+    let doc = read_toml()?;
+    match doc.get("claude") {
+        Some(table) => Ok(table.clone().try_into()?),
+        None => Ok(ClaudeConfig::default()),
+    }
+}
+
+pub fn save_claude_config(input: ClaudeConfig) -> anyhow::Result<()> {
+    let mut doc = read_toml()?;
+    let table = doc.as_table_mut().ok_or_else(|| anyhow::anyhow!("config.toml root isn't a table"))?;
+    table.insert("claude".to_string(), Toml::try_from(&input)?);
+    write_toml(&doc)
 }
 
 fn toml_to_json(v: &Toml) -> Json {

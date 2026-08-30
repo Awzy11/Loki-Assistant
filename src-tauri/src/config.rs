@@ -53,7 +53,7 @@ pub struct ObsidianConfig {
     pub api_key: String,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ClaudeConfig {
     #[serde(default = "default_claude_binary")]
     pub binary_path: String,

@@ -32,6 +32,19 @@ async fn save_llm_config(
         .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))
 }
 
+/// Dedicated pair for `[claude]` — see `config_api::get_claude_config`'s doc comment for why
+/// this doesn't go through the generic `{section}` handlers above (vendor/api_key-shaped,
+/// doesn't fit `binary_path`/`timeout_secs`/`routine_working_dir`).
+async fn get_claude_config() -> Result<Json<crate::config::ClaudeConfig>, (StatusCode, String)> {
+    config_api::get_claude_config().map(Json).map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))
+}
+
+async fn save_claude_config(Json(input): Json<crate::config::ClaudeConfig>) -> Result<StatusCode, (StatusCode, String)> {
+    config_api::save_claude_config(input)
+        .map(|_| StatusCode::NO_CONTENT)
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))
+}
+
 // --- /api/v1/* — the external integration surface (Phase 2.5) ---
 
 #[derive(Deserialize)]
@@ -130,9 +143,17 @@ async fn v1_ingest(
         .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))
 }
 
+#[derive(serde::Serialize)]
+struct V1HistoryResponse {
+    turns: Vec<crate::core::ChatTurn>,
+    in_routine_mode: bool,
+}
+
 async fn v1_history(State(core): State<Arc<Core>>, Query(params): Query<HashMap<String, String>>) -> impl IntoResponse {
     let session_id = params.get("session_id").cloned().unwrap_or_else(|| "default".to_string());
-    Json(core.get_history_in_session(&session_id).await)
+    let turns = core.get_history_in_session(&session_id).await;
+    let in_routine_mode = core.is_in_routine_mode(&session_id);
+    Json(V1HistoryResponse { turns, in_routine_mode })
 }
 
 /// Builds the HTTP API router. `static_dir`, if given, is the built frontend
@@ -152,6 +173,7 @@ async fn v1_history(State(core): State<Arc<Core>>, Query(params): Query<HashMap<
 pub fn router(core: Arc<Core>, static_dir: Option<PathBuf>) -> Router {
     let api = Router::new()
         .route("/api/config/{section}", get(get_llm_config).post(save_llm_config))
+        .route("/api/config/claude", get(get_claude_config).post(save_claude_config))
         .route("/api/v1/chat", post(v1_chat))
         .route("/api/v1/query", post(v1_query))
         .route("/api/v1/ingest", post(v1_ingest))
