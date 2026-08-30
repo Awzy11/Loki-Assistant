@@ -81,7 +81,10 @@ function App() {
     <main className="loki-shell">
       <header className="loki-header">
         <div className="loki-header-row">
-          <h1>Loki</h1>
+          <div className="loki-brand">
+            <img src="/loki.svg" alt="" className="loki-logo" width={24} height={24} />
+            <h1>Loki</h1>
+          </div>
           <nav className="loki-nav">
             <button
               type="button"

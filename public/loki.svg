@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <!-- Loki app icon source — a blocky "L" monogram in the app's own amber accent color
+       (matches .loki-routine-banner's #e6c76b) on the app's own dark background (#14151a),
+       with a small blue spark echoing the primary UI accent (#4a6fd6). Regenerate all
+       platform icon sizes/formats from this file with:
+         npx tauri icon assets/icon-source.svg
+  -->
+  <rect width="512" height="512" rx="112" fill="#14151a"/>
+  <path d="M150 120 H226 V316 H372 V392 H150 Z" fill="#e6c76b"/>
+  <circle cx="382" cy="146" r="30" fill="#4a6fd6"/>
+</svg>

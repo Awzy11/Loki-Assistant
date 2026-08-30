@@ -33,6 +33,17 @@ body {
   justify-content: space-between;
 }
 
+.loki-brand {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.loki-logo {
+  border-radius: 6px;
+  flex-shrink: 0;
+}
+
 .loki-header h1 {
   margin: 0;
   font-size: 1.3rem;
@@ -52,12 +63,22 @@ body {
   color: #a3a3ad;
   font-size: 0.8rem;
   cursor: pointer;
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+.loki-nav button:hover {
+  border-color: #45454f;
+  color: #e6e6ea;
 }
 
 .loki-nav button.loki-nav-active {
   background: #1f2028;
   color: #e6e6ea;
   border-color: #4a6fd6;
+}
+
+.loki-nav button.loki-nav-active:hover {
+  border-color: #6485de;
 }
 
 .loki-settings {
@@ -123,6 +144,11 @@ body {
   color: white;
   font-weight: 600;
   cursor: pointer;
+  transition: background-color 0.15s ease;
+}
+
+.loki-settings-section button:hover {
+  background: #5c7de0;
 }
 
 .loki-settings-status {
@@ -147,8 +173,9 @@ body {
 .loki-empty {
   color: #5f5f6b;
   font-size: 0.9rem;
-  margin-top: 2rem;
+  margin-top: 3rem;
   text-align: center;
+  line-height: 1.6;
 }
 
 .loki-turn {
@@ -369,6 +396,11 @@ body {
   color: white;
   font-weight: 600;
   cursor: pointer;
+  transition: background-color 0.15s ease;
+}
+
+.loki-input-row button:hover:not(:disabled) {
+  background: #5c7de0;
 }
 
 .loki-input-row button:disabled {
