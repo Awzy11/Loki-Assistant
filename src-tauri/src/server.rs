@@ -2,7 +2,7 @@ use crate::config_api::{self, BackendInput, PublicBackend};
 use crate::core::{Core, SendMessageError};
 use crate::knowledge::SearchResult;
 use axum::{
-    extract::{Path, Query, State},
+    extract::{Multipart, Path, Query, State},
     http::StatusCode,
     middleware,
     response::{IntoResponse, Json},
@@ -15,6 +15,8 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use tower_http::cors::{Any, CorsLayer};
 use tower_http::services::{ServeDir, ServeFile};
+use tower_http::trace::{DefaultMakeSpan, DefaultOnResponse, TraceLayer};
+use tracing::Level;
 
 /// `section` is `"llm"` or `"embedding"`. Reads/writes `config.toml` + the encrypted
 /// secrets file directly, independent of `core` — a save here takes effect on Loki's next
@@ -63,17 +65,14 @@ struct V1ChatResponse {
     in_routine_mode: bool,
 }
 
-/// Session-scoped chat — unlike legacy `/api/message` (always `DEFAULT_SESSION`), an
-/// external caller gets its own independent conversation. Omit `session_id` to start a new
-/// one; the response always echoes back which session was used.
-async fn v1_chat(
-    State(core): State<Arc<Core>>,
-    Json(req): Json<V1ChatRequest>,
-) -> Result<Json<V1ChatResponse>, (StatusCode, String)> {
-    let session_id = req.session_id.unwrap_or_else(|| core.new_session());
-    // allow_routines: true — this handler sits behind bearer-token auth (see `router()`),
-    // which is the deliberate gate for Routine Mode's real Claude Code session access.
-    core.send_message_in_session(&session_id, req.message, true)
+/// Shared by `v1_chat` and the voice-note webhook — same underlying turn, different body
+/// shapes on the way in (JSON vs. multipart form data; see `webhook_voice_note`'s doc comment
+/// for why the webhook doesn't just reuse `v1_chat` directly).
+async fn chat_turn(core: &Core, session_id: String, message: String) -> Result<Json<V1ChatResponse>, (StatusCode, String)> {
+    // allow_routines: true — every caller of this sits behind bearer-token auth of some kind
+    // (see `router()`), which is the deliberate gate for Routine Mode's real Claude Code
+    // session access.
+    core.send_message_in_session(&session_id, message, true)
         .await
         .map(|reply| {
             let in_routine_mode = core.is_in_routine_mode(&session_id);
@@ -86,6 +85,54 @@ async fn v1_chat(
             };
             (status, e.to_string())
         })
+}
+
+/// Session-scoped chat — unlike legacy `/api/message` (always `DEFAULT_SESSION`), an
+/// external caller gets its own independent conversation. Omit `session_id` to start a new
+/// one; the response always echoes back which session was used.
+async fn v1_chat(State(core): State<Arc<Core>>, Json(req): Json<V1ChatRequest>) -> Result<Json<V1ChatResponse>, (StatusCode, String)> {
+    let session_id = req.session_id.unwrap_or_else(|| core.new_session());
+    chat_turn(&core, session_id, req.message).await
+}
+
+/// `multipart/form-data`, not JSON — the Pebble Index 01's phone companion app posts three
+/// fields (`transcription`, `recordedAt` — unix ms, `client` — device name, e.g. `"ring"`).
+/// Confirmed live, 2026-08-30, by watching an actual real payload land verbatim in the vault
+/// conversation log (a plain-`String`-body version of this handler was tried first, based on
+/// an earlier 415 that turned out to mean "wrong Content-Type for Json", not "not JSON at
+/// all" — the raw multipart boundary markers ended up in the message text and confused the
+/// model, which is what surfaced the real format). Only `transcription` becomes the chat
+/// message; `recordedAt`/`client` are parsed but not currently used for anything (no obvious
+/// need yet — logged as a debug line in case that changes). Always starts a fresh session (a
+/// voice note doesn't carry a `session_id` to resume) — every voice note is its own standalone
+/// conversation, logged to `98 - Loki Conversations/` like any other turn.
+async fn webhook_voice_note(State(core): State<Arc<Core>>, mut multipart: Multipart) -> Result<Json<V1ChatResponse>, (StatusCode, String)> {
+    let mut transcription: Option<String> = None;
+    let mut client: Option<String> = None;
+    let mut recorded_at: Option<String> = None;
+
+    while let Some(field) =
+        multipart.next_field().await.map_err(|e| (StatusCode::BAD_REQUEST, format!("malformed multipart body: {e}")))?
+    {
+        let name = field.name().unwrap_or("").to_string();
+        let text = field.text().await.map_err(|e| (StatusCode::BAD_REQUEST, format!("couldn't read field '{name}': {e}")))?;
+        match name.as_str() {
+            "transcription" => transcription = Some(text),
+            "client" => client = Some(text),
+            "recordedAt" => recorded_at = Some(text),
+            _ => {} // unrecognized field — ignore rather than reject, in case Pebble adds more later
+        }
+    }
+
+    let message = transcription
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| (StatusCode::BAD_REQUEST, "multipart body had no non-empty 'transcription' field".to_string()))?;
+
+    eprintln!("[loki-debug] voice-note webhook: client={client:?} recordedAt={recorded_at:?}");
+
+    let session_id = core.new_session();
+    chat_turn(&core, session_id, message).await
 }
 
 #[derive(Deserialize)]
@@ -183,17 +230,33 @@ pub fn router(core: Arc<Core>, static_dir: Option<PathBuf>) -> Router {
 
     // A separate token from the rest of `/api/v1/*` — this one gets handed to the Pebble
     // Index 01's phone companion app, a *device*, not typed into Settings once by the owner
-    // himself. Same handler as `/api/v1/chat` (a voice note is just a chat message from a
-    // different kind of caller) — conversation logging to `98 - Loki Conversations/` is
-    // therefore automatic, for free, via the same path every other chat turn already takes.
-    // No live push/desktop notification on the reply yet (deliberately deferred — see
-    // "Webhook" in the README); check `98 - Loki Conversations/` or the chat UI to see it.
+    // himself. `webhook_voice_note` shares `v1_chat`'s underlying turn logic (`chat_turn`) —
+    // a voice note is just a chat message from a different kind of caller — so conversation
+    // logging to `98 - Loki Conversations/` is automatic, for free, via the same path every
+    // other chat turn already takes. No live push/desktop notification on the reply yet
+    // (deliberately deferred — see "Webhook" in the README); check `98 - Loki Conversations/`
+    // or the chat UI to see it.
     let webhook = Router::new()
-        .route("/api/v1/webhook/voice-note", post(v1_chat))
+        .route("/api/v1/webhook/voice-note", post(webhook_voice_note))
         .route_layer(middleware::from_fn(crate::auth::require_webhook_token))
         .with_state(core);
 
-    let combined = api.merge(webhook).layer(CorsLayer::new().allow_origin(Any).allow_methods(Any).allow_headers(Any));
+    // TraceLayer added last (outermost) so it logs every request that reaches this process at
+    // all — including ones the auth middleware rejects — since that's exactly the "did it even
+    // arrive, and with what status" visibility this codebase didn't have until a real webhook
+    // debugging session (2026-08-30) needed it.
+    let combined = api
+        .merge(webhook)
+        .layer(CorsLayer::new().allow_origin(Any).allow_methods(Any).allow_headers(Any))
+        .layer(
+            // Explicit INFO level on both ends — TraceLayer's own defaults are DEBUG, which
+            // the default "info" log level (see bin/server.rs) silently drops. Found the hard
+            // way: the layer compiled and ran with zero visible output against a real test
+            // request until this was made explicit.
+            TraceLayer::new_for_http()
+                .make_span_with(DefaultMakeSpan::new().level(Level::INFO))
+                .on_response(DefaultOnResponse::new().level(Level::INFO)),
+        );
 
     match static_dir {
         Some(dir) => {

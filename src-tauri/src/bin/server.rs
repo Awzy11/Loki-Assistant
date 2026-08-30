@@ -5,6 +5,12 @@ use std::sync::Arc;
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
+    // Defaults to INFO if RUST_LOG isn't set — enough for TraceLayer's per-request lines
+    // (method, path, status, latency) without needing to opt in explicitly every deploy.
+    tracing_subscriber::fmt()
+        .with_env_filter(tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into()))
+        .init();
+
     let cfg = config::load()?;
     let core = Arc::new(Core::new(cfg));
     core.spawn_knowledge_reconciliation();
