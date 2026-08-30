@@ -1,29 +1,20 @@
-import { invoke, isTauri } from "@tauri-apps/api/core";
-
 export type Turn = { role: "user" | "assistant"; content: string };
 export type ChatResult = { reply: string; inRoutineMode: boolean };
 export type HistoryResult = { turns: Turn[]; inRoutineMode: boolean };
 
 /**
- * Same UI, two front doors: inside the Tauri desktop app, calls go straight to
- * the Rust core in-process via IPC. In a plain browser (the standalone web
- * deployment, served by the `loki-server` binary), the exact same calls go over
- * HTTP to that same core. Nothing above this file needs to know which one it's
- * talking to.
+ * One transport now, not two: the desktop app became a thin native shell (2026-08-30) — a
+ * window pointed at a real `loki-server` instance's URL, no embedded `Core`, no Tauri IPC
+ * bridge injected into that remote origin. So "the desktop app" and "a browser tab" are the
+ * same client from here on — bearer-token `fetch` calls against `/api/v1/*`, full stop. The
+ * earlier Tauri-IPC-vs-web branching (`invoke("send_message_v1", ...)` etc.) is gone
+ * entirely, not just unreachable — those Tauri commands no longer exist on the Rust side
+ * either (see `lib.rs::run`'s doc comment), so keeping the branch would have meant dead code
+ * that errors confusingly if anything ever did reach it.
  *
- * Both now go through the v1 (Routine Mode-capable) path — `send_message_v1`/
- * `get_history_v1` on Tauri, `/api/v1/chat`/`/api/v1/history` on the web. The
- * legacy `sendMessageTauri`/`sendMessageWeb`-shaped single-conversation API is
- * gone from here; Routine Mode needs a real session_id either way, so there's no
- * reason to keep two code paths where "Loki's actual chat UI" is one of them.
- *
- * Session id persistence: kept in `localStorage` (`loki_session_id`) so a page
- * reload — much more likely in the browser than a desktop-app restart — doesn't
- * silently orphan a conversation mid-routine. Chat *history* still isn't
- * persisted across restarts (a separate, pre-existing gap — see README "Known
- * gaps") — this only keeps the session_id itself so `--resume`-backed Routine
- * Mode conversations survive a reload; ordinary local-model chat continuing on
- * the same id is a harmless side effect, not the point.
+ * Session id persistence: kept in `localStorage` (`loki_session_id`) so a reload doesn't
+ * silently orphan a conversation mid-routine. Chat *history* also survives a `loki-server`
+ * restart now (`Core::ensure_session_seeded` reads it back from the vault conversation log).
  */
 
 const SESSION_STORAGE_KEY = "loki_session_id";
@@ -46,7 +37,6 @@ function rememberSessionId(id: string) {
   }
 }
 
-/** Only used by the web transport — Tauri IPC needs no token (see transport.ts's module doc). */
 export function getStoredApiToken(): string {
   try {
     return localStorage.getItem(TOKEN_STORAGE_KEY) ?? "";
@@ -63,22 +53,15 @@ export function setStoredApiToken(token: string) {
   }
 }
 
-async function sendMessageTauri(message: string): Promise<ChatResult> {
-  const res = await invoke<{ session_id: string; reply: string; in_routine_mode: boolean }>("send_message_v1", {
-    sessionId: sessionId ?? undefined,
-    message,
-  });
-  rememberSessionId(res.session_id);
-  return { reply: res.reply, inRoutineMode: res.in_routine_mode };
+/** `/api/config/*` and `/api/v1/*` share this — returns `{}` rather than throwing when no
+ * token is set yet, so Settings/the chat UI can still render their "no token" state instead
+ * of crashing on load. */
+function authHeaderIfPresent(): Record<string, string> {
+  const token = getStoredApiToken();
+  return token ? { Authorization: `Bearer ${token}` } : {};
 }
 
-async function getHistoryTauri(): Promise<HistoryResult> {
-  if (!sessionId) return { turns: [], inRoutineMode: false };
-  const res = await invoke<{ turns: Turn[]; in_routine_mode: boolean }>("get_history_v1", { sessionId });
-  return { turns: res.turns, inRoutineMode: res.in_routine_mode };
-}
-
-async function sendMessageWeb(message: string): Promise<ChatResult> {
+export async function sendMessage(message: string): Promise<ChatResult> {
   const token = getStoredApiToken();
   if (!token) {
     throw new Error(
@@ -96,7 +79,7 @@ async function sendMessageWeb(message: string): Promise<ChatResult> {
   return { reply: body.reply, inRoutineMode: body.in_routine_mode };
 }
 
-async function getHistoryWeb(): Promise<HistoryResult> {
+export async function getHistory(): Promise<HistoryResult> {
   if (!sessionId) return { turns: [], inRoutineMode: false };
   const token = getStoredApiToken();
   if (!token) return { turns: [], inRoutineMode: false };
@@ -108,9 +91,6 @@ async function getHistoryWeb(): Promise<HistoryResult> {
   return { turns: body.turns, inRoutineMode: body.in_routine_mode };
 }
 
-export const sendMessage = isTauri() ? sendMessageTauri : sendMessageWeb;
-export const getHistory = isTauri() ? getHistoryTauri : getHistoryWeb;
-
 /** A `[llm]`/`[embedding]` backend as read back from config.toml + the encrypted secrets
  * file — `has_api_key` tells you whether one is set without ever exposing it. */
 export type PublicBackend = {
@@ -119,21 +99,13 @@ export type PublicBackend = {
   [field: string]: string | number | boolean;
 };
 
-async function getLlmConfigTauri(section: string): Promise<PublicBackend | null> {
-  return invoke<PublicBackend | null>("get_llm_config", { section });
-}
-
-async function saveLlmConfigTauri(section: string, input: Record<string, unknown>): Promise<void> {
-  return invoke<void>("save_llm_config", { section, input });
-}
-
-async function getLlmConfigWeb(section: string): Promise<PublicBackend | null> {
+export async function getLlmConfig(section: string): Promise<PublicBackend | null> {
   const res = await fetch(`/api/config/${section}`, { headers: authHeaderIfPresent() });
   if (!res.ok) throw new Error(await res.text());
   return res.json();
 }
 
-async function saveLlmConfigWeb(section: string, input: Record<string, unknown>): Promise<void> {
+export async function saveLlmConfig(section: string, input: Record<string, unknown>): Promise<void> {
   const res = await fetch(`/api/config/${section}`, {
     method: "POST",
     headers: { "Content-Type": "application/json", ...authHeaderIfPresent() },
@@ -142,19 +114,6 @@ async function saveLlmConfigWeb(section: string, input: Record<string, unknown>)
   if (!res.ok) throw new Error(await res.text());
 }
 
-/** `/api/config/*` has required bearer-token auth since before Routine Mode existed — this
- * was already true, just never wired up on the web frontend (Tauri never needed it, since
- * `get_llm_config`/`save_llm_config` call `config_api` directly, bypassing HTTP entirely).
- * Returns `{}` rather than throwing when no token is set yet, so Settings can still render
- * its "no token" state instead of crashing on load. */
-function authHeaderIfPresent(): Record<string, string> {
-  const token = getStoredApiToken();
-  return token ? { Authorization: `Bearer ${token}` } : {};
-}
-
-export const getLlmConfig = isTauri() ? getLlmConfigTauri : getLlmConfigWeb;
-export const saveLlmConfig = isTauri() ? saveLlmConfigTauri : saveLlmConfigWeb;
-
 /** Mirrors Rust's `ClaudeConfig` (`src-tauri/src/config.rs`). */
 export type ClaudeConfig = {
   binary_path: string;
@@ -162,21 +121,13 @@ export type ClaudeConfig = {
   routine_working_dir: string | null;
 };
 
-async function getClaudeConfigTauri(): Promise<ClaudeConfig> {
-  return invoke<ClaudeConfig>("get_claude_config");
-}
-
-async function saveClaudeConfigTauri(input: ClaudeConfig): Promise<void> {
-  return invoke<void>("save_claude_config", { input });
-}
-
-async function getClaudeConfigWeb(): Promise<ClaudeConfig> {
+export async function getClaudeConfig(): Promise<ClaudeConfig> {
   const res = await fetch("/api/config/claude", { headers: authHeaderIfPresent() });
   if (!res.ok) throw new Error(await res.text());
   return res.json();
 }
 
-async function saveClaudeConfigWeb(input: ClaudeConfig): Promise<void> {
+export async function saveClaudeConfig(input: ClaudeConfig): Promise<void> {
   const res = await fetch("/api/config/claude", {
     method: "POST",
     headers: { "Content-Type": "application/json", ...authHeaderIfPresent() },
@@ -184,6 +135,3 @@ async function saveClaudeConfigWeb(input: ClaudeConfig): Promise<void> {
   });
   if (!res.ok) throw new Error(await res.text());
 }
-
-export const getClaudeConfig = isTauri() ? getClaudeConfigTauri : getClaudeConfigWeb;
-export const saveClaudeConfig = isTauri() ? saveClaudeConfigTauri : saveClaudeConfigWeb;

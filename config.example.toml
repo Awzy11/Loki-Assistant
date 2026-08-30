@@ -55,7 +55,19 @@ api_key = "REPLACE_ME"
 # Required for Routine Mode (running /bod, /eod, etc. — see README "Routine Mode") — not
 # needed for plain escalate_to_claude, which is deliberately vault-context-free. Must point
 # at the directory containing the vault-aware CLAUDE.md project and ~/.claude/commands'
-# matching setup, on THIS machine (wherever loki-server/the desktop app actually runs) — so
-# command files, CLAUDE.md, and MCP config resolve exactly as they do in an interactive
+# matching setup, on THIS machine (wherever loki-server runs — the desktop app is a thin
+# client with no [claude]/[llm]/[obsidian] config of its own at all, see [desktop] below) —
+# so command files, CLAUDE.md, and MCP config resolve exactly as they do in an interactive
 # `claude` session. Routine Mode errors clearly if this is unset rather than guessing.
 # routine_working_dir = "/home/user/Desktop"
+
+# --- Desktop app only (2026-08-30) ---
+# The Loki desktop app is a thin native shell — it runs no Core, no knowledge store, and needs
+# NONE of the [llm]/[embedding]/[obsidian]/[claude] config above. Its only setting is which
+# real loki-server instance to point its window at. On the SAME machine as loki-server, the
+# default (127.0.0.1:8420) just works — omit this section entirely. On a different machine
+# (a laptop, say), point it at that machine's Tailscale IP:port directly — NOT
+# https://loki.lan/, since a webview is stricter than a browser about trusting a self-signed
+# cert (same reason this session's own Playwright testing used the Tailscale IP directly).
+# [desktop]
+# server_url = "http://100.64.0.12:8420"

@@ -110,6 +110,53 @@ impl Config {
     }
 }
 
+/// The desktop app's *entire* configuration (2026-08-30) — it's a thin native shell around a
+/// real `loki-server` instance (see `lib.rs::run`'s doc comment), not a second place running
+/// its own `Core`/knowledge store/Ollama+Obsidian credentials. Deliberately not a field on
+/// `Config` above: that struct requires `llm`/`obsidian` unconditionally, which a thin client
+/// has no business needing on every machine it's installed on — `load_desktop` below parses
+/// only the `[desktop]` table, independent of whether the rest of `config.toml`'s schema is
+/// present, valid, or even exists at all.
+#[derive(Debug, Clone, Deserialize)]
+pub struct DesktopConfig {
+    /// Where the real `Core` lives — e.g. `http://100.64.0.12:8420` (a `loki-server`
+    /// instance's Tailscale IP:port; matches the pattern already proven to work for this
+    /// deployment — see the README's Routine Mode / testing notes on why the Tailscale IP
+    /// directly, not `https://loki.lan/`, sidesteps the self-signed-cert trust problem a
+    /// webview is stricter about than a full browser). Defaults to `127.0.0.1:8420` for the
+    /// common case of running the desktop app on the same machine as `loki-server` itself.
+    #[serde(default = "default_desktop_server_url")]
+    pub server_url: String,
+}
+
+impl Default for DesktopConfig {
+    fn default() -> Self {
+        Self { server_url: default_desktop_server_url() }
+    }
+}
+
+fn default_desktop_server_url() -> String {
+    "http://127.0.0.1:8420".to_string()
+}
+
+/// Best-effort: a missing file, missing `[desktop]` table, or any other config.toml problem
+/// all just fall back to the default — the desktop app has nothing else it strictly needs to
+/// launch, unlike `load()` above (used by `loki-server`/`loki-mcp`, which have real
+/// llm/obsidian dependencies and fail loudly if those are wrong).
+pub fn load_desktop() -> DesktopConfig {
+    #[derive(Deserialize, Default)]
+    struct Wrapper {
+        #[serde(default)]
+        desktop: Option<DesktopConfig>,
+    }
+    let loaded = config_path()
+        .ok()
+        .and_then(|p| std::fs::read_to_string(p).ok())
+        .and_then(|raw| toml::from_str::<Wrapper>(&raw).ok())
+        .and_then(|w| w.desktop);
+    loaded.unwrap_or_default()
+}
+
 impl OllamaConfig {
     pub fn base_url(&self) -> String {
         format!("http://{}:{}", self.host, self.port)

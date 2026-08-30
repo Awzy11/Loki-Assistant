@@ -1,5 +1,4 @@
 import { useEffect, useState } from "react";
-import { isTauri } from "@tauri-apps/api/core";
 import {
   getClaudeConfig,
   getLlmConfig,
@@ -115,13 +114,12 @@ function BackendForm({ section, label }: { section: "llm" | "embedding"; label: 
 }
 
 /**
- * Web-only — the standalone `loki-server` deployment guards `/api/config/*` and `/api/v1/*`
- * behind a bearer token (see `auth.rs`), and the browser has no way to read that token off
- * disk itself. Paste it once from `~/.config/loki/api_token` on the machine running
- * `loki-server`; stored in `localStorage`, never sent anywhere except as the Authorization
- * header on Loki's own API calls. The Tauri desktop app doesn't need this at all — its chat
- * and Routine Mode commands call `Core` directly over IPC, which is already the trust
- * boundary auth exists to establish for the HTTP surface (see `transport.ts`'s module doc).
+ * `loki-server` guards `/api/config/*` and `/api/v1/*` behind a bearer token (see `auth.rs`),
+ * and neither a browser nor the desktop app's webview (a thin shell pointed at `loki-server`
+ * as of 2026-08-30 — see `transport.ts`'s module doc) has a way to read that token off disk
+ * itself. Paste it once from `~/.config/loki/api_token` on the machine running `loki-server`;
+ * stored in `localStorage`, never sent anywhere except as the Authorization header on Loki's
+ * own API calls. Every client needs this now — there's no more IPC-bypasses-auth path.
  */
 function ApiTokenSettings() {
   const [token, setToken] = useState(() => getStoredApiToken());
@@ -234,7 +232,7 @@ export default function Settings() {
         is Routine Mode's own subprocess config (the owner's personal Claude Code subscription) —
         it's not selectable as a chat/embedding backend, that stays BYOK via the sections below.
       </p>
-      {!isTauri() && <ApiTokenSettings />}
+      <ApiTokenSettings />
       <BackendForm section="llm" label="Chat model" />
       <BackendForm section="embedding" label="Embedding model" />
       <ClaudeConfigForm />

@@ -179,15 +179,28 @@ pub fn router(core: Arc<Core>, static_dir: Option<PathBuf>) -> Router {
         .route("/api/v1/ingest", post(v1_ingest))
         .route("/api/v1/history", get(v1_history))
         .route_layer(middleware::from_fn(crate::auth::require_bearer_token))
-        .with_state(core)
-        .layer(CorsLayer::new().allow_origin(Any).allow_methods(Any).allow_headers(Any));
+        .with_state(core.clone());
+
+    // A separate token from the rest of `/api/v1/*` — this one gets handed to the Pebble
+    // Index 01's phone companion app, a *device*, not typed into Settings once by the owner
+    // himself. Same handler as `/api/v1/chat` (a voice note is just a chat message from a
+    // different kind of caller) — conversation logging to `98 - Loki Conversations/` is
+    // therefore automatic, for free, via the same path every other chat turn already takes.
+    // No live push/desktop notification on the reply yet (deliberately deferred — see
+    // "Webhook" in the README); check `98 - Loki Conversations/` or the chat UI to see it.
+    let webhook = Router::new()
+        .route("/api/v1/webhook/voice-note", post(v1_chat))
+        .route_layer(middleware::from_fn(crate::auth::require_webhook_token))
+        .with_state(core);
+
+    let combined = api.merge(webhook).layer(CorsLayer::new().allow_origin(Any).allow_methods(Any).allow_headers(Any));
 
     match static_dir {
         Some(dir) => {
             let index = dir.join("index.html");
             let serve_dir = ServeDir::new(&dir).not_found_service(ServeFile::new(index));
-            api.fallback_service(serve_dir)
+            combined.fallback_service(serve_dir)
         }
-        None => api,
+        None => combined,
     }
 }
