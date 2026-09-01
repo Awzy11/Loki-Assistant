@@ -91,6 +91,10 @@ struct V1ChatResponse {
     /// Whether the `/exit` local-only override is active for this session. See
     /// `Core::is_force_local`.
     force_local: bool,
+    /// Which backend produced *this specific* reply — `"claude"`, a local provider name
+    /// (e.g. `"ollama"`), or `"system"`. See `core::SentTurn`'s doc comment for why this is
+    /// per-turn rather than folded into `in_routine_mode`.
+    via: String,
 }
 
 /// Shared by `v1_chat` and the voice-note webhook — same underlying turn, different body
@@ -112,10 +116,10 @@ async fn chat_turn_with_images(
     // session access.
     core.send_message_in_session_with_images(&session_id, message, true, images)
         .await
-        .map(|reply| {
+        .map(|turn| {
             let in_routine_mode = core.is_in_routine_mode(&session_id);
             let force_local = core.is_force_local(&session_id);
-            Json(V1ChatResponse { session_id, reply, in_routine_mode, force_local })
+            Json(V1ChatResponse { session_id, reply: turn.reply, in_routine_mode, force_local, via: turn.via })
         })
         .map_err(|e| {
             let status = match &e {

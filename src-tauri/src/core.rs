@@ -101,6 +101,18 @@ pub struct ChatTurn {
     pub content: String,
 }
 
+/// A completed turn's reply, plus which backend actually produced it — `"claude"` for a
+/// turn relayed via `ClaudeClient::run_routine_turn`, `self.llm.name()` (e.g. `"ollama"`,
+/// `"gemini"`) for one answered by `agent::run_turn`, or `"system"` for a synthesized reply
+/// that never touched a model at all (the `/exit` toggle confirmation). Lets a caller show a
+/// per-turn "this one went to Claude / stayed local" indicator instead of only a
+/// session-level one — see `is_in_routine_mode`'s doc comment on why that alone isn't
+/// specific enough once a session can legitimately mix backends turn by turn.
+pub struct SentTurn {
+    pub reply: String,
+    pub via: String,
+}
+
 #[derive(Debug, thiserror::Error)]
 pub enum SendMessageError {
     #[error(
@@ -247,7 +259,7 @@ impl Core {
         session_id: &str,
         message: String,
         allow_routines: bool,
-    ) -> Result<String, SendMessageError> {
+    ) -> Result<SentTurn, SendMessageError> {
         self.send_message_in_session_with_images(session_id, message, allow_routines, Vec::new()).await
     }
 
@@ -263,7 +275,7 @@ impl Core {
         message: String,
         allow_routines: bool,
         images: Vec<String>,
-    ) -> Result<String, SendMessageError> {
+    ) -> Result<SentTurn, SendMessageError> {
         self.ensure_session_seeded(session_id).await;
         let (history, active_routine_session, force_local) = {
             let mut sessions = self.sessions.lock().unwrap();
@@ -298,7 +310,7 @@ impl Core {
                 } else {
                     "Switched back to Claude Code as the default for this conversation.".to_string()
                 };
-                return self.finish_toggle_turn(session_id, history, reply, now_local, &message).await;
+                return self.finish_toggle_turn(session_id, history, reply, now_local, &message).await.map(|reply| SentTurn { reply, via: "system".to_string() });
             }
 
             // Default-to-Claude routing (2026-09-01 design decision): every turn is eligible
@@ -330,7 +342,8 @@ impl Core {
                 };
                 return self
                     .finish_routine_turn(session_id, history, reply, Some(claude_session_id), routine_name_if_starting, &message)
-                    .await;
+                    .await
+                    .map(|reply| SentTurn { reply, via: "claude".to_string() });
             }
             // Flagged local-only (or force_local) — fall through to the local path below.
             // Deliberately leaves `active_routine_session`/`routine_claude_session` untouched:
@@ -353,7 +366,7 @@ impl Core {
 
         self.log_conversation_turn(session_id, &message, &reply);
 
-        Ok(reply)
+        Ok(SentTurn { reply, via: self.llm.name().to_string() })
     }
 
     /// Shared tail for a turn relayed to Claude Code, whether starting a fresh session or

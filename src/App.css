@@ -310,6 +310,30 @@ body {
   letter-spacing: 0.05em;
   opacity: 0.55;
   margin-bottom: 0.2rem;
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.loki-via-badge {
+  text-transform: none;
+  letter-spacing: normal;
+  font-size: 0.68rem;
+  padding: 0.05rem 0.4rem;
+  border-radius: 999px;
+  border: 1px solid;
+}
+
+.loki-via-cloud {
+  color: #e6c76b;
+  border-color: #6b5a22;
+  background: #2a2416;
+}
+
+.loki-via-local {
+  color: #7ed6a0;
+  border-color: #2c6b45;
+  background: #16261c;
 }
 
 .loki-turn-user {

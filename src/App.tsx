@@ -16,6 +16,31 @@ import Settings from "./Settings";
 import Login from "./Login";
 import "./App.css";
 
+/** Per-provider badge shown on assistant turns that carry `via` (see `Turn`'s doc comment —
+ * only turns added this page session have it). `cloud: true` picks the amber cloud styling,
+ * `cloud: false` the green local styling, matching the session-level banner's color scheme.
+ * An unrecognized `via` value (a future BYOK vendor added to the backend before this map is
+ * updated) still renders — generic cloud icon, capitalized name — rather than disappearing. */
+const VIA_BADGES: Record<string, { label: string; icon: string; cloud: boolean }> = {
+  claude: { label: "Claude", icon: "☁️", cloud: true },
+  gemini: { label: "Gemini", icon: "☁️", cloud: true },
+  anthropic: { label: "Anthropic", icon: "☁️", cloud: true },
+  openai_compatible: { label: "OpenAI-compatible", icon: "☁️", cloud: true },
+  ollama: { label: "Ollama", icon: "🔒", cloud: false },
+  system: { label: "System", icon: "⚙️", cloud: false },
+};
+
+function viaBadge(via?: string) {
+  if (!via) return null;
+  const known = VIA_BADGES[via] ?? { label: via.charAt(0).toUpperCase() + via.slice(1), icon: "☁️", cloud: true };
+  if (known.label === "System") return null; // toggle confirmations aren't worth badging
+  return (
+    <span className={`loki-via-badge ${known.cloud ? "loki-via-cloud" : "loki-via-local"}`} title={`Answered by ${known.label}`}>
+      {known.icon} {known.label}
+    </span>
+  );
+}
+
 function App() {
   const [loggedIn, setLoggedIn] = useState(() => !!getStoredApiToken());
   const [view, setView] = useState<"chat" | "settings">("chat");
@@ -119,8 +144,8 @@ function App() {
     setHistory((h) => [...h, { role: "user", content: images.length ? `${message}\n\n📎 screenshot attached` : message }]);
     setSending(true);
     try {
-      const { reply, inRoutineMode: nowInRoutine, forceLocal: nowForceLocal } = await sendMessage(message, images);
-      setHistory((h) => [...h, { role: "assistant", content: reply }]);
+      const { reply, inRoutineMode: nowInRoutine, forceLocal: nowForceLocal, via } = await sendMessage(message, images);
+      setHistory((h) => [...h, { role: "assistant", content: reply, via }]);
       setInRoutineMode(nowInRoutine);
       setForceLocal(nowForceLocal);
     } catch (e) {
@@ -206,7 +231,10 @@ function App() {
         )}
         {visibleHistory.map((turn, i) => (
           <div key={clearedCount + i} className={`loki-turn loki-turn-${turn.role}`}>
-            <div className="loki-turn-role">{turn.role === "user" ? "You" : "Loki"}</div>
+            <div className="loki-turn-role">
+              {turn.role === "user" ? "You" : "Loki"}
+              {turn.role === "assistant" && viaBadge(turn.via)}
+            </div>
             <div className="loki-turn-content">
               <ReactMarkdown remarkPlugins={[remarkGfm]}>{turn.content}</ReactMarkdown>
             </div>

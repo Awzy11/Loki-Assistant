@@ -1,5 +1,9 @@
-export type Turn = { role: "user" | "assistant"; content: string };
-export type ChatResult = { reply: string; inRoutineMode: boolean; forceLocal: boolean };
+/** `via` is only ever set on a turn added during this page session (fresh from `sendMessage`)
+ * — history restored via `getHistory` doesn't carry it, since it isn't persisted anywhere
+ * (the vault conversation log has no per-turn backend field). `undefined` means "unknown /
+ * not tracked for this turn," not "was local" — don't treat it as a local indicator. */
+export type Turn = { role: "user" | "assistant"; content: string; via?: string };
+export type ChatResult = { reply: string; inRoutineMode: boolean; forceLocal: boolean; via: string };
 export type HistoryResult = { turns: Turn[]; inRoutineMode: boolean; forceLocal: boolean };
 
 /**
@@ -127,7 +131,7 @@ export async function sendMessage(message: string, images: string[] = []): Promi
   if (!res.ok) throw new Error(await res.text());
   const body = await res.json();
   rememberSessionId(body.session_id);
-  return { reply: body.reply, inRoutineMode: body.in_routine_mode, forceLocal: body.force_local };
+  return { reply: body.reply, inRoutineMode: body.in_routine_mode, forceLocal: body.force_local, via: body.via };
 }
 
 /** Captures the screen via the Tauri `capture_screenshot` command (#13) — only reachable when

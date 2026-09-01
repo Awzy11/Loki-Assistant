@@ -79,7 +79,7 @@ impl LokiMcpServer {
         // for it wasn't part of the scoped auth decision this was built against — extend
         // deliberately if wanted, not by default.
         match self.core.send_message_in_session(&session_id, req.message, false).await {
-            Ok(reply) => format!("[session_id: {session_id}]\n{reply}"),
+            Ok(turn) => format!("[session_id: {session_id}]\n{}", turn.reply),
             Err(e) => format!("error: {e}"),
         }
     }
