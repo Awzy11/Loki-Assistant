@@ -354,6 +354,16 @@ body {
   border-radius: 3px;
 }
 
+.loki-local-banner {
+  background: #16261c;
+  border-color: #2c6b45;
+  color: #7ed6a0;
+}
+
+.loki-local-banner code {
+  background: #1e3a29;
+}
+
 .loki-input-row {
   display: flex;
   align-items: flex-end;

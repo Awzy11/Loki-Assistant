@@ -1,4 +1,4 @@
-use super::{AnthropicClient, LlmProvider, OllamaClient, OpenAiCompatibleClient};
+use super::{AnthropicClient, GeminiClient, LlmProvider, OllamaClient, OpenAiCompatibleClient};
 use crate::config::{LlmBackend, OllamaConfig};
 use std::sync::Arc;
 
@@ -20,5 +20,6 @@ pub fn build(backend: &LlmBackend) -> Arc<dyn LlmProvider> {
             Arc::new(OpenAiCompatibleClient::new(base_url.clone(), api_key.clone(), model.clone()))
         }
         LlmBackend::Anthropic { api_key, model } => Arc::new(AnthropicClient::new(api_key.clone(), model.clone())),
+        LlmBackend::Gemini { api_key, model } => Arc::new(GeminiClient::new(api_key.clone(), model.clone())),
     }
 }

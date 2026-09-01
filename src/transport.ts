@@ -1,6 +1,6 @@
 export type Turn = { role: "user" | "assistant"; content: string };
-export type ChatResult = { reply: string; inRoutineMode: boolean };
-export type HistoryResult = { turns: Turn[]; inRoutineMode: boolean };
+export type ChatResult = { reply: string; inRoutineMode: boolean; forceLocal: boolean };
+export type HistoryResult = { turns: Turn[]; inRoutineMode: boolean; forceLocal: boolean };
 
 /**
  * One transport now, not two: the desktop app became a thin native shell (2026-08-30) — a
@@ -127,7 +127,7 @@ export async function sendMessage(message: string, images: string[] = []): Promi
   if (!res.ok) throw new Error(await res.text());
   const body = await res.json();
   rememberSessionId(body.session_id);
-  return { reply: body.reply, inRoutineMode: body.in_routine_mode };
+  return { reply: body.reply, inRoutineMode: body.in_routine_mode, forceLocal: body.force_local };
 }
 
 /** Captures the screen via the Tauri `capture_screenshot` command (#13) — only reachable when
@@ -159,15 +159,15 @@ export async function canCaptureScreen(): Promise<boolean> {
 }
 
 export async function getHistory(): Promise<HistoryResult> {
-  if (!sessionId) return { turns: [], inRoutineMode: false };
+  if (!sessionId) return { turns: [], inRoutineMode: false, forceLocal: false };
   const token = getStoredApiToken();
-  if (!token) return { turns: [], inRoutineMode: false };
+  if (!token) return { turns: [], inRoutineMode: false, forceLocal: false };
   const res = await fetch(`/api/v1/history?session_id=${encodeURIComponent(sessionId)}`, {
     headers: { Authorization: `Bearer ${token}` },
   });
   if (!res.ok) throw new Error(await res.text());
   const body = await res.json();
-  return { turns: body.turns, inRoutineMode: body.in_routine_mode };
+  return { turns: body.turns, inRoutineMode: body.in_routine_mode, forceLocal: body.force_local };
 }
 
 /** A `[llm]`/`[embedding]` backend as read back from config.toml + the encrypted secrets

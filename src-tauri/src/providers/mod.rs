@@ -1,10 +1,12 @@
 pub mod anthropic;
 pub mod factory;
+pub mod gemini;
 pub mod ollama;
 pub mod openai_compatible;
 pub mod types;
 
 pub use anthropic::AnthropicClient;
+pub use gemini::GeminiClient;
 pub use ollama::OllamaClient;
 pub use openai_compatible::OpenAiCompatibleClient;
 pub use types::{Message, ToolCall, ToolCallFunction, ToolDef, ToolFunctionDef};

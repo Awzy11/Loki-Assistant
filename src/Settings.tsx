@@ -10,18 +10,20 @@ import {
   type PublicBackend,
 } from "./transport";
 
-type Vendor = "ollama" | "openai_compatible" | "anthropic";
+type Vendor = "ollama" | "openai_compatible" | "anthropic" | "gemini";
 
 const VENDOR_FIELDS: Record<Vendor, string[]> = {
   ollama: ["host", "port", "model"],
   openai_compatible: ["base_url", "model"],
   anthropic: ["model"],
+  gemini: ["model"],
 };
 
 const VENDOR_LABELS: Record<Vendor, string> = {
   ollama: "Ollama (local)",
   openai_compatible: "OpenAI-compatible",
   anthropic: "Anthropic",
+  gemini: "Gemini",
 };
 
 function BackendForm({ section, label }: { section: "llm" | "embedding"; label: string }) {
@@ -134,9 +136,9 @@ function ApiTokenSettings() {
     <div className="loki-settings-section">
       <h2>Loki API token</h2>
       <p className="loki-settings-note">
-        Required for Routine Mode (running /bod, /eod, etc.) and for saving model config from
-        this web deployment. Find it at <code>~/.config/loki/api_token</code> on the machine
-        running <code>loki-server</code>.
+        Required for chatting with Loki (talks to Claude Code by default, including running
+        /bod, /eod, etc.) and for saving model config from this web deployment. Find it at{" "}
+        <code>~/.config/loki/api_token</code> on the machine running <code>loki-server</code>.
       </p>
       <label className="loki-settings-field">
         Token

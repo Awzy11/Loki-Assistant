@@ -29,6 +29,7 @@ function App() {
   const [elapsedSec, setElapsedSec] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const [inRoutineMode, setInRoutineMode] = useState(false);
+  const [forceLocal, setForceLocal] = useState(false);
   // #13 — a captured screenshot staged for the next outgoing message, or null if none.
   // "Staged, not sent yet" (rather than capturing-and-sending in one step) so you can see
   // what's about to go out and back out before it's actually attached to a turn.
@@ -40,12 +41,13 @@ function App() {
 
   useEffect(() => {
     getHistory()
-      .then(({ turns, inRoutineMode: restored }) => {
+      .then(({ turns, inRoutineMode: restored, forceLocal: restoredForceLocal }) => {
         setHistory(turns);
         // Clamp to `turns.length` in case the marker is stale (e.g. left over from a
         // session that got reset) — never hide a turn count larger than what actually exists.
         setClearedCount(Math.min(getScreenClearMarker(getCurrentSessionId()), turns.length));
         setInRoutineMode(restored);
+        setForceLocal(restoredForceLocal);
       })
       .catch(() => {});
     canCaptureScreen().then(setScreenCaptureAvailable);
@@ -117,9 +119,10 @@ function App() {
     setHistory((h) => [...h, { role: "user", content: images.length ? `${message}\n\n📎 screenshot attached` : message }]);
     setSending(true);
     try {
-      const { reply, inRoutineMode: nowInRoutine } = await sendMessage(message, images);
+      const { reply, inRoutineMode: nowInRoutine, forceLocal: nowForceLocal } = await sendMessage(message, images);
       setHistory((h) => [...h, { role: "assistant", content: reply }]);
       setInRoutineMode(nowInRoutine);
+      setForceLocal(nowForceLocal);
     } catch (e) {
       const raw = String(e);
       const hint =
@@ -168,10 +171,17 @@ function App() {
         <Settings />
       ) : (
         <>
-      {inRoutineMode && (
-        <div className="loki-routine-banner">
-          Routine mode active — talking to Claude Code directly. Type <code>/exit</code> to leave.
+      {forceLocal ? (
+        <div className="loki-routine-banner loki-local-banner">
+          Local-only mode — nothing is being sent to Claude Code. Type <code>/exit</code> to go back to Claude.
         </div>
+      ) : (
+        inRoutineMode && (
+          <div className="loki-routine-banner">
+            Talking to Claude Code by default. A pre-turn check keeps anything sensitive local automatically —
+            type <code>/exit</code> to force local-only for this conversation.
+          </div>
+        )
       )}
       {(visibleHistory.length > 0 || clearedCount > 0) && (
         <div className="loki-screen-controls">
@@ -252,7 +262,11 @@ function App() {
               send();
             }
           }}
-          placeholder={inRoutineMode ? "Reply to Claude, or type /exit... (Shift+Enter for a new line)" : "Message Loki... (Shift+Enter for a new line)"}
+          placeholder={
+            forceLocal
+              ? "Local-only — type /exit to go back to Claude... (Shift+Enter for a new line)"
+              : "Message Loki, or type /exit to force local-only... (Shift+Enter for a new line)"
+          }
           disabled={sending}
         />
         <button type="submit" disabled={sending || !input.trim()}>

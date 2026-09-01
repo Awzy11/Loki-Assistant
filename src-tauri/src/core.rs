@@ -2,6 +2,7 @@ use crate::agent;
 use crate::agent::tools::{ToolCtx, ToolRegistry};
 use crate::claude::ClaudeClient;
 use crate::config::{self, Config};
+use crate::content_classifier;
 use crate::conversation_log;
 use crate::knowledge::{IngestDoc, KnowledgeStore, QueryFilter, SearchResult, SqliteKnowledgeStore};
 use crate::obsidian::ObsidianClient;
@@ -18,10 +19,20 @@ use std::sync::{Arc, Mutex as StdMutex};
 struct SessionState {
     history: Vec<Message>,
     busy: bool,
-    /// Set while this session is mid-Routine-Mode — a real Claude Code session UUID being
-    /// relayed to via `ClaudeClient::run_routine_turn` (`--resume`). `None` means ordinary
-    /// local-model chat. See `send_message_in_session`'s routine-mode branching.
+    /// The active Claude Code session UUID this conversation relays clean (non-local-only)
+    /// turns to via `ClaudeClient::run_routine_turn` (`--resume`) — `None` until the first
+    /// turn that clears the pre-turn classifier starts one. See
+    /// `send_message_in_session`'s routing logic. Despite the name (kept from when this was
+    /// exclusively Routine Mode's field — see `ClaudeClient::run_routine_turn`'s doc comment
+    /// on that broadened scope), this is now also the default chat backend, not just named
+    /// `/command` routines.
     routine_claude_session: Option<String>,
+    /// Manual override, toggled by typing `/exit`: while `true`, every turn in this session
+    /// is answered locally regardless of what the pre-turn classifier says, without touching
+    /// `routine_claude_session` — so a later `/exit` back to `false` can resume the same
+    /// Claude session where it left off. Independent of the classifier's own per-turn
+    /// local/cloud decision; this is the owner's own override, not a substitute for it.
+    force_local: bool,
     /// This session's vault conversation-log path (`98 - Loki Conversations/*.md`), set the
     /// first time a turn is logged — `None` beforehand means "not created yet," which is how
     /// `log_conversation_turn` decides whether to write frontmatter. See `conversation_log.rs`.
@@ -139,7 +150,9 @@ fn new_claude_session_uuid() -> String {
     )
 }
 
-/// Exit command for leaving Routine Mode mid-conversation, back to ordinary local-model chat.
+/// Toggles `SessionState::force_local` — since Claude Code is the default per-turn backend
+/// (2026-09-01), this now means "force local-only for this conversation" the first time it's
+/// typed, and "go back to Claude Code by default" the next.
 const ROUTINE_EXIT_COMMAND: &str = "/exit";
 
 impl Core {
@@ -205,6 +218,7 @@ impl Core {
             history,
             busy: false,
             routine_claude_session: None,
+            force_local: false,
             conversation_log_path: Some(path),
             routine_name: None,
         });
@@ -222,12 +236,12 @@ impl Core {
         new_session_id()
     }
 
-    /// `allow_routines` gates Routine Mode, not just a default — it's the actual enforcement
-    /// point (not convention, not session-id pattern-matching) for keeping that surface behind
-    /// `/api/v1/chat`'s bearer-token auth. Callers: `server::v1_chat` (always `true`),
-    /// `mcp_server`'s `loki_chat` (always `false` — see its own comment for why) and the
-    /// Tauri `send_message_v1` command (always `true` — IPC is its own trust boundary, no
-    /// token needed there).
+    /// `allow_routines` gates whether this turn can be routed to Claude Code at all, not just
+    /// a default — it's the actual enforcement point (not convention, not session-id
+    /// pattern-matching) for keeping that surface behind `/api/v1/chat`'s bearer-token auth.
+    /// Callers: `server::v1_chat` (always `true`), `mcp_server`'s `loki_chat` (always `false`
+    /// — see its own comment for why) and the Tauri `send_message_v1` command (always `true`
+    /// — IPC is its own trust boundary, no token needed there).
     pub async fn send_message_in_session(
         &self,
         session_id: &str,
@@ -251,12 +265,13 @@ impl Core {
         images: Vec<String>,
     ) -> Result<String, SendMessageError> {
         self.ensure_session_seeded(session_id).await;
-        let (history, active_routine_session) = {
+        let (history, active_routine_session, force_local) = {
             let mut sessions = self.sessions.lock().unwrap();
             let state = sessions.entry(session_id.to_string()).or_insert_with(|| SessionState {
                 history: Vec::new(),
                 busy: false,
                 routine_claude_session: None,
+                force_local: false,
                 conversation_log_path: None,
                 routine_name: None,
             });
@@ -269,33 +284,60 @@ impl Core {
             } else {
                 Message::user_with_images(message.clone(), images)
             });
-            (state.history.clone(), state.routine_claude_session.clone())
+            (state.history.clone(), state.routine_claude_session.clone(), state.force_local)
         };
         let _release = SessionBusyGuard { sessions: &self.sessions, session_id: session_id.to_string() };
 
         if allow_routines {
-            if let Some(claude_session_id) = active_routine_session {
-                if message.trim().eq_ignore_ascii_case(ROUTINE_EXIT_COMMAND) {
-                    return self
-                        .finish_routine_turn(session_id, history, "Exited routine mode — back to normal chat.".to_string(), None, None, &message)
-                        .await;
-                }
-                let reply = self.claude.run_routine_turn(&claude_session_id, &message, false).await?;
-                return self.finish_routine_turn(session_id, history, reply, Some(claude_session_id), None, &message).await;
+            if message.trim().eq_ignore_ascii_case(ROUTINE_EXIT_COMMAND) {
+                let now_local = !force_local;
+                let reply = if now_local {
+                    "Switched to local-only for this conversation — nothing will be sent to \
+                     Claude Code until you type /exit again."
+                        .to_string()
+                } else {
+                    "Switched back to Claude Code as the default for this conversation.".to_string()
+                };
+                return self.finish_toggle_turn(session_id, history, reply, now_local, &message).await;
             }
 
-            let trigger = message.trim().trim_start_matches('/').to_lowercase();
-            if !trigger.is_empty() {
-                if let Ok(commands) = self.claude.list_available_commands() {
-                    if commands.contains(&trigger) {
-                        let claude_session_id = new_claude_session_uuid();
-                        let reply = self.claude.run_routine_turn(&claude_session_id, &message, true).await?;
-                        return self
-                            .finish_routine_turn(session_id, history, reply, Some(claude_session_id), Some(trigger), &message)
-                            .await;
-                    }
-                }
+            // Default-to-Claude routing (2026-09-01 design decision): every turn is eligible
+            // for Claude Code unless `force_local` (the `/exit` override above) is set, or
+            // the pre-turn classifier flags this specific message as local-only-shaped. The
+            // classifier call itself always runs on `self.llm` (the configured local model),
+            // never whatever this session might otherwise be talking to — see
+            // `content_classifier::should_stay_local`'s doc comment for why that has to be
+            // the case for the check to mean anything.
+            if !force_local && !content_classifier::should_stay_local(self.llm.as_ref(), &message).await {
+                let (claude_session_id, is_new_session) = match active_routine_session {
+                    Some(id) => (id, false),
+                    None => (new_claude_session_uuid(), true),
+                };
+                let reply = self.claude.run_routine_turn(&claude_session_id, &message, is_new_session).await?;
+                // Purely a label for the vault conversation log's `routine:` frontmatter
+                // (`SessionState::routine_name`) — only checked on the turn that actually
+                // starts a fresh Claude session, and only affects that metadata, not routing:
+                // an unrecognized name still goes to Claude like any other clean turn above.
+                let routine_name_if_starting = if is_new_session {
+                    let trigger = message.trim().trim_start_matches('/').to_lowercase();
+                    self.claude
+                        .list_available_commands()
+                        .ok()
+                        .filter(|commands| commands.contains(&trigger))
+                        .map(|_| trigger)
+                } else {
+                    None
+                };
+                return self
+                    .finish_routine_turn(session_id, history, reply, Some(claude_session_id), routine_name_if_starting, &message)
+                    .await;
             }
+            // Flagged local-only (or force_local) — fall through to the local path below.
+            // Deliberately leaves `active_routine_session`/`routine_claude_session` untouched:
+            // Claude's own session never sees this turn at all (that's the whole point), so a
+            // later clean turn can still `--resume` it right where it left off. The gap this
+            // leaves in Claude's own context is an accepted tradeoff, not an oversight — see
+            // `content_classifier`'s doc comment.
         }
 
         let ctx = ToolCtx { obsidian: &self.obsidian, knowledge: self.knowledge.clone(), claude: &self.claude };
@@ -314,13 +356,17 @@ impl Core {
         Ok(reply)
     }
 
-    /// Shared tail for all three Routine Mode branches (starting, continuing, exiting):
-    /// appends the reply to `history` as an assistant turn, writes the session's
-    /// `routine_claude_session` to `new_routine_session` (`None` on exit, `Some(uuid)` while
-    /// active), persists history, and logs the turn — the same bookkeeping the local-model
-    /// path does at the end of `send_message_in_session`, just without going through
-    /// `agent::run_turn`. `routine_name_if_starting` is `Some(trigger)` only from the
-    /// "starting a new routine" call site — see `SessionState::routine_name`'s doc comment.
+    /// Shared tail for a turn relayed to Claude Code, whether starting a fresh session or
+    /// continuing one via `--resume`: appends the reply to `history` as an assistant turn,
+    /// writes the session's `routine_claude_session` to `new_routine_session` (always
+    /// `Some(uuid)` here — `/exit` no longer routes through this function, see
+    /// `finish_toggle_turn` for that toggle instead), persists history, and logs the turn —
+    /// the same bookkeeping the local-model path does at the end of `send_message_in_session`,
+    /// just without going through `agent::run_turn`. `routine_name_if_starting` is
+    /// `Some(trigger)` only when the turn both started a fresh Claude session and its message
+    /// happens to match a known `~/.claude/commands/` name (see the call site) — a label for
+    /// the conversation log's frontmatter, not a routing decision; see
+    /// `SessionState::routine_name`'s doc comment.
     async fn finish_routine_turn(
         &self,
         session_id: &str,
@@ -339,6 +385,31 @@ impl Core {
                 if let Some(name) = routine_name_if_starting {
                     state.routine_name = Some(name);
                 }
+            }
+        }
+        self.log_conversation_turn(session_id, user_message, &reply);
+        Ok(reply)
+    }
+
+    /// Handles the `/exit` toggle: flips `force_local` for the session and appends a reply
+    /// confirming the new state. Deliberately does not touch `routine_claude_session` either
+    /// way — toggling back to cloud later resumes the same Claude session right where it left
+    /// off (via `--resume`) rather than starting a new one, same as a classifier-flagged turn
+    /// leaves it alone (see `send_message_in_session_with_images`).
+    async fn finish_toggle_turn(
+        &self,
+        session_id: &str,
+        mut history: Vec<Message>,
+        reply: String,
+        now_local: bool,
+        user_message: &str,
+    ) -> Result<String, SendMessageError> {
+        history.push(Message::assistant(reply.clone()));
+        {
+            let mut sessions = self.sessions.lock().unwrap();
+            if let Some(state) = sessions.get_mut(session_id) {
+                state.history = history;
+                state.force_local = now_local;
             }
         }
         self.log_conversation_turn(session_id, user_message, &reply);
@@ -375,12 +446,20 @@ impl Core {
         );
     }
 
-    /// Whether `session_id` is currently mid-Routine-Mode — used by the `/api/v1/chat`
-    /// handler and the Tauri desktop command to surface a UX signal (so the frontend can show
-    /// "type /exit to leave") without the caller needing to know anything about
+    /// Whether `session_id` has an active Claude Code session — true from its first clean
+    /// (non-local-only) turn onward, since Claude Code is the default backend now, not an
+    /// opt-in named-routine mode. Used by the `/api/v1/chat` handler and the Tauri desktop
+    /// command to surface a UX signal without the caller needing to know anything about
     /// `SessionState`'s internals.
     pub fn is_in_routine_mode(&self, session_id: &str) -> bool {
         self.sessions.lock().unwrap().get(session_id).map(|s| s.routine_claude_session.is_some()).unwrap_or(false)
+    }
+
+    /// Whether `session_id` currently has the `/exit` local-only override active — see
+    /// `ROUTINE_EXIT_COMMAND`'s doc comment. Surfaced alongside `is_in_routine_mode` so the
+    /// frontend can distinguish "never talked to Claude yet" from "deliberately forced local."
+    pub fn is_force_local(&self, session_id: &str) -> bool {
+        self.sessions.lock().unwrap().get(session_id).map(|s| s.force_local).unwrap_or(false)
     }
 
     pub async fn get_history_in_session(&self, session_id: &str) -> Vec<ChatTurn> {

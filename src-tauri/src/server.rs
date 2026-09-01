@@ -85,9 +85,12 @@ struct V1ChatRequest {
 struct V1ChatResponse {
     session_id: String,
     reply: String,
-    /// Lets the frontend show a "you're mid-routine, type /exit to leave" indicator without
-    /// knowing anything about how Routine Mode works internally. See `Core::is_in_routine_mode`.
+    /// Lets the frontend show a "talking to Claude Code, type /exit to force local" indicator
+    /// without knowing anything about the routing internals. See `Core::is_in_routine_mode`.
     in_routine_mode: bool,
+    /// Whether the `/exit` local-only override is active for this session. See
+    /// `Core::is_force_local`.
+    force_local: bool,
 }
 
 /// Shared by `v1_chat` and the voice-note webhook — same underlying turn, different body
@@ -111,7 +114,8 @@ async fn chat_turn_with_images(
         .await
         .map(|reply| {
             let in_routine_mode = core.is_in_routine_mode(&session_id);
-            Json(V1ChatResponse { session_id, reply, in_routine_mode })
+            let force_local = core.is_force_local(&session_id);
+            Json(V1ChatResponse { session_id, reply, in_routine_mode, force_local })
         })
         .map_err(|e| {
             let status = match &e {
@@ -229,13 +233,15 @@ async fn v1_ingest(
 struct V1HistoryResponse {
     turns: Vec<crate::core::ChatTurn>,
     in_routine_mode: bool,
+    force_local: bool,
 }
 
 async fn v1_history(State(core): State<Arc<Core>>, Query(params): Query<HashMap<String, String>>) -> impl IntoResponse {
     let session_id = params.get("session_id").cloned().unwrap_or_else(|| "default".to_string());
     let turns = core.get_history_in_session(&session_id).await;
     let in_routine_mode = core.is_in_routine_mode(&session_id);
-    Json(V1HistoryResponse { turns, in_routine_mode })
+    let force_local = core.is_force_local(&session_id);
+    Json(V1HistoryResponse { turns, in_routine_mode, force_local })
 }
 
 /// Builds the HTTP API router. `static_dir`, if given, is the built frontend

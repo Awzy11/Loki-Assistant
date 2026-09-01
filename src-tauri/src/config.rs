@@ -27,6 +27,11 @@ pub enum LlmBackend {
         api_key: Option<String>,
         model: String,
     },
+    Gemini {
+        #[serde(default)]
+        api_key: Option<String>,
+        model: String,
+    },
 }
 
 impl LlmBackend {
@@ -35,6 +40,7 @@ impl LlmBackend {
             LlmBackend::Ollama { .. } => "ollama",
             LlmBackend::OpenaiCompatible { .. } => "openai_compatible",
             LlmBackend::Anthropic { .. } => "anthropic",
+            LlmBackend::Gemini { .. } => "gemini",
         }
     }
 }
@@ -234,6 +240,7 @@ fn fill_in_api_key(backend: &mut LlmBackend, ciphertext: &str) -> anyhow::Result
     let slot = match backend {
         LlmBackend::OpenaiCompatible { api_key, .. } => api_key,
         LlmBackend::Anthropic { api_key, .. } => api_key,
+        LlmBackend::Gemini { api_key, .. } => api_key,
         LlmBackend::Ollama { .. } => return Ok(()), // no api_key concept for this vendor
     };
     if slot.is_none() {
