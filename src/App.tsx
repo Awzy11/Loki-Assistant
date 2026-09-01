@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
-import { sendMessage, getHistory, type Turn } from "./transport";
+import { sendMessage, getHistory, captureScreenshot, canCaptureScreen, type Turn } from "./transport";
 import Settings from "./Settings";
 import "./App.css";
 
@@ -13,6 +13,12 @@ function App() {
   const [elapsedSec, setElapsedSec] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const [inRoutineMode, setInRoutineMode] = useState(false);
+  // #13 — a captured screenshot staged for the next outgoing message, or null if none.
+  // "Staged, not sent yet" (rather than capturing-and-sending in one step) so you can see
+  // what's about to go out and back out before it's actually attached to a turn.
+  const [pendingScreenshot, setPendingScreenshot] = useState<string | null>(null);
+  const [capturing, setCapturing] = useState(false);
+  const [screenCaptureAvailable, setScreenCaptureAvailable] = useState(false);
   const bottomRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
 
@@ -23,7 +29,23 @@ function App() {
         setInRoutineMode(restored);
       })
       .catch(() => {});
+    canCaptureScreen().then(setScreenCaptureAvailable);
   }, []);
+
+  async function captureForNextMessage() {
+    setCapturing(true);
+    setError(null);
+    try {
+      const png = await captureScreenshot();
+      if (!png) {
+        setError("Couldn't capture the screen — grim may have failed. Check loki-server's logs.");
+        return;
+      }
+      setPendingScreenshot(png);
+    } finally {
+      setCapturing(false);
+    }
+  }
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: "smooth" });
@@ -57,12 +79,14 @@ function App() {
   async function send() {
     const message = input.trim();
     if (!message || sending) return;
+    const images = pendingScreenshot ? [pendingScreenshot] : [];
     setInput("");
+    setPendingScreenshot(null);
     setError(null);
-    setHistory((h) => [...h, { role: "user", content: message }]);
+    setHistory((h) => [...h, { role: "user", content: images.length ? `${message}\n\n📎 screenshot attached` : message }]);
     setSending(true);
     try {
-      const { reply, inRoutineMode: nowInRoutine } = await sendMessage(message);
+      const { reply, inRoutineMode: nowInRoutine } = await sendMessage(message, images);
       setHistory((h) => [...h, { role: "assistant", content: reply }]);
       setInRoutineMode(nowInRoutine);
     } catch (e) {
@@ -136,6 +160,15 @@ function App() {
         <div ref={bottomRef} />
       </div>
 
+      {pendingScreenshot && (
+        <div className="loki-screenshot-pending">
+          📎 Screenshot attached — will send with your next message.{" "}
+          <button type="button" onClick={() => setPendingScreenshot(null)}>
+            Remove
+          </button>
+        </div>
+      )}
+
       <form
         className="loki-input-row"
         onSubmit={(e) => {
@@ -143,6 +176,16 @@ function App() {
           send();
         }}
       >
+        {screenCaptureAvailable && (
+          <button
+            type="button"
+            title="Attach a screenshot of your screen to the next message"
+            disabled={capturing || sending}
+            onClick={captureForNextMessage}
+          >
+            {capturing ? "Capturing…" : "📷"}
+          </button>
+        )}
         <textarea
           ref={textareaRef}
           autoFocus

@@ -14,15 +14,42 @@ pub mod providers;
 pub mod secrets;
 pub mod server;
 
+/// #13 (device-context snapshot) — the one deliberate, narrow exception to the thin-client
+/// refactor's "no local IPC" rule (see `run`'s doc comment below). Shells out to `grim`
+/// (Wayland/wlroots screenshot tool — already present on this Hyprland/Omarchy machine) to
+/// capture the whole screen, returns it as a base64 PNG string for the frontend to attach to
+/// a chat message via `Message::images`. Reachable only from the origin explicitly allowlisted
+/// in `capabilities/remote-capture.json` — every other Tauri IPC surface stays closed.
+///
+/// Full-screen only, not the active window specifically — `grim` can target a geometry (via
+/// `slurp` for interactive selection, or `hyprctl activewindow` for the focused window's
+/// exact geometry programmatically) but that's a `-g` flag away if narrower scope is ever
+/// wanted; whole-screen is the simpler default for "look at what I'm doing" context.
+#[tauri::command]
+fn capture_screenshot() -> Result<String, String> {
+    use base64::Engine;
+    let output =
+        std::process::Command::new("grim").arg("-t").arg("png").arg("-").output().map_err(|e| format!("couldn't run grim: {e}"))?;
+    if !output.status.success() {
+        return Err(format!("grim exited with {}: {}", output.status, String::from_utf8_lossy(&output.stderr)));
+    }
+    Ok(base64::engine::general_purpose::STANDARD.encode(&output.stdout))
+}
+
 /// Loki's desktop app is a thin native shell (2026-08-30) — no embedded `Core`, no local
 /// knowledge store, no local Ollama/Obsidian credentials on this machine at all. It just opens
 /// a window pointed at a real `loki-server` instance's URL (`config::DesktopConfig`). The
 /// bundled React frontend already knows how to be a plain web client — bearer-token `fetch`
 /// calls via `transport.ts`'s `isTauri() === false` path — and Tauri only injects its IPC
 /// bridge into locally-loaded content by default, not a remote origin the window navigates to
-/// (no `dangerousRemoteDomainIpcAccess` configured here), so `isTauri()` correctly evaluates
-/// false in this window with zero frontend changes needed. One `Core` ever running anywhere —
-/// on whichever machine runs `loki-server` — not a separate instance per device.
+/// (no `dangerousRemoteDomainIpcAccess`/`remote` capability configured for most origins), so
+/// `isTauri()` correctly evaluates false in this window with zero frontend changes needed. One
+/// `Core` ever running anywhere — on whichever machine runs `loki-server` — not a separate
+/// instance per device. One deliberate, narrow exception (#13, 2026-08-31): the specific
+/// `loki-server` origin this window loads *is* granted IPC access, via
+/// `capabilities/remote-capture.json` — but scoped to that one origin and carrying zero
+/// `core:default`/plugin permissions, so `capture_screenshot` (below) is the only thing it can
+/// actually reach, not a reopening of the old embedded-IPC surface.
 ///
 /// Replaces an earlier version of this function that ran its own embedded `Core` behind Tauri
 /// IPC commands (`send_message_v1`, `get_history_v1`, etc.) — removed entirely, not
@@ -39,6 +66,7 @@ pub fn run() {
 
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
+        .invoke_handler(tauri::generate_handler![capture_screenshot])
         .setup(move |app| {
             tauri::WebviewWindowBuilder::new(app, "main", tauri::WebviewUrl::External(url))
                 .title("Loki")

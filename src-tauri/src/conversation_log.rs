@@ -224,7 +224,13 @@ fn parse_log(content: &str) -> Vec<Message> {
             _ => continue,
         };
         if !turn_content.is_empty() {
-            messages.push(Message { role: role.to_string(), content: turn_content.to_string(), tool_calls: None, tool_name: None });
+            messages.push(Message {
+                role: role.to_string(),
+                content: turn_content.to_string(),
+                tool_calls: None,
+                tool_name: None,
+                images: Vec::new(),
+            });
         }
     }
     messages

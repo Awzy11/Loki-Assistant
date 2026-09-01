@@ -61,7 +61,10 @@ function authHeaderIfPresent(): Record<string, string> {
   return token ? { Authorization: `Bearer ${token}` } : {};
 }
 
-export async function sendMessage(message: string): Promise<ChatResult> {
+/** `images`: base64 PNG strings (no data: URI prefix) — e.g. a device-context screenshot
+ * from `captureScreenshot` below. Optional — omitted entirely from the request body when
+ * empty, matching the server's `#[serde(default)]` field. */
+export async function sendMessage(message: string, images: string[] = []): Promise<ChatResult> {
   const token = getStoredApiToken();
   if (!token) {
     throw new Error(
@@ -71,12 +74,40 @@ export async function sendMessage(message: string): Promise<ChatResult> {
   const res = await fetch("/api/v1/chat", {
     method: "POST",
     headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
-    body: JSON.stringify({ session_id: sessionId ?? undefined, message }),
+    body: JSON.stringify({ session_id: sessionId ?? undefined, message, ...(images.length ? { images } : {}) }),
   });
   if (!res.ok) throw new Error(await res.text());
   const body = await res.json();
   rememberSessionId(body.session_id);
   return { reply: body.reply, inRoutineMode: body.in_routine_mode };
+}
+
+/** Captures the screen via the Tauri `capture_screenshot` command (#13) — only reachable when
+ * running as the desktop app against an origin `capabilities/remote-capture.json` allowlists
+ * (see that file and `lib.rs::run`'s doc comment). Returns `null` in a plain browser tab, or
+ * on any capture failure, rather than throwing — callers treat "no screenshot available" as a
+ * normal, expected case, not an error state. */
+export async function captureScreenshot(): Promise<string | null> {
+  try {
+    if (!(await canCaptureScreen())) return null;
+    const { invoke } = await import("@tauri-apps/api/core");
+    return await invoke<string>("capture_screenshot");
+  } catch {
+    return null;
+  }
+}
+
+/** Whether `captureScreenshot` is worth offering at all — true only in the desktop app,
+ * against an origin `capabilities/remote-capture.json` allowlists. Split out from
+ * `captureScreenshot` itself so the UI can decide up front whether to show the button, without
+ * actually triggering a capture just to find out. */
+export async function canCaptureScreen(): Promise<boolean> {
+  try {
+    const { isTauri } = await import("@tauri-apps/api/core");
+    return isTauri();
+  } catch {
+    return false;
+  }
 }
 
 export async function getHistory(): Promise<HistoryResult> {

@@ -4,6 +4,9 @@ version = "0.1.0"
 description = "Loki — a non-technical-user-friendly agent harness, local-first via Ollama"
 authors = ["the owner"]
 edition = "2021"
+# `tauri build` can't infer the app binary once loki-server/loki-mcp add their own [[bin]]
+# entries below — without this it fails with "failed to find main binary".
+default-run = "loki"
 
 # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
 

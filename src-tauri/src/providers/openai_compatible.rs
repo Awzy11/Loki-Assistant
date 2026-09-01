@@ -162,7 +162,7 @@ fn from_oai_response(msg: OaiResponseMessage) -> Message {
             })
             .collect()
     });
-    Message { role: "assistant".to_string(), content: msg.content.unwrap_or_default(), tool_calls, tool_name: None }
+    Message { role: "assistant".to_string(), content: msg.content.unwrap_or_default(), tool_calls, tool_name: None, images: Vec::new() }
 }
 
 // --- Embeddings (/v1/embeddings) ---

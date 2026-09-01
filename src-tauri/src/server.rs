@@ -54,6 +54,11 @@ struct V1ChatRequest {
     #[serde(default)]
     session_id: Option<String>,
     message: String,
+    /// Base64-encoded images (no data: URI prefix) attached to this turn — e.g. a
+    /// device-context screenshot (#13). See `Message::images`'s doc comment for which
+    /// provider actually forwards these.
+    #[serde(default)]
+    images: Vec<String>,
 }
 
 #[derive(serde::Serialize)]
@@ -69,10 +74,20 @@ struct V1ChatResponse {
 /// shapes on the way in (JSON vs. multipart form data; see `webhook_voice_note`'s doc comment
 /// for why the webhook doesn't just reuse `v1_chat` directly).
 async fn chat_turn(core: &Core, session_id: String, message: String) -> Result<Json<V1ChatResponse>, (StatusCode, String)> {
+    chat_turn_with_images(core, session_id, message, Vec::new()).await
+}
+
+/// Same as `chat_turn`, plus base64-encoded images attached to this turn (#13).
+async fn chat_turn_with_images(
+    core: &Core,
+    session_id: String,
+    message: String,
+    images: Vec<String>,
+) -> Result<Json<V1ChatResponse>, (StatusCode, String)> {
     // allow_routines: true — every caller of this sits behind bearer-token auth of some kind
     // (see `router()`), which is the deliberate gate for Routine Mode's real Claude Code
     // session access.
-    core.send_message_in_session(&session_id, message, true)
+    core.send_message_in_session_with_images(&session_id, message, true, images)
         .await
         .map(|reply| {
             let in_routine_mode = core.is_in_routine_mode(&session_id);
@@ -92,7 +107,7 @@ async fn chat_turn(core: &Core, session_id: String, message: String) -> Result<J
 /// one; the response always echoes back which session was used.
 async fn v1_chat(State(core): State<Arc<Core>>, Json(req): Json<V1ChatRequest>) -> Result<Json<V1ChatResponse>, (StatusCode, String)> {
     let session_id = req.session_id.unwrap_or_else(|| core.new_session());
-    chat_turn(&core, session_id, req.message).await
+    chat_turn_with_images(&core, session_id, req.message, req.images).await
 }
 
 /// `multipart/form-data`, not JSON — the Pebble Index 01's phone companion app posts three

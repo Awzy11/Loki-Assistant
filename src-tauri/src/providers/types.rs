@@ -26,24 +26,36 @@ pub struct Message {
     pub tool_calls: Option<Vec<ToolCall>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tool_name: Option<String>,
+    /// Base64-encoded image data (no data: URI prefix) attached to this message — e.g. a
+    /// device-context screenshot (#13). Field name matches Ollama's `/api/chat` wire format
+    /// exactly, so `OllamaClient` needs no adapter code to forward these. Other providers
+    /// (openai_compatible, anthropic) currently ignore this field — only the Ollama path
+    /// (the active daily-driver backend) supports vision today.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub images: Vec<String>,
 }
 
 impl Message {
     pub fn system(content: impl Into<String>) -> Self {
-        Self { role: "system".into(), content: content.into(), tool_calls: None, tool_name: None }
+        Self { role: "system".into(), content: content.into(), tool_calls: None, tool_name: None, images: Vec::new() }
     }
     pub fn user(content: impl Into<String>) -> Self {
-        Self { role: "user".into(), content: content.into(), tool_calls: None, tool_name: None }
+        Self { role: "user".into(), content: content.into(), tool_calls: None, tool_name: None, images: Vec::new() }
+    }
+    /// Same as `user`, plus one or more base64-encoded images (e.g. a device-context
+    /// screenshot, #13) attached to the message.
+    pub fn user_with_images(content: impl Into<String>, images: Vec<String>) -> Self {
+        Self { role: "user".into(), content: content.into(), tool_calls: None, tool_name: None, images }
     }
     /// Used by `core.rs`'s Routine Mode relay to append a relayed Claude reply directly to
     /// history — the normal `agent::run_turn` path gets its assistant messages straight from
     /// the provider's own response, which already carries this role, so this constructor is
     /// the routine-mode-specific case, not something `run_turn` itself needs.
     pub fn assistant(content: impl Into<String>) -> Self {
-        Self { role: "assistant".into(), content: content.into(), tool_calls: None, tool_name: None }
+        Self { role: "assistant".into(), content: content.into(), tool_calls: None, tool_name: None, images: Vec::new() }
     }
     pub fn tool_result(tool_name: impl Into<String>, content: impl Into<String>) -> Self {
-        Self { role: "tool".into(), content: content.into(), tool_calls: None, tool_name: Some(tool_name.into()) }
+        Self { role: "tool".into(), content: content.into(), tool_calls: None, tool_name: Some(tool_name.into()), images: Vec::new() }
     }
 }
 

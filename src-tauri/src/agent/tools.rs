@@ -42,6 +42,17 @@ pub trait Tool: Send + Sync {
     /// for `escalate_to_claude`'s behavior — see `ToolRegistry::tier_of`'s doc comment
     /// and `agent::run_turn`'s special-case handling of that one tool name.
     fn tier(&self) -> Tier;
+    /// True for the `fs_*` tools (#13) — `Core`/`agent::run_turn` never calls `execute` on
+    /// these; the device Loki is talking through (the desktop app) executes them locally and
+    /// hands the result back via `/api/v1/chat/tool-result`, since the files these touch live
+    /// on whichever machine is running that client, not on `loki-server`'s own machine. See
+    /// `agent::run_turn`'s doc comment on `TurnOutcome` for the actual handoff mechanics.
+    fn is_client_executed(&self) -> bool {
+        false
+    }
+    /// For a client-executed tool, `agent::run_turn` never calls this — each `fs_*` tool's own
+    /// `execute` body just returns an error, as a defensive backstop against a bug that routes
+    /// one here anyway.
     async fn execute(&self, args: &Value, ctx: &ToolCtx<'_>) -> anyhow::Result<String>;
 }
 

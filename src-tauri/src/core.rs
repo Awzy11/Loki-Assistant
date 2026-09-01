@@ -234,6 +234,22 @@ impl Core {
         message: String,
         allow_routines: bool,
     ) -> Result<String, SendMessageError> {
+        self.send_message_in_session_with_images(session_id, message, allow_routines, Vec::new()).await
+    }
+
+    /// Same as `send_message_in_session`, plus base64-encoded images (e.g. a device-context
+    /// screenshot, #13) attached to this turn. Images only reach the local-model path
+    /// (`agent::run_turn`, via `Message::images` — see its doc comment on why only the Ollama
+    /// provider actually forwards them today) — if a routine is active, this turn's text still
+    /// relays to Claude as usual, but any attached image is silently dropped for that turn,
+    /// since the Claude CLI relay has no image channel here.
+    pub async fn send_message_in_session_with_images(
+        &self,
+        session_id: &str,
+        message: String,
+        allow_routines: bool,
+        images: Vec<String>,
+    ) -> Result<String, SendMessageError> {
         self.ensure_session_seeded(session_id).await;
         let (history, active_routine_session) = {
             let mut sessions = self.sessions.lock().unwrap();
@@ -248,7 +264,11 @@ impl Core {
                 return Err(SendMessageError::Busy);
             }
             state.busy = true;
-            state.history.push(Message::user(message.clone()));
+            state.history.push(if images.is_empty() {
+                Message::user(message.clone())
+            } else {
+                Message::user_with_images(message.clone(), images)
+            });
             (state.history.clone(), state.routine_claude_session.clone())
         };
         let _release = SessionBusyGuard { sessions: &self.sessions, session_id: session_id.to_string() };

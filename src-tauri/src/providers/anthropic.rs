@@ -170,6 +170,7 @@ fn from_anthropic_response(blocks: Vec<Block>) -> Message {
         content: text,
         tool_calls: if tool_calls.is_empty() { None } else { Some(tool_calls) },
         tool_name: None,
+        images: Vec::new(),
     }
 }
 
