@@ -37,6 +37,39 @@ function rememberSessionId(id: string) {
   }
 }
 
+export function getCurrentSessionId(): string | null {
+  return sessionId;
+}
+
+const SCREEN_CLEAR_MARKER_PREFIX = "loki_screen_cleared_count_";
+
+/**
+ * "Clear screen" is a display-only reset — it hides turns from the UI, it does not delete
+ * anything server-side (the vault conversation log and knowledge store are untouched). Keyed
+ * per session id and stored in `localStorage` (turn *count*, not content or a timestamp) so
+ * the cleared view survives a reload without needing any server-side "hidden" concept: on
+ * next load, `getHistory()` still returns everything, and the UI just slices off the first
+ * `N` turns using this marker.
+ */
+export function getScreenClearMarker(sid: string | null): number {
+  if (!sid) return 0;
+  try {
+    return Number(localStorage.getItem(SCREEN_CLEAR_MARKER_PREFIX + sid)) || 0;
+  } catch {
+    return 0;
+  }
+}
+
+export function setScreenClearMarker(sid: string | null, count: number) {
+  if (!sid) return;
+  try {
+    localStorage.setItem(SCREEN_CLEAR_MARKER_PREFIX + sid, String(count));
+  } catch {
+    // Best-effort, same as the other localStorage writes in this file — worst case the
+    // clear doesn't survive a reload, it still works for the current page session.
+  }
+}
+
 export function getStoredApiToken(): string {
   try {
     return localStorage.getItem(TOKEN_STORAGE_KEY) ?? "";

@@ -310,7 +310,13 @@ mod tests {
     #[async_trait]
     impl LlmProvider for FakeProvider {
         async fn chat(&self, _messages: &[Message], _tools: &[ToolDef]) -> anyhow::Result<Message> {
-            Ok(Message { role: "assistant".into(), content: "test, fake, tags".into(), tool_calls: None, tool_name: None })
+            Ok(Message {
+                role: "assistant".into(),
+                content: "test, fake, tags".into(),
+                tool_calls: None,
+                tool_name: None,
+                images: Vec::new(),
+            })
         }
         fn is_cloud(&self) -> bool {
             false

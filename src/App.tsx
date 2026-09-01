@@ -1,7 +1,17 @@
 import { useEffect, useRef, useState } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
-import { sendMessage, getHistory, captureScreenshot, canCaptureScreen, getStoredApiToken, type Turn } from "./transport";
+import {
+  sendMessage,
+  getHistory,
+  captureScreenshot,
+  canCaptureScreen,
+  getStoredApiToken,
+  getCurrentSessionId,
+  getScreenClearMarker,
+  setScreenClearMarker,
+  type Turn,
+} from "./transport";
 import Settings from "./Settings";
 import Login from "./Login";
 import "./App.css";
@@ -10,6 +20,10 @@ function App() {
   const [loggedIn, setLoggedIn] = useState(() => !!getStoredApiToken());
   const [view, setView] = useState<"chat" | "settings">("chat");
   const [history, setHistory] = useState<Turn[]>([]);
+  // Turns before this index are hidden from view, not deleted — see transport.ts's
+  // `getScreenClearMarker`/`setScreenClearMarker` doc comment. Purely a "don't overwhelm me
+  // with a wall of scrollback" control, distinct from clearing the actual conversation.
+  const [clearedCount, setClearedCount] = useState(0);
   const [input, setInput] = useState("");
   const [sending, setSending] = useState(false);
   const [elapsedSec, setElapsedSec] = useState(0);
@@ -28,11 +42,26 @@ function App() {
     getHistory()
       .then(({ turns, inRoutineMode: restored }) => {
         setHistory(turns);
+        // Clamp to `turns.length` in case the marker is stale (e.g. left over from a
+        // session that got reset) — never hide a turn count larger than what actually exists.
+        setClearedCount(Math.min(getScreenClearMarker(getCurrentSessionId()), turns.length));
         setInRoutineMode(restored);
       })
       .catch(() => {});
     canCaptureScreen().then(setScreenCaptureAvailable);
   }, []);
+
+  function clearScreen() {
+    setClearedCount(history.length);
+    setScreenClearMarker(getCurrentSessionId(), history.length);
+  }
+
+  function showHiddenTurns() {
+    setClearedCount(0);
+    setScreenClearMarker(getCurrentSessionId(), 0);
+  }
+
+  const visibleHistory = history.slice(clearedCount);
 
   async function captureForNextMessage() {
     setCapturing(true);
@@ -144,12 +173,29 @@ function App() {
           Routine mode active — talking to Claude Code directly. Type <code>/exit</code> to leave.
         </div>
       )}
+      {(visibleHistory.length > 0 || clearedCount > 0) && (
+        <div className="loki-screen-controls">
+          {clearedCount > 0 && (
+            <button type="button" className="loki-show-hidden" onClick={showHiddenTurns}>
+              Show {clearedCount} earlier message{clearedCount === 1 ? "" : "s"}
+            </button>
+          )}
+          {visibleHistory.length > 0 && (
+            <button type="button" className="loki-clear-screen" onClick={clearScreen} title="Hides messages from view — doesn't delete the conversation">
+              Clear screen
+            </button>
+          )}
+        </div>
+      )}
       <div className="loki-messages">
-        {history.length === 0 && (
+        {visibleHistory.length === 0 && clearedCount === 0 && (
           <div className="loki-empty">Ask about your vault, your backlog, or today's plan.</div>
         )}
-        {history.map((turn, i) => (
-          <div key={i} className={`loki-turn loki-turn-${turn.role}`}>
+        {visibleHistory.length === 0 && clearedCount > 0 && (
+          <div className="loki-empty">Screen cleared — the conversation is still there, just hidden.</div>
+        )}
+        {visibleHistory.map((turn, i) => (
+          <div key={clearedCount + i} className={`loki-turn loki-turn-${turn.role}`}>
             <div className="loki-turn-role">{turn.role === "user" ? "You" : "Loki"}</div>
             <div className="loki-turn-content">
               <ReactMarkdown remarkPlugins={[remarkGfm]}>{turn.content}</ReactMarkdown>

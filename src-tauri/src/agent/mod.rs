@@ -1,5 +1,6 @@
 pub mod tools;
 
+use crate::content_classifier;
 use crate::knowledge::QueryFilter;
 use crate::permissions::Tier;
 use crate::providers::{LlmProvider, Message};
@@ -220,6 +221,20 @@ pub async fn run_turn(
                 }
             } else if registry.tier_of(&name) == Tier::LocalOnly {
                 local_only_touched.push(name.clone());
+            } else if registry.tier_of(&name) == Tier::FreeWrite {
+                // Content-level backstop for the FreeWrite-tier gap (see `content_classifier`
+                // doc comment): tool tier alone doesn't catch sensitive content riding through
+                // an otherwise-unrestricted call, e.g. `append_content`'s `content` argument.
+                // Scans the raw call arguments — cheaper and catches more than scanning only
+                // the `content` field by name, and doesn't need per-tool field knowledge here.
+                if let Some(category) = content_classifier::classify(&call.function.arguments.to_string()) {
+                    let marker = format!("{name} (content classifier: {})", category.label());
+                    eprintln!(
+                        "[loki-debug] content classifier flagged '{name}' as {category:?} — \
+                         treating as local-only for the rest of this turn"
+                    );
+                    local_only_touched.push(marker);
+                }
             }
 
             eprintln!("[loki-debug] executing tool {} with args {:?}", call.function.name, call.function.arguments);

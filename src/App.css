@@ -161,6 +161,29 @@ body {
   color: #7a7a86;
 }
 
+.loki-screen-controls {
+  display: flex;
+  justify-content: flex-end;
+  gap: 0.5rem;
+  padding-top: 0.5rem;
+}
+
+.loki-screen-controls button {
+  padding: 0.25rem 0.6rem;
+  border-radius: 6px;
+  border: 1px solid #33333d;
+  background: transparent;
+  color: #7a7a86;
+  font-size: 0.75rem;
+  cursor: pointer;
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+.loki-screen-controls button:hover {
+  border-color: #45454f;
+  color: #e6e6ea;
+}
+
 .loki-messages {
   flex: 1;
   overflow-y: auto;

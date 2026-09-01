@@ -3,6 +3,7 @@ pub mod auth;
 pub mod claude;
 pub mod config;
 pub mod config_api;
+pub mod content_classifier;
 pub mod conversation_log;
 pub mod core;
 pub mod knowledge;

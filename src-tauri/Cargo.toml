@@ -46,6 +46,7 @@ rusqlite = { version = "0.40.2", features = ["bundled", "serde_json"] }
 sqlite-vec = "0.1.9"
 rmcp = { version = "3.1.4", features = ["server", "transport-io", "macros"] }
 schemars = "1.2.2"
+regex = "1"
 
 [[bin]]
 name = "loki-server"
