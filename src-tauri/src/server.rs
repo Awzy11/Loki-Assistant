@@ -47,6 +47,26 @@ async fn save_claude_config(Json(input): Json<crate::config::ClaudeConfig>) -> R
         .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))
 }
 
+// --- /api/login — a friendlier front door onto the same bearer token (2026-09-01) ---
+
+#[derive(Deserialize)]
+struct LoginRequest {
+    username: String,
+    password: String,
+}
+
+#[derive(serde::Serialize)]
+struct LoginResponse {
+    token: String,
+}
+
+/// Unauthenticated by necessity (you don't have the token yet — that's the point) — see
+/// `auth::login`'s doc comment for why a bad username and a bad password produce the same
+/// generic failure here.
+async fn login(Json(req): Json<LoginRequest>) -> Result<Json<LoginResponse>, StatusCode> {
+    crate::auth::login(&req.username, &req.password).map(|token| Json(LoginResponse { token })).map_err(|_| StatusCode::UNAUTHORIZED)
+}
+
 // --- /api/v1/* — the external integration surface (Phase 2.5) ---
 
 #[derive(Deserialize)]
@@ -233,6 +253,9 @@ async fn v1_history(State(core): State<Arc<Core>>, Query(params): Query<HashMap<
 /// the LAN/Tailscale. Removed entirely (2026-08-30) rather than patched, since nothing legit
 /// depends on them anymore — see `core.rs`'s `new_session` doc comment for the fuller story.
 pub fn router(core: Arc<Core>, static_dir: Option<PathBuf>) -> Router {
+    // No auth middleware — logging in is how you get the token in the first place.
+    let login_route = Router::new().route("/api/login", post(login));
+
     let api = Router::new()
         .route("/api/config/{section}", get(get_llm_config).post(save_llm_config))
         .route("/api/config/claude", get(get_claude_config).post(save_claude_config))
@@ -262,6 +285,7 @@ pub fn router(core: Arc<Core>, static_dir: Option<PathBuf>) -> Router {
     // debugging session (2026-08-30) needed it.
     let combined = api
         .merge(webhook)
+        .merge(login_route)
         .layer(CorsLayer::new().allow_origin(Any).allow_methods(Any).allow_headers(Any))
         .layer(
             // Explicit INFO level on both ends — TraceLayer's own defaults are DEBUG, which

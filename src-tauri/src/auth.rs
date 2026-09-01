@@ -5,12 +5,15 @@
 //! the existing desktop/web chat UI has no token plumbing and this phase doesn't add any
 //! to it, deliberately keeping that surface's risk where it already was rather than
 //! expanding scope into a frontend auth flow.
+use argon2::password_hash::{PasswordHash, PasswordHasher, PasswordVerifier, SaltString};
+use argon2::Argon2;
 use axum::{
     extract::Request,
     http::{HeaderMap, StatusCode},
     middleware::Next,
     response::Response,
 };
+use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::PathBuf;
 
@@ -90,4 +93,87 @@ pub async fn require_webhook_token(headers: HeaderMap, request: Request, next: N
     } else {
         Err(StatusCode::UNAUTHORIZED)
     }
+}
+
+// --- Login (2026-09-01) — a friendlier front door onto the same bearer token ---
+//
+// This does NOT replace `require_bearer_token`/the shared `api_token` file above — every
+// authenticated request still carries that same bearer token, unchanged. What this adds is a
+// nicer way to *obtain* it: instead of SSHing into whichever machine runs `loki-server` and
+// catting `~/.config/loki/api_token` by hand, a device logs in once with a username/password
+// and gets the same token handed back, to store in `localStorage` exactly as before. There's
+// still only one real credential that matters for API access (the token) — login is a
+// UX improvement on first-time setup, not a new session/authorization model.
+
+#[derive(Debug, Serialize, Deserialize)]
+struct Credentials {
+    username: String,
+    /// Argon2 PHC string (includes the salt and parameters) — never the plaintext password.
+    password_hash: String,
+}
+
+fn credentials_path() -> anyhow::Result<PathBuf> {
+    Ok(crate::config::config_dir()?.join("credentials.toml"))
+}
+
+fn hash_password(password: &str) -> anyhow::Result<String> {
+    let salt = SaltString::generate(&mut rand::rngs::OsRng);
+    Argon2::default().hash_password(password.as_bytes(), &salt).map(|h| h.to_string()).map_err(|e| anyhow::anyhow!("{e}"))
+}
+
+/// First run only: generates a random username="user" / password pair, hashes the password,
+/// and persists it to `credentials.toml` (0600, same permission pattern as `api_token`).
+/// Returns the plaintext password — the ONLY time it's ever available in plaintext anywhere,
+/// including in this process's own memory beyond this call. Printed once to `loki-server`'s
+/// own startup log (see `bin/server.rs`) so it can be read off the machine and handed to
+/// the owner, then never persisted or logged again.
+fn create_credentials() -> anyhow::Result<(Credentials, String)> {
+    let mut bytes = [0u8; 9];
+    rand::RngCore::fill_bytes(&mut rand::rngs::OsRng, &mut bytes);
+    // Base32-ish (Crockford, no padding) rather than hex — meant to actually be typed into a
+    // login form once per device, not just pasted, so it skips ambiguous characters (0/O, 1/I/L).
+    const ALPHABET: &[u8] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+    let password: String = bytes.iter().map(|b| ALPHABET[(*b as usize) % ALPHABET.len()] as char).collect();
+    let password_hash = hash_password(&password)?;
+    let creds = Credentials { username: "user".to_string(), password_hash };
+    let path = credentials_path()?;
+    fs::write(&path, toml::to_string(&creds)?)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o600))?;
+    }
+    Ok((creds, password))
+}
+
+/// Called once at `loki-server` startup (see `bin/server.rs`). If `credentials.toml` doesn't
+/// exist yet, generates it and returns the plaintext password to print — `None` on every
+/// subsequent startup, once credentials already exist.
+pub fn ensure_credentials_exist() -> anyhow::Result<Option<String>> {
+    let path = credentials_path()?;
+    if path.exists() {
+        return Ok(None);
+    }
+    let (_, password) = create_credentials()?;
+    Ok(Some(password))
+}
+
+fn load_credentials() -> anyhow::Result<Credentials> {
+    let raw = fs::read_to_string(credentials_path()?)?;
+    Ok(toml::from_str(&raw)?)
+}
+
+/// Verifies a username/password pair against the stored credentials and, on success, returns
+/// the same shared API token every other authenticated caller uses (`load_or_create_token`).
+/// Deliberately doesn't distinguish "bad username" from "bad password" in its `Err` — both
+/// collapse to the login endpoint's generic 401, so a failed attempt can't be used to probe
+/// which usernames exist (moot with exactly one user today, but costs nothing to do right).
+pub fn login(username: &str, password: &str) -> anyhow::Result<String> {
+    let creds = load_credentials()?;
+    let hash = PasswordHash::new(&creds.password_hash).map_err(|e| anyhow::anyhow!("{e}"))?;
+    let ok = creds.username == username && Argon2::default().verify_password(password.as_bytes(), &hash).is_ok();
+    if !ok {
+        anyhow::bail!("invalid username or password");
+    }
+    load_or_create_token()
 }

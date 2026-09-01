@@ -1,11 +1,13 @@
 import { useEffect, useRef, useState } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
-import { sendMessage, getHistory, captureScreenshot, canCaptureScreen, type Turn } from "./transport";
+import { sendMessage, getHistory, captureScreenshot, canCaptureScreen, getStoredApiToken, type Turn } from "./transport";
 import Settings from "./Settings";
+import Login from "./Login";
 import "./App.css";
 
 function App() {
+  const [loggedIn, setLoggedIn] = useState(() => !!getStoredApiToken());
   const [view, setView] = useState<"chat" | "settings">("chat");
   const [history, setHistory] = useState<Turn[]>([]);
   const [input, setInput] = useState("");
@@ -99,6 +101,10 @@ function App() {
     } finally {
       setSending(false);
     }
+  }
+
+  if (!loggedIn) {
+    return <Login onSuccess={() => setLoggedIn(true)} />;
   }
 
   return (

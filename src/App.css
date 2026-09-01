@@ -407,3 +407,59 @@ body {
   opacity: 0.4;
   cursor: default;
 }
+
+.loki-login {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 100vh;
+}
+
+.loki-login-form {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  width: 280px;
+  padding: 1.5rem;
+  border: 1px solid #26262e;
+  border-radius: 8px;
+  background: #1a1b21;
+}
+
+.loki-login-form h2 {
+  margin: 0 0 0.25rem;
+  font-size: 1.1rem;
+}
+
+.loki-login-form label {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  font-size: 0.85rem;
+  color: #a8a8b3;
+}
+
+.loki-login-form input {
+  background: #14151a;
+  border: 1px solid #33333d;
+  border-radius: 6px;
+  padding: 0.5rem;
+  color: #e6e6ea;
+  font-size: 0.95rem;
+}
+
+.loki-login-form button {
+  margin-top: 0.25rem;
+  padding: 0.6rem;
+  border: none;
+  border-radius: 6px;
+  background: #4c6fff;
+  color: white;
+  font-size: 0.95rem;
+  cursor: pointer;
+}
+
+.loki-login-form button:disabled {
+  opacity: 0.4;
+  cursor: default;
+}

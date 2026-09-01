@@ -1,5 +1,5 @@
 use loki_lib::core::Core;
-use loki_lib::{config, server};
+use loki_lib::{auth, config, server};
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -10,6 +10,20 @@ async fn main() -> anyhow::Result<()> {
     tracing_subscriber::fmt()
         .with_env_filter(tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into()))
         .init();
+
+    // First run only — every startup after this finds credentials.toml already there and
+    // returns None. The plaintext password is never written to a log file or persisted
+    // anywhere; this stdout line is genuinely the only place it's ever visible.
+    if let Some(password) = auth::ensure_credentials_exist()? {
+        println!("==============================================================");
+        println!(" First run — created login credentials for the Loki API/UI:");
+        println!("   username: user");
+        println!("   password: {password}");
+        println!(" This is the only time this password is shown. Log in once per");
+        println!(" device via the Loki app's login screen — it exchanges this for");
+        println!(" the same long-lived API token every other integration uses.");
+        println!("==============================================================");
+    }
 
     let cfg = config::load()?;
     let core = Arc::new(Core::new(cfg));

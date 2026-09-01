@@ -40,6 +40,7 @@ tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 async-trait = "0.1"
 chacha20poly1305 = "0.10"
 rand = "0.8"
+argon2 = "0.5"
 base64 = "0.22"
 rusqlite = { version = "0.40.2", features = ["bundled", "serde_json"] }
 sqlite-vec = "0.1.9"

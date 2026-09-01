@@ -53,6 +53,21 @@ export function setStoredApiToken(token: string) {
   }
 }
 
+/** Exchanges a username/password for the same shared API token every other integration uses
+ * (server-side: `auth::login`), and stores it exactly as `setStoredApiToken` would — this is
+ * a friendlier front door onto the same token, not a separate session concept. Throws with a
+ * plain "invalid username or password" on failure (the server doesn't distinguish which). */
+export async function login(username: string, password: string): Promise<void> {
+  const res = await fetch("/api/login", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ username, password }),
+  });
+  if (!res.ok) throw new Error(res.status === 401 ? "Invalid username or password." : await res.text());
+  const body = await res.json();
+  setStoredApiToken(body.token);
+}
+
 /** `/api/config/*` and `/api/v1/*` share this — returns `{}` rather than throwing when no
  * token is set yet, so Settings/the chat UI can still render their "no token" state instead
  * of crashing on load. */
