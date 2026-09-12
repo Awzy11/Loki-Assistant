@@ -30,6 +30,14 @@ const TIER01_ALLOWED_TOOLS: &[&str] = &[
     "mcp__obsidian__obsidian_append_content",
     "mcp__obsidian__obsidian_patch_content",
     "mcp__openweather__weather",
+    // Loki's own owned knowledge store (sqlite-vec embeddings), exposed to this shelled-out
+    // Claude Code process via the `loki-mcp` stdio server (registered `-s user` on this
+    // machine's Claude CLI, 2026-09-12) — semantic RAG over the vault *and* past conversation
+    // logs (98 - Loki Conversations/), which obsidian_simple_search/complex_search can't do
+    // (keyword/JsonLogic only, no embeddings). Read-only (`loki_query` bypasses the chat
+    // loop, no side effects) — deliberately not `loki_chat` (would let this session recurse
+    // into Loki's own chat loop) or `loki_ingest` (a write capability not needed here).
+    "mcp__loki-mcp__loki_query",
 ];
 
 /// Bridges Loki to the owner's own Claude Code subscription via the CLI, non-interactively.
