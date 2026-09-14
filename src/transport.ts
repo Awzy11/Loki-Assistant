@@ -45,6 +45,18 @@ export function getCurrentSessionId(): string | null {
   return sessionId;
 }
 
+/** Local-only reset — mirrors the sidebar plugin's `/clear` (`LokiSidebar.qml`'s
+ * `clearConversation`) and Claude Code's own `/clear`: starts a genuinely new session (fresh
+ * session_id) rather than just hiding old messages, and never touches the server-side
+ * conversation log for the old session — that log stays in the vault exactly as it was, a new
+ * one starts fresh on the next message. No API call; the caller (App.tsx) is responsible for
+ * resetting its own displayed history/state to match. */
+export function newSession(): string {
+  const id = `web-${Date.now()}-${Math.random().toString(16).slice(2, 10)}`;
+  rememberSessionId(id);
+  return id;
+}
+
 const SCREEN_CLEAR_MARKER_PREFIX = "loki_screen_cleared_count_";
 
 /**

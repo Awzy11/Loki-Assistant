@@ -10,6 +10,7 @@ import {
   getCurrentSessionId,
   getScreenClearMarker,
   setScreenClearMarker,
+  newSession,
   type Turn,
 } from "./transport";
 import Settings from "./Settings";
@@ -88,6 +89,18 @@ function App() {
     setScreenClearMarker(getCurrentSessionId(), 0);
   }
 
+  // `/clear` — a real conversation reset (new session_id), not the display-only "Clear
+  // screen" button above. Mirrors the sidebar plugin's `/clear`: the old session's vault log
+  // is left untouched, a new one starts on the next message sent.
+  function clearConversation() {
+    newSession();
+    setHistory([]);
+    setClearedCount(0);
+    setError(null);
+    setInRoutineMode(false);
+    setForceLocal(false);
+  }
+
   const visibleHistory = history.slice(clearedCount);
 
   async function captureForNextMessage() {
@@ -137,6 +150,11 @@ function App() {
   async function send() {
     const message = input.trim();
     if (!message || sending) return;
+    if (message.toLowerCase() === "/clear") {
+      setInput("");
+      clearConversation();
+      return;
+    }
     const images = pendingScreenshot ? [pendingScreenshot] : [];
     setInput("");
     setPendingScreenshot(null);
@@ -292,8 +310,8 @@ function App() {
           }}
           placeholder={
             forceLocal
-              ? "Local-only — type /exit to go back to Claude... (Shift+Enter for a new line)"
-              : "Message Loki, or type /exit to force local-only... (Shift+Enter for a new line)"
+              ? "Local-only — type /exit to go back to Claude, or /clear for a new conversation... (Shift+Enter for a new line)"
+              : "Message Loki, or type /exit to force local-only, /clear to start over... (Shift+Enter for a new line)"
           }
           disabled={sending}
         />
