@@ -100,6 +100,29 @@ fn turn_block(role: &str, content: &str) -> String {
     format!("## {role} — {}\n\n{}\n\n", local_datetime_now(), content.trim())
 }
 
+/// Strips a front-door-injected context preamble off the start of a user message before it
+/// goes into the vault transcript — e.g. the sidebar plugin's `sidebarPreamble`
+/// (`LokiSidebar.qml`), which is prepended only to a session's first API call, never shown
+/// in the sidebar's own display, and exists purely to steer the model (identity/tool hints),
+/// not to be part of the human-readable record of what the owner actually typed.
+///
+/// Matched structurally (`[Context: ...]` followed by a blank line), not against one
+/// hardcoded string — any current or future front door that follows the same
+/// bracket-plus-blank-line convention gets stripped here too, without this file needing to
+/// know each front door's exact wording. Only strips a prefix at the very start of the
+/// message, and only the well-formed `]\n\n` shape; a `[Context:` that doesn't close out that
+/// way (hand-typed by the owner, say) is left alone rather than guessed at.
+pub fn strip_preamble(message: &str) -> &str {
+    const MARKER: &str = "[Context:";
+    if !message.starts_with(MARKER) {
+        return message;
+    }
+    match message.find("]\n\n") {
+        Some(idx) => message[idx + "]\n\n".len()..].trim_start(),
+        None => message,
+    }
+}
+
 /// Appends one completed exchange (the user's message + Loki's reply) to a session's vault
 /// conversation log — creating the file with frontmatter on the very first call for that
 /// session, otherwise just appending — then re-ingests the note's full current content into
@@ -284,6 +307,24 @@ mod tests {
         let messages = parse_log(&written);
         assert_eq!(messages.len(), 1);
         assert_eq!(messages[0].content, "hello");
+    }
+
+    #[test]
+    fn strip_preamble_removes_a_leading_context_block() {
+        let msg = "[Context: this message is coming from a persistent desktop sidebar panel.]\n\nHello, who are you?";
+        assert_eq!(strip_preamble(msg), "Hello, who are you?");
+    }
+
+    #[test]
+    fn strip_preamble_leaves_ordinary_messages_untouched() {
+        assert_eq!(strip_preamble("What are today's MITs?"), "What are today's MITs?");
+    }
+
+    #[test]
+    fn strip_preamble_leaves_a_malformed_context_block_untouched() {
+        // No "]\n\n" close — e.g. the owner himself typed something starting with "[Context:".
+        let msg = "[Context: I want to give you some context on this project.";
+        assert_eq!(strip_preamble(msg), msg);
     }
 
     #[test]

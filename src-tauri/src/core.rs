@@ -454,7 +454,7 @@ impl Core {
             path,
             is_first_write,
             routine,
-            user_message.to_string(),
+            conversation_log::strip_preamble(user_message).to_string(),
             reply.to_string(),
         );
     }
