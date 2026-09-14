@@ -18,6 +18,7 @@ use tokio::time::timeout;
 /// work around by widening the list reflexively.
 const TIER01_ALLOWED_TOOLS: &[&str] = &[
     "ToolSearch",
+    // --- Obsidian — Tier 0 reads + Tier 1 writes (never delete_file, Tier 2) ---
     "mcp__obsidian__obsidian_list_files_in_vault",
     "mcp__obsidian__obsidian_list_files_in_dir",
     "mcp__obsidian__obsidian_get_file_contents",
@@ -27,8 +28,15 @@ const TIER01_ALLOWED_TOOLS: &[&str] = &[
     "mcp__obsidian__obsidian_get_periodic_note",
     "mcp__obsidian__obsidian_get_recent_periodic_notes",
     "mcp__obsidian__obsidian_get_recent_changes",
+    // Added since the original CLAUDE.md Tier 0 table was written — both pure reads.
+    "mcp__obsidian__obsidian_get_frontmatter",
+    "mcp__obsidian__obsidian_search_by_tag",
     "mcp__obsidian__obsidian_append_content",
     "mcp__obsidian__obsidian_patch_content",
+    // Tier 1 full-note-rewrite tool — only reachable at all once the `uvx mcp-obsidian`
+    // server (not the old Docker `mcp/obsidian` image) is registered; see CLAUDE.md's
+    // Obsidian Vault Access section.
+    "mcp__obsidian__obsidian_put_content",
     "mcp__openweather__weather",
     // Loki's own owned knowledge store (sqlite-vec embeddings), exposed to this shelled-out
     // Claude Code process via the `loki-mcp` stdio server (registered `-s user` on this
@@ -38,6 +46,114 @@ const TIER01_ALLOWED_TOOLS: &[&str] = &[
     // loop, no side effects) — deliberately not `loki_chat` (would let this session recurse
     // into Loki's own chat loop) or `loki_ingest` (a write capability not needed here).
     "mcp__loki-mcp__loki_query",
+    // --- Widened 2026-09-14: the rest of CLAUDE.md's Tier 0/1 table, previously left off
+    // this allowlist entirely (Routine Mode had only ever gotten Obsidian + weather +
+    // loki_query). Every tool name below was confirmed live and reachable on loki-host's
+    // registered MCP servers before being added — names sometimes differ from what
+    // CLAUDE.md's own tables say (e.g. Miniflux/GitHub/Mealie's tables predate tool
+    // renames/additions on the actual running servers); the *names here* are ground truth,
+    // not the prose tables. Tier 2 tools (create/delete/publish/merge/etc.) are still never
+    // included — see each domain's Tier 2 row in CLAUDE.md for what's deliberately excluded.
+    //
+    // Miniflux — Tier 0 reads + Tier 1 (mark_entries_read, trivial even though irreversible).
+    "mcp__miniflux__get_unread_entries",
+    "mcp__miniflux__get_feeds",
+    "mcp__miniflux__get_categories",
+    "mcp__miniflux__get_entries_with_content",
+    "mcp__miniflux__mark_entries_read",
+    // Mealie — Tier 0 reads + Tier 1 writes (low-stakes, easily undone).
+    "mcp__mealie__get_recipes",
+    "mcp__mealie__get_recipe_concise",
+    "mcp__mealie__get_recipe_detailed",
+    "mcp__mealie__get_shopping_lists",
+    "mcp__mealie__get_shopping_list",
+    "mcp__mealie__get_shopping_list_items",
+    "mcp__mealie__get_all_mealplans",
+    "mcp__mealie__get_todays_mealplan",
+    "mcp__mealie__get_tags",
+    "mcp__mealie__get_categories",
+    "mcp__mealie__create_shopping_list_item",
+    "mcp__mealie__update_shopping_list_item",
+    "mcp__mealie__create_mealplan",
+    "mcp__mealie__update_recipe",
+    // n8n — Tier 0 reads + Tier 1 (activate/deactivate *existing* flows only — never
+    // create/update/delete_workflow, Tier 2).
+    "mcp__n8n__list_workflows",
+    "mcp__n8n__get_workflow",
+    "mcp__n8n__list_executions",
+    "mcp__n8n__get_execution",
+    "mcp__n8n__activate_workflow",
+    "mcp__n8n__deactivate_workflow",
+    // Gumroad — Tier 0 reads + Tier 1 (update_product; CLAUDE.md scopes this to draft-state
+    // edits only, which this allowlist can't itself enforce — never create_product, Tier 2).
+    "mcp__gumroad__list_products",
+    "mcp__gumroad__get_product",
+    "mcp__gumroad__list_sales",
+    "mcp__gumroad__update_product",
+    // GitHub — Tier 0 reads only. Every write tool (create/update/delete/merge/push/comment/
+    // review/assign) is Tier 2 and deliberately excluded.
+    "mcp__github__get_file_contents",
+    "mcp__github__list_issues",
+    "mcp__github__list_pull_requests",
+    "mcp__github__list_branches",
+    "mcp__github__list_commits",
+    "mcp__github__search_code",
+    "mcp__github__search_issues",
+    "mcp__github__search_pull_requests",
+    "mcp__github__search_repositories",
+    "mcp__github__search_users",
+    "mcp__github__get_commit",
+    "mcp__github__get_me",
+    "mcp__github__list_releases",
+    "mcp__github__get_release_by_tag",
+    "mcp__github__get_label",
+    "mcp__github__get_latest_release",
+    "mcp__github__get_tag",
+    "mcp__github__get_team_members",
+    "mcp__github__get_teams",
+    "mcp__github__issue_read",
+    "mcp__github__list_issue_types",
+    "mcp__github__list_tags",
+    "mcp__github__pull_request_read",
+    // Spotify — Tier 0 reads + Tier 1 (ambient playback control, no lasting effect). Playlist
+    // mutation (addTracksToPlaylist, createPlaylist, saveOrRemoveAlbumForUser) is untiered in
+    // CLAUDE.md, so deliberately left off rather than assumed Tier 1.
+    "mcp__spotify__getNowPlaying",
+    "mcp__spotify__searchSpotify",
+    "mcp__spotify__getMyPlaylists",
+    "mcp__spotify__getQueue",
+    "mcp__spotify__getRecentlyPlayed",
+    "mcp__spotify__getUsersSavedTracks",
+    "mcp__spotify__getAvailableDevices",
+    "mcp__spotify__checkUsersSavedAlbums",
+    "mcp__spotify__getAlbums",
+    "mcp__spotify__getAlbumTracks",
+    "mcp__spotify__getPlaylistTracks",
+    "mcp__spotify__playMusic",
+    "mcp__spotify__pausePlayback",
+    "mcp__spotify__resumePlayback",
+    "mcp__spotify__skipToNext",
+    "mcp__spotify__skipToPrevious",
+    "mcp__spotify__setVolume",
+    "mcp__spotify__adjustVolume",
+    "mcp__spotify__addToQueue",
+    // Samsung Health — Tier 0, all tools (data quality unreliable per CLAUDE.md — read
+    // freely, trust cautiously).
+    "mcp__samsung-health__get_health_summary",
+    "mcp__samsung-health__get_recovery_trend",
+    "mcp__samsung-health__get_today_health",
+    "mcp__samsung-health__get_weekly_average",
+    // Gutenberg, Airbnb, YouTube Transcript, Fetch — Tier 0, "all tools".
+    "mcp__gutenberg__search_books",
+    "mcp__gutenberg__search_books_by_subject",
+    "mcp__gutenberg__get_book_info",
+    "mcp__gutenberg__get_book_text",
+    "mcp__airbnb__airbnb_search",
+    "mcp__airbnb__airbnb_listing_details",
+    "mcp__youtube-transcript__get_transcript",
+    "mcp__youtube-transcript__get_timed_transcript",
+    "mcp__youtube-transcript__get_video_info",
+    "mcp__fetch__fetch",
 ];
 
 /// Bridges Loki to the owner's own Claude Code subscription via the CLI, non-interactively.
