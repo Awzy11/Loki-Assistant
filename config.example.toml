@@ -6,7 +6,12 @@
 vendor = "ollama"
 host = "gpu-box"       # Tailscale hostname or IP of the workstation AI Workstation 300
 port = 11434
-model = "qwen3.6:35b-a3b"
+# local-model-1.5:9b replaced qwen3.6:35b-a3b as the default here 2026-09-15 — same
+# "thinking" capability (still gated by ollama.rs's `think` field, see its doc comment) but a
+# 5.6GB dense model vs. qwen's 24GB MoE checkpoint, so the classifier's `chat_low_effort` call
+# and any turn `should_stay_local` keeps on this machine both pay a much smaller cold-load
+# penalty. Measured live against the workstation: load_duration ~0.2s once warm vs. ~25s for qwen.
+model = "local-model-1.5:9b"
 
 # Cloud backends instead of the [llm] block above — pick one:
 #
