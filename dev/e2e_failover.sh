@@ -36,6 +36,13 @@ binary_path = "$CLAUDE_BIN"
 routine_working_dir = "$T"
 bridge_binary = "$ROOT/src-tauri/target/debug/loki-bridge-mcp"
 bridge_url = "http://127.0.0.1:8499"
+extra_allowed_tools = ["mcp__fake__get_time"]
+[mcp]
+import_claude_servers = false
+[[mcp.servers]]
+name = "fake"
+command = "python3"
+args = ["$ROOT/dev/fake_mcp.py"]
 TOML
 python3 $ROOT/dev/fake_llm_server.py 9101 & python3 $ROOT/dev/mock_obsidian_server.py --root $T/vault --port 27124 --token t >/dev/null 2>&1 &
 start_server() { LOKI_STATIC_DIR=$ROOT/dist LOKI_CLAUDE_COOLDOWN_SECS=4 LOKI_PORT=8499 LOKI_BIND=127.0.0.1 $ROOT/src-tauri/target/debug/loki-server >$T/server.log 2>&1 & SERVER_PID=$!; }
@@ -47,6 +54,13 @@ if [ "${1:-}" = "--client" ]; then shift; node $ROOT/dev/sse_client.mjs http://1
 if [ "${1:-}" = "--serve" ]; then echo "UI: http://127.0.0.1:8499  user=user password=$PW"; sleep ${2:-1800}; exit 0; fi
 SID=${SID:-e2e}
 chat() { curl -s -X POST localhost:8499/api/v1/chat -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' -d "{\"session_id\":\"$SID\",\"message\":\"$1\"}"; echo; }
+if [ "${1:-}" = "--mcp" ]; then
+  touch $FAKE_CLAUDE_STATE/limit  # force the local (Loki-harness) path
+  echo "mcp status:"; curl -s localhost:8499/api/v1/mcp -H "Authorization: Bearer $TOKEN"; echo
+  echo "scripted turn (approve the echo prompt):"
+  node $ROOT/dev/sse_client.mjs http://127.0.0.1:8499 "$TOKEN" "mcp test please" --allow 2>&1 | grep -E '"type":"(tool_start|tool_result|permission_request|done|error)"' | cut -c1-210
+  exit 0
+fi
 if [ "${1:-}" = "--rules" ]; then
   C() { node $ROOT/dev/sse_client.mjs http://127.0.0.1:8499 "$TOKEN" "Use the WebFetch tool on https://example.com and give the page title in 3 words." $1 2>&1 | grep -E '"type":"(permission_request|permission_auto|error)"' | cut -c1-140; }
   echo "run 1 (approve with 'always'):"; C --always

@@ -1,6 +1,8 @@
 use crate::bridge::{self, Bridge};
 use crate::claude::ClaudeClient;
 use crate::knowledge::{import::vault as vault_import, KnowledgeStore, QueryFilter};
+use crate::mcp_hub::McpHub;
+use crate::tool_policy::ToolPolicy;
 use crate::obsidian::ObsidianClient;
 use crate::permissions::Tier;
 use crate::providers::ToolDef;
@@ -60,13 +62,53 @@ pub trait Tool: Send + Sync {
     async fn execute(&self, args: &Value, ctx: &ToolCtx<'_>) -> anyhow::Result<String>;
 }
 
+/// MCP tools offered to the model directly every turn when `[mcp] pinned_tools` is empty — the
+/// vault essentials. Everything else is reached with `search_tools` + `call_tool`, so a turn
+/// carries a handful of tool schemas instead of every MCP server's full catalogue (which would
+/// not fit a small local model's context).
+const DEFAULT_PINNED: &[&str] = &[
+    "mcp__obsidian__obsidian_get_file_contents",
+    "mcp__obsidian__obsidian_simple_search",
+    "mcp__obsidian__obsidian_list_files_in_dir",
+    "mcp__obsidian__obsidian_append_content",
+    "mcp__obsidian__obsidian_patch_content",
+    "mcp__obsidian__obsidian_get_periodic_note",
+];
+
 pub struct ToolRegistry {
     tools: HashMap<String, Box<dyn Tool>>,
+    mcp: Option<Arc<McpHub>>,
+    policy: ToolPolicy,
+    pinned: Vec<String>,
 }
 
 impl ToolRegistry {
     pub fn new() -> Self {
-        Self { tools: HashMap::new() }
+        Self { tools: HashMap::new(), mcp: None, policy: ToolPolicy::new(&[]), pinned: Vec::new() }
+    }
+
+    /// Registry with Loki's MCP client wired in: discovery/call meta-tools, pinned MCP tools,
+    /// and tiers for every `mcp__*` name from `policy`.
+    pub fn with_mcp(hub: Arc<McpHub>, policy: ToolPolicy, pinned: Vec<String>) -> Self {
+        let mut r = Self::default_registry();
+        r.register(Box::new(SearchTools { hub: hub.clone() }));
+        r.register(Box::new(CallTool));
+        r.pinned = if pinned.is_empty() { DEFAULT_PINNED.iter().map(|s| s.to_string()).collect() } else { pinned };
+        r.mcp = Some(hub);
+        r.policy = policy;
+        r
+    }
+
+    /// Unwraps the `call_tool` meta-tool into the tool it actually invokes, so gating, the
+    /// content classifier, approval prompts and rules all see the real tool name and arguments.
+    pub fn resolve(&self, name: &str, args: &Value) -> (String, Value) {
+        if name == "call_tool" {
+            if let Some(target) = args.get("name").and_then(|v| v.as_str()) {
+                let inner = args.get("arguments").cloned().unwrap_or_else(|| json!({}));
+                return (target.to_string(), inner);
+            }
+        }
+        (name.to_string(), args.clone())
     }
 
     pub fn register(&mut self, tool: Box<dyn Tool>) {
@@ -75,7 +117,16 @@ impl ToolRegistry {
     }
 
     pub fn definitions(&self) -> Vec<ToolDef> {
-        self.tools.values().map(|t| t.def()).collect()
+        let mut defs: Vec<ToolDef> = self.tools.values().map(|t| t.def()).collect();
+        if let Some(hub) = &self.mcp {
+            for name in &self.pinned {
+                if let Some(t) = hub.tool(name) {
+                    let desc: String = t.description.chars().take(400).collect();
+                    defs.push(ToolDef::function(&t.full_name, &desc, t.schema.clone()));
+                }
+            }
+        }
+        defs
     }
 
     /// Fail-closed, same property `permissions::tier_of` had before this refactor: a tool
@@ -83,7 +134,15 @@ impl ToolRegistry {
     /// treated as `LocalOnly` rather than `Ambient`. This is the one property that must
     /// survive every future change to how tools get registered.
     pub fn tier_of(&self, name: &str) -> Tier {
-        self.tools.get(name).map(|t| t.tier()).unwrap_or(Tier::LocalOnly)
+        if let Some(t) = self.tools.get(name) {
+            return t.tier();
+        }
+        // MCP tools are tiered by the shared policy (allow-listed = free, else asks). Anything
+        // else that isn't registered stays fail-closed.
+        if self.mcp.is_some() && name.starts_with("mcp__") {
+            return self.policy.tier(name);
+        }
+        Tier::LocalOnly
     }
 
     pub async fn execute(&self, name: &str, args: &Value, ctx: &ToolCtx<'_>) -> String {
@@ -92,7 +151,13 @@ impl ToolRegistry {
                 Ok(s) => s,
                 Err(e) => format!("error: {e}"),
             },
-            None => format!("error: unknown tool '{name}'"),
+            None => match (&self.mcp, name.starts_with("mcp__")) {
+                (Some(hub), true) => match hub.call(name, args).await {
+                    Ok(s) => s,
+                    Err(e) => format!("error: {e}"),
+                },
+                _ => format!("error: unknown tool '{name}'"),
+            },
         }
     }
 
@@ -404,5 +469,66 @@ impl Tool for DeviceTool {
     async fn execute(&self, args: &Value, ctx: &ToolCtx<'_>) -> anyhow::Result<String> {
         debug_assert!(bridge::DEVICE_TOOLS.contains(&self.name));
         ctx.bridge.device_call(ctx.session_id, self.name, args, false).await.map_err(|e| anyhow::anyhow!(e))
+    }
+}
+
+/// Finds MCP tools by keyword, so the model can discover what exists without every schema being
+/// in its prompt. Returns names and one-line descriptions; the model then calls a tool directly
+/// (if pinned) or through `call_tool`.
+struct SearchTools {
+    hub: Arc<McpHub>,
+}
+
+#[async_trait]
+impl Tool for SearchTools {
+    fn def(&self) -> ToolDef {
+        ToolDef::function(
+            "search_tools",
+            "Search the many extra tools available through MCP servers (Obsidian, GitHub, Mealie, n8n, Miniflux, Zotero, OSINT, Odin, weather, web fetch, ...). Returns matching tool names with descriptions and argument names. Use call_tool to run one.",
+            json!({"type":"object","properties":{"query":{"type":"string","description":"What you want to do, e.g. 'submarine cables' or 'list recipes'"}},"required":["query"]}),
+        )
+    }
+    fn tier(&self) -> Tier {
+        Tier::Ambient
+    }
+    async fn execute(&self, args: &Value, _ctx: &ToolCtx<'_>) -> anyhow::Result<String> {
+        let query = args.get("query").and_then(|v| v.as_str()).unwrap_or_default();
+        let hits = self.hub.search(query, 8);
+        if hits.is_empty() {
+            let servers: Vec<String> = self.hub.status().into_iter().filter(|s| s.connected).map(|s| s.name).collect();
+            return Ok(format!("No tools matched '{query}'. Connected servers: {}", servers.join(", ")));
+        }
+        let lines: Vec<String> = hits
+            .iter()
+            .map(|t| {
+                let args: Vec<String> = t.schema["properties"].as_object().map(|p| p.keys().cloned().collect()).unwrap_or_default();
+                let desc: String = t.description.lines().next().unwrap_or("").chars().take(160).collect();
+                format!("{}({}) — {desc}", t.full_name, args.join(", "))
+            })
+            .collect();
+        Ok(lines.join("\n"))
+    }
+}
+
+/// Runs any MCP tool by full name. `ToolRegistry::resolve` rewrites calls to this into the
+/// target tool before gating, so this `execute` only runs for a malformed call.
+struct CallTool;
+
+#[async_trait]
+impl Tool for CallTool {
+    fn def(&self) -> ToolDef {
+        ToolDef::function(
+            "call_tool",
+            "Run an MCP tool found with search_tools. Pass its full name and its arguments object. Tools outside the pre-approved set ask the owner to approve first.",
+            json!({"type":"object","properties":{
+                "name":{"type":"string","description":"Full tool name, e.g. mcp__osint__submarine_cables_in_area"},
+                "arguments":{"type":"object","description":"Arguments for that tool"}},"required":["name"]}),
+        )
+    }
+    fn tier(&self) -> Tier {
+        Tier::Ambient
+    }
+    async fn execute(&self, _args: &Value, _ctx: &ToolCtx<'_>) -> anyhow::Result<String> {
+        anyhow::bail!("call_tool needs a 'name' (use search_tools to find one)")
     }
 }

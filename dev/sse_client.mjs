@@ -7,7 +7,7 @@ import os from "node:os";
 const [base, token, message, mode = "--allow"] = process.argv.slice(2);
 const H = { "Content-Type": "application/json", Authorization: `Bearer ${token}` };
 const respond = (id, value) => fetch(`${base}/api/v1/bridge/respond`, { method: "POST", headers: H, body: JSON.stringify({ id, value }) });
-const res = await fetch(`${base}/api/v1/chat/stream`, { method: "POST", headers: H, body: JSON.stringify({ session_id: `sse-${Date.now()}`, message }) });
+const res = await fetch(`${base}/api/v1/chat/stream`, { method: "POST", headers: H, body: JSON.stringify({ session_id: process.env.SESSION || `sse-${Date.now()}`, message }) });
 const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
 let buf = "";
 for (;;) {

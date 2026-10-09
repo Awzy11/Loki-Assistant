@@ -114,6 +114,8 @@ pub struct Core {
     obsidian: Arc<ObsidianClient>,
     claude: ClaudeClient,
     tools: ToolRegistry,
+    /// Loki's own MCP client; connected in the background by `spawn_mcp_connect`.
+    mcp: Arc<crate::mcp_hub::McpHub>,
     sessions: Arc<StdMutex<HashMap<String, SessionState>>>,
     /// Identity/memory block appended to the local-model system prompt — see
     /// `local_context::build`'s doc comment for what this is and why it exists. Computed once
@@ -252,6 +254,12 @@ impl Core {
         );
         let obsidian = Arc::new(ObsidianClient::new(config.obsidian));
         let fallbacks = config.fallbacks.iter().map(crate::providers::factory::build).collect();
+        let mcp = crate::mcp_hub::McpHub::from_config(&config.mcp);
+        let tools = ToolRegistry::with_mcp(
+            mcp.clone(),
+            crate::tool_policy::ToolPolicy::new(&config.claude.extra_allowed_tools),
+            config.mcp.pinned_tools.clone(),
+        );
         let routine_working_dir = config.claude.routine_working_dir.clone();
         let claude = ClaudeClient::new(config.claude);
         let local_context = crate::local_context::build(routine_working_dir.as_deref());
@@ -260,7 +268,8 @@ impl Core {
             knowledge,
             obsidian,
             claude,
-            tools: ToolRegistry::default_registry(),
+            tools,
+            mcp,
             sessions: Arc::new(StdMutex::new(HashMap::new())),
             local_context,
             fallbacks,
@@ -350,6 +359,16 @@ impl Core {
     /// the unauthenticated legacy path anymore — it had stopped being a real "no token
     /// plumbing exists yet" tradeoff and become unnecessary open attack surface (full chat +
     /// real vault reads/writes, unauthenticated, reachable by anything on the LAN/Tailscale).
+    /// Connects every configured MCP server in the background (see `McpHub::spawn_connect_all`).
+    /// Called once from `loki-server`'s startup; other binaries that embed a `Core` skip it.
+    pub fn spawn_mcp_connect(&self) {
+        self.mcp.spawn_connect_all();
+    }
+
+    pub fn mcp_status(&self) -> Vec<crate::mcp_hub::ServerStatus> {
+        self.mcp.status()
+    }
+
     pub fn bridge(&self) -> &Arc<Bridge> {
         &self.bridge
     }

@@ -33,6 +33,19 @@ class H(BaseHTTPRequestHandler):
                 "role": "assistant", "content": "I'll delete that note.", "tool_calls": [{
                     "id": "call_1", "type": "function",
                     "function": {"name": "delete_file", "arguments": json.dumps({"path": "50 - Notes/victim.md"})}}]}}]})
+        elif body.get("model") == "good" and body.get("tools") and any(
+            m.get("role") == "user" and "mcp test" in (m.get("content") or "") for m in msgs
+        ):
+            # Scripted MCP flow: search_tools -> call_tool(echo) -> call_tool(get_time) -> answer.
+            n = sum(1 for m in msgs if m.get("role") == "tool")
+            def call(name, args):
+                return self._send(200, {"choices": [{"index": 0, "finish_reason": "tool_calls", "message": {
+                    "role": "assistant", "content": "", "tool_calls": [{"id": f"c{n}", "type": "function",
+                    "function": {"name": name, "arguments": json.dumps(args)}}]}}]})
+            if n == 0: return call("search_tools", {"query": "echo"})
+            if n == 1: return call("call_tool", {"name": "mcp__fake__echo", "arguments": {"text": "hi"}})
+            if n == 2: return call("call_tool", {"name": "mcp__fake__get_time", "arguments": {}})
+            text = "mcp done: " + " | ".join(m.get("content", "") for m in msgs if m.get("role") == "tool")
         elif any(m.get("role") == "tool" for m in msgs):
             text = "tool said: " + [m for m in msgs if m.get("role") == "tool"][-1].get("content", "")
         else:

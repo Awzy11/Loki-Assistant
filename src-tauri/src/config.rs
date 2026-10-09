@@ -122,6 +122,47 @@ fn default_claude_timeout_secs() -> u64 {
     120
 }
 
+/// One MCP server Loki connects to as a client. Either `command` (stdio) or `url`
+/// (Streamable HTTP; an mcp-proxy `…/sse` URL is mapped to its `…/mcp` sibling).
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct McpServerConfig {
+    pub name: String,
+    #[serde(default)]
+    pub command: Option<String>,
+    #[serde(default)]
+    pub args: Vec<String>,
+    #[serde(default)]
+    pub env: std::collections::HashMap<String, String>,
+    #[serde(default)]
+    pub url: Option<String>,
+}
+
+/// Loki's own MCP client settings (`[mcp]` in config.toml). Loki, not any model vendor's CLI,
+/// owns which servers exist and which of their tools are in play.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct McpConfig {
+    /// Also load the servers registered with `claude mcp add -s user` (`~/.claude.json`), so
+    /// an existing setup works with no re-entry. Explicit `servers` entries win on a name clash.
+    #[serde(default = "default_true")]
+    pub import_claude_servers: bool,
+    /// Server names to skip (retired services, `loki-mcp` itself, …).
+    #[serde(default)]
+    pub disabled: Vec<String>,
+    #[serde(default)]
+    pub servers: Vec<McpServerConfig>,
+    /// MCP tools offered to the model directly on every turn (full `mcp__server__tool` names).
+    /// Everything else is found with `search_tools` and run with `call_tool`. Empty = the
+    /// built-in vault set.
+    #[serde(default)]
+    pub pinned_tools: Vec<String>,
+}
+
+impl Default for McpConfig {
+    fn default() -> Self {
+        Self { import_claude_servers: true, disabled: Vec::new(), servers: Vec::new(), pinned_tools: Vec::new() }
+    }
+}
+
 #[derive(Debug, Clone, Deserialize)]
 pub struct Config {
     pub llm: LlmBackend,
@@ -143,6 +184,8 @@ pub struct Config {
     /// falls back to `claude` on PATH with a 120s timeout.
     #[serde(default)]
     pub claude: ClaudeConfig,
+    #[serde(default)]
+    pub mcp: McpConfig,
 }
 
 impl Config {

@@ -11,6 +11,7 @@ pub mod core;
 pub mod events;
 pub mod knowledge;
 pub mod local_context;
+pub mod mcp_hub;
 pub mod mcp_server;
 pub mod obsidian;
 pub mod permission_rules;
@@ -19,6 +20,7 @@ pub mod providers;
 pub mod router;
 pub mod secrets;
 pub mod server;
+pub mod tool_policy;
 pub mod session_store;
 
 /// #13 (device-context snapshot) — the one deliberate, narrow exception to the thin-client

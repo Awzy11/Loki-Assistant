@@ -280,6 +280,7 @@ pub fn router(core: Arc<Core>, static_dir: Option<PathBuf>) -> Router {
         .route("/api/v1/ingest", post(v1_ingest))
         .route("/api/v1/history", get(v1_history))
         .route("/api/v1/sessions", get(v1_sessions))
+        .route("/api/v1/mcp", get(v1_mcp_status))
         .route("/api/v1/permissions/rules", get(rules_list).post(rules_add))
         .route("/api/v1/permissions/rules/remove", post(rules_remove))
         .route_layer(middleware::from_fn(crate::auth::require_bearer_token))
@@ -463,4 +464,9 @@ struct RuleRemoveRequest {
 
 async fn rules_remove(State(core): State<Arc<Core>>, Json(req): Json<RuleRemoveRequest>) -> StatusCode {
     if core.bridge().rules().remove(&req.rule) { StatusCode::OK } else { StatusCode::NOT_FOUND }
+}
+
+/// `GET /api/v1/mcp` — which MCP servers Loki is connected to and how many tools each gave it.
+async fn v1_mcp_status(State(core): State<Arc<Core>>) -> Json<serde_json::Value> {
+    Json(serde_json::json!({ "servers": core.mcp_status() }))
 }

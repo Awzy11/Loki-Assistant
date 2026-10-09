@@ -23,6 +23,11 @@ retry it. You also have `device_*` tools (read_file, list_dir, write_file, edit_
 the owner's own computer through the Loki desktop app: reads run immediately, writes/edits/commands each ask him to
 approve, and they only work when he is using the desktop app (in a browser tab they return an error).
 
+Beyond the vault tools you have `search_tools` and `call_tool`: dozens more tools live on MCP servers (GitHub,
+Mealie, n8n, Miniflux, Zotero, OSINT, Odin country studies, weather, web fetch, ...). When a request needs
+something you don't have directly, call `search_tools` with what you want to do, then `call_tool` with the full
+name it returns. Tools outside the pre-approved set ask the owner to approve; if he declines, don't retry.
+
 Two different search tools exist — pick the right one:
 - `simple_search` is exact keyword/full-text matching. Use it when you know roughly what words appear in the note.
 - `semantic_search_vault` is meaning-based (embeddings). Use it for "what have I written about X" style
@@ -225,9 +230,13 @@ pub async fn run_turn(
         context_for_model.push(reply);
 
         for (call_index, call) in tool_calls.into_iter().enumerate() {
-            let name = call.function.name.clone();
+            // The model's own name for the call (kept for the tool-result message it expects)
+            // vs. the tool actually being invoked (differs for `call_tool`). Gating, the content
+            // classifier, approvals and the UI all use the effective tool and arguments.
+            let model_tool_name = call.function.name.clone();
+            let (name, effective_args) = registry.resolve(&call.function.name, &call.function.arguments);
             let call_id = format!("local-{round}-{call_index}");
-            emit(sink, ChatEvent::ToolStart { id: call_id.clone(), name: name.clone(), input: call.function.arguments.clone() });
+            emit(sink, ChatEvent::ToolStart { id: call_id.clone(), name: name.clone(), input: effective_args.clone() });
 
             // Hard-block escalation if any local-only tool was touched earlier this turn.
             // Checked before registry.execute() runs, so claude.ask() is never even called —
@@ -242,7 +251,7 @@ pub async fn run_turn(
                     );
                     eprintln!("[loki-debug] blocked escalate_to_claude: local_only_touched={local_only_touched:?}");
                     emit(sink, ChatEvent::ToolResult { id: call_id, content: msg.clone(), is_error: true });
-                    let result_msg = Message::tool_result(name, msg);
+                    let result_msg = Message::tool_result(model_tool_name.clone(), msg);
                     history.push(result_msg.clone());
                     context_for_model.push(result_msg);
                     continue;
@@ -255,7 +264,7 @@ pub async fn run_turn(
                 // an otherwise-unrestricted call, e.g. `append_content`'s `content` argument.
                 // Scans the raw call arguments — cheaper and catches more than scanning only
                 // the `content` field by name, and doesn't need per-tool field knowledge here.
-                if let Some(category) = content_classifier::classify(&call.function.arguments.to_string()) {
+                if let Some(category) = content_classifier::classify(&effective_args.to_string()) {
                     let marker = format!("{name} (content classifier: {})", category.label());
                     eprintln!(
                         "[loki-debug] content classifier flagged '{name}' as {category:?} — \
@@ -268,21 +277,21 @@ pub async fn run_turn(
             // Tier 2 gate: ask the user before anything that needs confirmation runs. Enforced
             // here, in code — a denied (or unanswerable) request means the tool never executes.
             if registry.tier_of(&name) == Tier::ConfirmRequired
-                && !ctx.bridge.request_permission(ctx.session_id, &name, &call.function.arguments).await
+                && !ctx.bridge.request_permission(ctx.session_id, &name, &effective_args).await
             {
                 let msg = format!("error: '{name}' was not approved by the user, so it was not run.");
                 emit(sink, ChatEvent::ToolResult { id: call_id, content: msg.clone(), is_error: true });
-                let result_msg = Message::tool_result(name, msg);
+                let result_msg = Message::tool_result(model_tool_name.clone(), msg);
                 history.push(result_msg.clone());
                 context_for_model.push(result_msg);
                 continue;
             }
 
-            eprintln!("[loki-debug] executing tool {} with args {:?}", call.function.name, call.function.arguments);
-            let result = registry.execute(&name, &call.function.arguments, ctx).await;
+            eprintln!("[loki-debug] executing tool {name} with args {effective_args:?}");
+            let result = registry.execute(&name, &effective_args, ctx).await;
             eprintln!("[loki-debug] tool result: {}", &result[..result.floor_char_boundary(result.len().min(300))]);
             emit(sink, ChatEvent::ToolResult { id: call_id, is_error: result.starts_with("error:"), content: result.clone() });
-            let result_msg = Message::tool_result(name, result);
+            let result_msg = Message::tool_result(model_tool_name.clone(), result);
             history.push(result_msg.clone());
             context_for_model.push(result_msg);
         }
