@@ -123,6 +123,40 @@ if [ "${1:-}" = "--multi" ]; then
   touch $FAKE_CLAUDE_STATE/limit  # force the local (Loki-harness) path
   node $ROOT/dev/multi_client.mjs http://127.0.0.1:8499 "$TOKEN"; exit $?
 fi
+if [ "${1:-}" = "--cli" ]; then
+  touch $FAKE_CLAUDE_STATE/limit  # force the local (Loki-harness) path
+  CLI=$ROOT/src-tauri/target/debug/loki-cli; export LOKI_URL=http://127.0.0.1:8499 LOKI_TOKEN=$TOKEN
+  echo "engines via CLI:   $($CLI engines | python3 -c 'import sys,json;print([e["id"] for e in json.load(sys.stdin)["engines"]])')"
+  OUT=$T/cli_chat.out; SESSION_ID=cli-$$
+  $CLI chat $SESSION_ID "multi test" > $OUT 2>&1 & CPID=$!
+  # Approve the prompt from a *separate* process, as the sidebar does with its button.
+  for i in $(seq 1 100); do
+    RID=$(python3 - $OUT <<'PY'
+import sys,json
+for l in open(sys.argv[1]):
+    try: o=json.loads(l)
+    except: continue
+    if o.get("type")=="permission_request": print(o["id"]); break
+PY
+)
+    [ -n "$RID" ] && break; sleep 0.2
+  done
+  echo "approval requested: ${RID:-NONE} -> answering allow from a separate loki-cli process"
+  [ -n "$RID" ] && $CLI respond "$RID" '{"allow":true}'
+  wait $CPID; echo "chat exit code: $? (0 = done)"; [ -n "${KEEP_CLI_OUT:-}" ] && cp $OUT "$KEEP_CLI_OUT"
+  python3 - $OUT <<'PY'
+import sys,json
+ev=[json.loads(l) for l in open(sys.argv[1]) if l.startswith("{")]
+types=[e["type"] for e in ev]
+dev=[e for e in ev if e["type"]=="tool_result" and e.get("content") and not e["content"].startswith("error")]
+print("PASS" if "device_request" in types and dev else "FAIL", ": CLI served the device request itself (file read result:", (dev[0]["content"][:30] if dev else None), ")")
+print("PASS" if "permission_request" in types and "done" in types else "FAIL", ": approval then done")
+print("events:", " > ".join(t for t in types if t not in ("text_delta","usage")))
+PY
+  echo "history via CLI: $($CLI history $SESSION_ID | python3 -c 'import sys,json;t=json.load(sys.stdin)["turns"];print(len(t),"turns; first:",repr(t[0]["content"]))')"
+  echo "sessions via CLI: $($CLI sessions | python3 -c 'import sys,json;print([s["title"] for s in json.load(sys.stdin)["sessions"]])')"
+  exit 0
+fi
 if [ "${1:-}" = "--mcp" ]; then
   touch $FAKE_CLAUDE_STATE/limit  # force the local (Loki-harness) path
   echo "mcp status:"; curl -s localhost:8499/api/v1/mcp -H "Authorization: Bearer $TOKEN"; echo

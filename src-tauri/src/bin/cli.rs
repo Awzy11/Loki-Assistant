@@ -1,0 +1,189 @@
+//! `loki-cli` — the Loki client protocol (docs/PROTOCOL.md) as a command-line tool. Exists so
+//! clients that can't comfortably embed an HTTP/SSE stack (the QML sidebar) still speak the full
+//! protocol: they spawn this and read one JSON event per line. It also runs `device_*` tools
+//! requested by the server (same policy as the desktop app) and answers them itself.
+//!
+//!   loki-cli chat <session> <message> [--no-device]   stream a turn (NDJSON events; exit 0 on done)
+//!   loki-cli watch <session>                          attach and stream every event (reconnects)
+//!   loki-cli respond <request-id> '<json>'            answer an approval / device request
+//!   loki-cli always <tool> '<input json>'             save an "always allow" rule
+//!   loki-cli sessions | history <session> | engines [<session>] | engine <id> [<session>]
+//!
+//! Config: server URL from `[desktop] server_url` in ~/.config/loki/config.toml (or $LOKI_URL),
+//! token from ~/.config/loki/api_token (or $LOKI_TOKEN). Killing `chat` closes the stream, which
+//! cancels the turn on the server (that is "Stop").
+use futures_util::StreamExt;
+use loki_lib::{config, device};
+use serde_json::{json, Value};
+
+struct Ctx {
+    base: String,
+    token: String,
+    http: reqwest::Client,
+    client: Value,
+}
+
+impl Ctx {
+    fn new(device_enabled: bool) -> anyhow::Result<Self> {
+        let base = std::env::var("LOKI_URL").unwrap_or_else(|_| config::load_desktop().server_url).trim_end_matches('/').to_string();
+        let token = match std::env::var("LOKI_TOKEN") {
+            Ok(t) => t,
+            Err(_) => {
+                let p = dirs::config_dir().ok_or_else(|| anyhow::anyhow!("no config dir"))?.join("loki").join("api_token");
+                std::fs::read_to_string(&p).map_err(|e| anyhow::anyhow!("couldn't read {} ({e}); set LOKI_TOKEN", p.display()))?.trim().to_string()
+            }
+        };
+        let id = std::env::var("LOKI_CLIENT_ID").unwrap_or_else(|_| "sidebar-main".to_string());
+        let kind = std::env::var("LOKI_CLIENT_KIND").unwrap_or_else(|_| "sidebar".to_string());
+        let caps: Vec<&str> = if device_enabled { vec!["device_fs"] } else { vec![] };
+        Ok(Self { base, token, http: reqwest::Client::new(), client: json!({ "id": id, "kind": kind, "capabilities": caps }) })
+    }
+
+    fn get(&self, path: &str) -> reqwest::RequestBuilder {
+        self.http.get(format!("{}{path}", self.base)).bearer_auth(&self.token)
+    }
+
+    fn post(&self, path: &str) -> reqwest::RequestBuilder {
+        self.http.post(format!("{}{path}", self.base)).bearer_auth(&self.token)
+    }
+
+    async fn respond(&self, id: &str, value: Value) {
+        let _ = self.post("/api/v1/bridge/respond").json(&json!({ "id": id, "value": value })).send().await;
+    }
+}
+
+/// Prints the event as one JSON line; if it is a device request, runs it locally and answers.
+async fn emit(ctx: &Ctx, ev: &Value, device_enabled: bool) {
+    println!("{ev}");
+    if device_enabled && ev["type"] == "device_request" {
+        let (id, name, input) = (ev["id"].as_str().unwrap_or_default().to_string(), ev["name"].as_str().unwrap_or_default().to_string(), ev["input"].clone());
+        let cfg = config::load_desktop();
+        let result = tokio::task::spawn_blocking(move || device::call(&name, &input, &cfg)).await.unwrap_or_else(|e| Err(e.to_string()));
+        let value = match result {
+            Ok(content) => json!({ "content": content, "is_error": false }),
+            Err(content) => json!({ "content": content, "is_error": true }),
+        };
+        ctx.respond(&id, value).await;
+    }
+}
+
+async fn chat(session: &str, message: &str, device_enabled: bool) -> anyhow::Result<i32> {
+    let ctx = Ctx::new(device_enabled)?;
+    let resp = ctx
+        .post("/api/v1/chat/stream")
+        .json(&json!({ "session_id": session, "message": message, "client": ctx.client }))
+        .send()
+        .await?;
+    if !resp.status().is_success() {
+        println!("{}", json!({ "type": "error", "message": format!("HTTP {}: {}", resp.status(), resp.text().await.unwrap_or_default()) }));
+        return Ok(1);
+    }
+    let mut stream = resp.bytes_stream();
+    let mut buf = String::new();
+    let mut code = 1;
+    'outer: while let Some(chunk) = stream.next().await {
+        buf.push_str(&String::from_utf8_lossy(&chunk?));
+        while let Some(i) = buf.find("\n\n") {
+            let frame: String = buf.drain(..i + 2).collect();
+            let data: String = frame.lines().filter_map(|l| l.strip_prefix("data:")).map(|l| l.trim_start()).collect::<Vec<_>>().join("\n");
+            let Ok(ev) = serde_json::from_str::<Value>(&data) else { continue };
+            emit(&ctx, &ev, device_enabled).await;
+            match ev["type"].as_str() {
+                Some("done") => {
+                    code = 0;
+                    break 'outer;
+                }
+                Some("error") => break 'outer,
+                _ => {}
+            }
+        }
+    }
+    Ok(code)
+}
+
+async fn watch(session: &str) -> anyhow::Result<()> {
+    let ctx = Ctx::new(true)?;
+    loop {
+        let q = [
+            ("session_id", session.to_string()),
+            ("client_id", ctx.client["id"].as_str().unwrap_or("sidebar").to_string()),
+            ("kind", ctx.client["kind"].as_str().unwrap_or("sidebar").to_string()),
+            ("caps", "device_fs".to_string()),
+        ];
+        if let Ok(resp) = ctx.get("/api/v1/sessions/events").query(&q).send().await {
+            if resp.status().is_success() {
+                let mut stream = resp.bytes_stream();
+                let mut buf = String::new();
+                while let Some(Ok(chunk)) = stream.next().await {
+                    buf.push_str(&String::from_utf8_lossy(&chunk));
+                    while let Some(i) = buf.find("\n\n") {
+                        let frame: String = buf.drain(..i + 2).collect();
+                        let data: String = frame.lines().filter_map(|l| l.strip_prefix("data:")).map(|l| l.trim_start()).collect::<Vec<_>>().join("\n");
+                        if let Ok(ev) = serde_json::from_str::<Value>(&data) {
+                            emit(&ctx, &ev, true).await;
+                        }
+                    }
+                }
+            }
+        }
+        tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+    }
+}
+
+async fn print_json(req: reqwest::RequestBuilder) -> anyhow::Result<i32> {
+    let resp = req.send().await?;
+    let ok = resp.status().is_success();
+    println!("{}", resp.text().await?);
+    Ok(if ok { 0 } else { 1 })
+}
+
+#[tokio::main]
+async fn main() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let a = |i: usize| args.get(i).cloned().unwrap_or_default();
+    let result: anyhow::Result<i32> = async {
+        match a(0).as_str() {
+            "chat" if args.len() >= 3 => chat(&a(1), &a(2), !args.iter().any(|x| x == "--no-device")).await,
+            "watch" if args.len() >= 2 => watch(&a(1)).await.map(|_| 0),
+            "respond" if args.len() >= 3 => {
+                let ctx = Ctx::new(false)?;
+                ctx.respond(&a(1), serde_json::from_str(&a(2))?).await;
+                Ok(0)
+            }
+            "always" if args.len() >= 3 => {
+                let ctx = Ctx::new(false)?;
+                print_json(ctx.post("/api/v1/permissions/rules").json(&json!({ "tool": a(1), "input": serde_json::from_str::<Value>(&a(2))? }))).await
+            }
+            "sessions" => print_json(Ctx::new(false)?.get("/api/v1/sessions")).await,
+            "history" if args.len() >= 2 => print_json(Ctx::new(false)?.get("/api/v1/history").query(&[("session_id", a(1))])).await,
+            "engines" => {
+                let ctx = Ctx::new(false)?;
+                let mut req = ctx.get("/api/v1/engines");
+                if args.len() >= 2 {
+                    req = req.query(&[("session_id", a(1))]);
+                }
+                print_json(req).await
+            }
+            "engine" if args.len() >= 2 => {
+                let ctx = Ctx::new(false)?;
+                let mut body = json!({ "engine": a(1) });
+                if args.len() >= 3 {
+                    body["session_id"] = json!(a(2));
+                }
+                print_json(ctx.post("/api/v1/engines").json(&body)).await
+            }
+            _ => {
+                eprintln!("usage: loki-cli chat|watch|respond|always|sessions|history|engines|engine … (see src/bin/cli.rs)");
+                Ok(2)
+            }
+        }
+    }
+    .await;
+    match result {
+        Ok(code) => std::process::exit(code),
+        Err(e) => {
+            println!("{}", json!({ "type": "error", "message": e.to_string() }));
+            std::process::exit(1);
+        }
+    }
+}
