@@ -94,10 +94,10 @@ pub struct ClaudeConfig {
     /// in the UI. Requires the bridge. Off by default.
     #[serde(default)]
     pub server_tools_with_approval: bool,
-    /// How `Auto` uses Claude: `delegated` runs Claude Code's own agent loop (`claude -p
-    /// --resume`, the original behavior); `inference` makes Claude a pure model inside Loki's
-    /// loop (`providers::claude_cli`) — Loki's tools, MCP and approvals, Claude only thinks.
-    /// Either can also be chosen per conversation from the engine picker.
+    /// How `Auto` uses Claude: `inference` (default) makes Claude a pure model inside Loki's
+    /// loop (`providers::claude_cli`) — Loki's tools, MCP, commands and approvals, Claude only
+    /// thinks; `delegated` runs Claude Code's own agent loop (`claude -p --resume`, the original
+    /// behavior). Either can also be chosen per conversation from the engine picker.
     #[serde(default)]
     pub mode: ClaudeMode,
     /// Claude model aliases offered in the engine picker (`claude:<alias>`).
@@ -111,8 +111,8 @@ pub struct ClaudeConfig {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum ClaudeMode {
-    #[default]
     Delegated,
+    #[default]
     Inference,
 }
 
@@ -130,7 +130,7 @@ impl Default for ClaudeConfig {
             bridge_url: default_bridge_url(),
             extra_allowed_tools: Vec::new(),
             server_tools_with_approval: false,
-            mode: ClaudeMode::Delegated,
+            mode: ClaudeMode::Inference,
             inference_models: default_inference_models(),
             inference_model: None,
         }
@@ -147,6 +147,35 @@ fn default_claude_binary() -> String {
 
 fn default_claude_timeout_secs() -> u64 {
     120
+}
+
+/// How much of the standing instructions rides in every system prompt (`[context]` in
+/// config.toml). See `local_context`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ContextConfig {
+    /// Carry only `always_sections` plus an index; the rest is loaded on demand. `false` = the
+    /// whole CLAUDE.md in every prompt (the old behavior).
+    #[serde(default = "default_true")]
+    pub condense: bool,
+    #[serde(default = "default_always_sections")]
+    pub always_sections: Vec<String>,
+    /// Sections preloaded into the first message of a slash-command routine.
+    #[serde(default = "default_routine_sections")]
+    pub routine_sections: Vec<String>,
+}
+
+fn default_always_sections() -> Vec<String> {
+    ["Context", "Vault Structure", "AI Permission Model"].iter().map(|s| s.to_string()).collect()
+}
+
+fn default_routine_sections() -> Vec<String> {
+    ["Conventions", "The Two Workflows"].iter().map(|s| s.to_string()).collect()
+}
+
+impl Default for ContextConfig {
+    fn default() -> Self {
+        Self { condense: true, always_sections: default_always_sections(), routine_sections: default_routine_sections() }
+    }
 }
 
 /// One MCP server Loki connects to as a client. Either `command` (stdio) or `url`
@@ -213,6 +242,8 @@ pub struct Config {
     pub claude: ClaudeConfig,
     #[serde(default)]
     pub mcp: McpConfig,
+    #[serde(default)]
+    pub context: ContextConfig,
 }
 
 impl Config {

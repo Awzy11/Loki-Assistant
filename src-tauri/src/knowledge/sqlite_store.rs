@@ -316,6 +316,7 @@ mod tests {
                 tool_calls: None,
                 tool_name: None,
                 images: Vec::new(),
+                display: None,
             })
         }
         fn is_cloud(&self) -> bool {

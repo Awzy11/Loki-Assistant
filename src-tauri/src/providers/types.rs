@@ -17,7 +17,7 @@ pub struct ToolCall {
     pub function: ToolCallFunction,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Message {
     pub role: String, // "system" | "user" | "assistant" | "tool"
     #[serde(default)]
@@ -33,29 +33,33 @@ pub struct Message {
     /// (the active daily-driver backend) supports vision today.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub images: Vec<String>,
+    /// What to show a person instead of `content` — set when `content` is an expanded slash
+    /// command (`/bod` → the full instructions). Never sent to a model or provider.
+    #[serde(skip)]
+    pub display: Option<String>,
 }
 
 impl Message {
     pub fn system(content: impl Into<String>) -> Self {
-        Self { role: "system".into(), content: content.into(), tool_calls: None, tool_name: None, images: Vec::new() }
+        Self { role: "system".into(), content: content.into(), tool_calls: None, tool_name: None, images: Vec::new(), display: None }
     }
     pub fn user(content: impl Into<String>) -> Self {
-        Self { role: "user".into(), content: content.into(), tool_calls: None, tool_name: None, images: Vec::new() }
+        Self { role: "user".into(), content: content.into(), tool_calls: None, tool_name: None, images: Vec::new(), display: None }
     }
     /// Same as `user`, plus one or more base64-encoded images (e.g. a device-context
     /// screenshot, #13) attached to the message.
     pub fn user_with_images(content: impl Into<String>, images: Vec<String>) -> Self {
-        Self { role: "user".into(), content: content.into(), tool_calls: None, tool_name: None, images }
+        Self { role: "user".into(), content: content.into(), tool_calls: None, tool_name: None, images, display: None }
     }
     /// Used by `core.rs`'s Routine Mode relay to append a relayed Claude reply directly to
     /// history — the normal `agent::run_turn` path gets its assistant messages straight from
     /// the provider's own response, which already carries this role, so this constructor is
     /// the routine-mode-specific case, not something `run_turn` itself needs.
     pub fn assistant(content: impl Into<String>) -> Self {
-        Self { role: "assistant".into(), content: content.into(), tool_calls: None, tool_name: None, images: Vec::new() }
+        Self { role: "assistant".into(), content: content.into(), tool_calls: None, tool_name: None, images: Vec::new(), display: None }
     }
     pub fn tool_result(tool_name: impl Into<String>, content: impl Into<String>) -> Self {
-        Self { role: "tool".into(), content: content.into(), tool_calls: None, tool_name: Some(tool_name.into()), images: Vec::new() }
+        Self { role: "tool".into(), content: content.into(), tool_calls: None, tool_name: Some(tool_name.into()), images: Vec::new(), display: None }
     }
 }
 

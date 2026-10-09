@@ -7,7 +7,8 @@ ROOT=$(cd "$(dirname "$0")/.." && pwd)
 T=$(mktemp -d); trap 'kill $(jobs -p) 2>/dev/null; rm -rf "$T"' EXIT
 export XDG_CONFIG_HOME=$T/cfg XDG_DATA_HOME=$T/data FAKE_CLAUDE_LOG=$T/claude.log FAKE_CLAUDE_STATE=$T/state
 if [ -n "${REAL_CLAUDE:-}" ]; then CLAUDE_BIN=claude; else CLAUDE_BIN=$ROOT/dev/fake_claude.sh; fi
-mkdir -p $XDG_CONFIG_HOME/loki $XDG_DATA_HOME $FAKE_CLAUDE_STATE $T/vault
+mkdir -p $XDG_CONFIG_HOME/loki $XDG_DATA_HOME $FAKE_CLAUDE_STATE $T/vault $T/home/.claude/commands
+printf "Greet \$ARGUMENTS warmly. inference tool test\n" > $T/home/.claude/commands/hello-cmd.md
 cp -r $ROOT/dev/dummy-vault/. $T/vault/
 echo victim > "$T/vault/50 - Notes/victim.md"
 [ -n "${START_LIMITED:-}" ] && touch $FAKE_CLAUDE_STATE/limit
@@ -46,7 +47,7 @@ command = "python3"
 args = ["$ROOT/dev/fake_mcp.py"]
 TOML
 python3 $ROOT/dev/fake_llm_server.py 9101 & python3 $ROOT/dev/mock_obsidian_server.py --root $T/vault --port 27124 --token t >/dev/null 2>&1 &
-start_server() { LOKI_STATIC_DIR=$ROOT/dist LOKI_CLAUDE_COOLDOWN_SECS=4 LOKI_PORT=8499 LOKI_BIND=127.0.0.1 $ROOT/src-tauri/target/debug/loki-server >$T/server.log 2>&1 & SERVER_PID=$!; }
+start_server() { HOME=$T/home LOKI_STATIC_DIR=$ROOT/dist LOKI_CLAUDE_COOLDOWN_SECS=4 LOKI_PORT=8499 LOKI_BIND=127.0.0.1 $ROOT/src-tauri/target/debug/loki-server >$T/server.log 2>&1 & SERVER_PID=$!; }
 start_server
 sleep 3; grep -q listening $T/server.log || { echo "server failed to start:"; cat $T/server.log; exit 1; }
 PW=$(grep password: $T/server.log | awk '{print $2}')
@@ -97,6 +98,10 @@ last=chunks[-1]; head=last.split("\n",1)[0]; body=last.split("\n",1)[1]
 ok="mode=new" in head and all(w in body for w in ["hello one","hello two","hello three","hello four"])
 print("   fresh session with full replay:", "PASS" if ok else "FAIL\n"+last[:300])
 PY
+  echo "2d) slash command: model sees the file, history/UI still shows what was typed:"
+  SESSION=cmd1 node $ROOT/dev/sse_client.mjs http://127.0.0.1:8499 "$TOKEN" "/hello-cmd world" --allow 2>&1 | grep -E '"type":"(done|error)"' | sed -E 's/.*"reply":"([^"]*)".*"via":"([^"]*)".*/   \2: \1/' | cut -c1-110
+  grep -q "Greet world warmly" $FAKE_CLAUDE_LOG && echo "   PASS: expanded instructions (with \$ARGUMENTS) reached the model" || echo "   FAIL: not expanded"
+  curl -s "localhost:8499/api/v1/history?session_id=cmd1" -H "$H" | python3 -c 'import sys,json;t=json.load(sys.stdin)["turns"];print("   history first turn:",repr(t[0]["content"]),"->","PASS" if t[0]["content"]=="/hello-cmd world" else "FAIL")'
   echo "3) engine picker:"; curl -s "localhost:8499/api/v1/engines?session_id=pick1" -H "$H" | python3 -c 'import sys,json;d=json.load(sys.stdin);print("   ",[e["id"] for e in d["engines"]],"default=",d["default"],"mode=",d["claude_mode"])'
   curl -s -X POST localhost:8499/api/v1/engines -H "$H" -H 'Content-Type: application/json' -d '{"engine":"claude:haiku","session_id":"pick1"}' -o /dev/null -w "   set session engine claude:haiku -> %{http_code}\n"
   curl -s -X POST localhost:8499/api/v1/engines -H "$H" -H 'Content-Type: application/json' -d '{"engine":"nonsense"}' -o /dev/null -w "   set bogus engine -> %{http_code} (expect 400)\n"

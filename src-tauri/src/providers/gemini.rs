@@ -199,6 +199,7 @@ fn from_gemini_response(resp: GenerateContentResponse) -> anyhow::Result<Message
         tool_calls: if tool_calls.is_empty() { None } else { Some(tool_calls) },
         tool_name: None,
         images: Vec::new(),
+                display: None,
     })
 }
 

@@ -2,6 +2,7 @@ pub mod agent;
 pub mod auth;
 pub mod bridge;
 pub mod claude;
+pub mod commands;
 pub mod config;
 pub mod config_api;
 pub mod content_classifier;

@@ -253,6 +253,7 @@ fn parse_log(content: &str) -> Vec<Message> {
                 tool_calls: None,
                 tool_name: None,
                 images: Vec::new(),
+                display: None,
             });
         }
     }

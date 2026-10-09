@@ -79,7 +79,7 @@ fn persist_state(sessions: &StdMutex<HashMap<String, SessionState>>, session_id:
                 .history
                 .iter()
                 .find(|m| m.role == "user" && router::is_turn(m))
-                .map(|m| session_store::title_from(conversation_log::strip_preamble(&m.content)));
+                .map(|m| session_store::title_from(conversation_log::strip_preamble(m.display.as_deref().unwrap_or(&m.content))));
         }
         Persisted {
             claude_session: state.routine_claude_session.clone(),
@@ -124,7 +124,7 @@ pub struct Core {
     /// Identity/memory block appended to the local-model system prompt — see
     /// `local_context::build`'s doc comment for what this is and why it exists. Computed once
     /// at startup, same "restart to pick up a change" convention as the rest of `Config`.
-    local_context: String,
+    local_context: crate::local_context::LocalContext,
     /// Ordered backup chat models after `llm` — see `Config::fallbacks`.
     fallbacks: Vec<Arc<dyn LlmProvider>>,
     /// Set when Claude Code reports a usage limit/overload; skips Claude until it expires.
@@ -283,7 +283,7 @@ impl Core {
         );
         let routine_working_dir = config.claude.routine_working_dir.clone();
         let claude = ClaudeClient::new(config.claude);
-        let local_context = crate::local_context::build(routine_working_dir.as_deref());
+        let local_context = crate::local_context::build(routine_working_dir.as_deref(), &config.context);
         Self {
             llm,
             knowledge,
@@ -360,6 +360,19 @@ impl Core {
             return;
         }
         let (history, path) = found.unwrap_or_default();
+        // The vault log holds what was typed (`/bod`); put the instructions back so a routine
+        // in progress keeps its context across a restart.
+        let history: Vec<Message> = history
+            .into_iter()
+            .map(|mut m| {
+                if m.role == "user" {
+                    if let Some(e) = crate::commands::expand(&m.content) {
+                        m.display = Some(std::mem::replace(&mut m.content, e.text));
+                    }
+                }
+                m
+            })
+            .collect();
         let p = persisted.unwrap_or_default();
         let mut sessions = self.sessions.lock().unwrap();
         sessions.entry(session_id.to_string()).or_insert_with(|| SessionState {
@@ -557,6 +570,14 @@ impl Core {
         // for as long as the turn runs; unregistered on drop, including on cancellation.
         let _sink_registration = sink.map(|s| self.bridge.register_sink(session_id, s.clone()));
         self.ensure_session_seeded(session_id).await;
+        // Slash commands: Loki expands `~/.claude/commands/<name>.md` itself so they work on any
+        // engine. The delegated Claude Code path leaves the text alone — the CLI expands it.
+        let expansion = {
+            let engine_now = self.effective_engine(session_id);
+            let delegated_now = engine_now == engines::CLAUDE_CODE
+                || (engine_now == engines::AUTO && self.claude_cfg.mode == crate::config::ClaudeMode::Delegated);
+            if allow_routines && !delegated_now { crate::commands::expand(&message) } else { None }
+        };
         let (history, active_routine_session, force_local, claude_synced, summary, summarized_upto, private_turns) = {
             let mut sessions = self.sessions.lock().unwrap();
             let state = sessions.entry(session_id.to_string()).or_default();
@@ -564,11 +585,18 @@ impl Core {
                 return Err(SendMessageError::Busy);
             }
             state.busy = true;
-            state.history.push(if images.is_empty() {
+            let mut user_msg = if images.is_empty() {
                 Message::user(message.clone())
             } else {
                 Message::user_with_images(message.clone(), images)
-            });
+            };
+            if let Some(e) = &expansion {
+                // The model gets the full instructions; people (UI, vault log, title) see `/bod`.
+                user_msg.content = format!("{}{}", self.local_context.routine_block().unwrap_or_default(), e.text);
+                user_msg.display = Some(message.clone());
+                state.routine_name.get_or_insert_with(|| e.name.clone());
+            }
+            state.history.push(user_msg);
             (
                 state.history.clone(),
                 state.routine_claude_session.clone(),
@@ -765,6 +793,7 @@ impl Core {
             claude: &self.claude,
             bridge: &self.bridge,
             session_id,
+            context: &self.local_context,
         };
         let summary_ref = (!summary.is_empty()).then_some(summary.as_str());
         let user_turn_index = router::convo_len(&history).saturating_sub(1);
@@ -772,7 +801,7 @@ impl Core {
             let history = history.clone();
             let ctx = &ctx;
             let tools = &self.tools;
-            let local_context = &self.local_context;
+            let local_context = self.local_context.prompt_block.as_str();
             async move {
                 let r = agent::run_turn(provider.as_ref(), tools, ctx, session_id, history, local_context, summary_ref, sink).await;
                 if let Err(e) = &r {
@@ -1007,7 +1036,7 @@ impl Core {
                     .iter()
                     .filter(|m| m.role == "user" || m.role == "assistant")
                     .filter(|m| !m.content.is_empty())
-                    .map(|m| ChatTurn { role: m.role.clone(), content: m.content.clone() })
+                    .map(|m| ChatTurn { role: m.role.clone(), content: m.display.clone().unwrap_or_else(|| m.content.clone()) })
                     .collect()
             })
             .unwrap_or_default()

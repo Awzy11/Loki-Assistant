@@ -26,6 +26,8 @@ pub struct ToolCtx<'a> {
     /// For tools that need the client (device tools) and for the Tier-2 confirmation gate.
     pub bridge: &'a Bridge,
     pub session_id: &'a str,
+    /// Standing instructions + memory, for `read_guidance` / `read_memory`.
+    pub context: &'a crate::local_context::LocalContext,
 }
 
 /// Fire-and-forget re-ingest of one vault note into the knowledge store, used after Loki
@@ -67,10 +69,8 @@ pub trait Tool: Send + Sync {
 /// carries a handful of tool schemas instead of every MCP server's full catalogue (which would
 /// not fit a small local model's context).
 const DEFAULT_PINNED: &[&str] = &[
-    "mcp__obsidian__obsidian_get_file_contents",
-    "mcp__obsidian__obsidian_simple_search",
-    "mcp__obsidian__obsidian_list_files_in_dir",
-    "mcp__obsidian__obsidian_append_content",
+    // Loki's own read_file / append_content / simple_search / list_files_* already cover the
+    // basics; only the vault tools it lacks are pinned.
     "mcp__obsidian__obsidian_patch_content",
     "mcp__obsidian__obsidian_get_periodic_note",
 ];
@@ -172,6 +172,8 @@ impl ToolRegistry {
         r.register(Box::new(SemanticSearchVault));
         r.register(Box::new(EscalateToClaude));
         r.register(Box::new(DeleteFile));
+        r.register(Box::new(ReadGuidance));
+        r.register(Box::new(ReadMemory));
         for tool in DeviceTool::all() {
             r.register(Box::new(tool));
         }
@@ -530,5 +532,46 @@ impl Tool for CallTool {
     }
     async fn execute(&self, _args: &Value, _ctx: &ToolCtx<'_>) -> anyhow::Result<String> {
         anyhow::bail!("call_tool needs a 'name' (use search_tools to find one)")
+    }
+}
+
+/// Loads a section of the owner's standing instructions (CLAUDE.md) that the system prompt only
+/// indexes.
+struct ReadGuidance;
+
+#[async_trait]
+impl Tool for ReadGuidance {
+    fn def(&self) -> ToolDef {
+        ToolDef::function(
+            "read_guidance",
+            "Load a section of the owner's standing instructions (CLAUDE.md) listed under 'Other sections' in your system prompt — vault conventions, infrastructure and hosts, MCP/tool notes, training and school formats. Call it before working in that area.",
+            json!({"type":"object","properties":{"section":{"type":"string","description":"Section name, e.g. 'Conventions' or 'Machine & Infrastructure Access'"}},"required":["section"]}),
+        )
+    }
+    fn tier(&self) -> Tier {
+        Tier::Ambient
+    }
+    async fn execute(&self, args: &Value, ctx: &ToolCtx<'_>) -> anyhow::Result<String> {
+        Ok(ctx.context.guidance(args.get("section").and_then(|v| v.as_str()).unwrap_or_default()))
+    }
+}
+
+/// Loads one persistent-memory file named in the memory index.
+struct ReadMemory;
+
+#[async_trait]
+impl Tool for ReadMemory {
+    fn def(&self) -> ToolDef {
+        ToolDef::function(
+            "read_memory",
+            "Load a persistent-memory file named in the memory index in your system prompt (e.g. 'project_loki.md') when it looks relevant to the task.",
+            json!({"type":"object","properties":{"file":{"type":"string","description":"File name from the memory index"}},"required":["file"]}),
+        )
+    }
+    fn tier(&self) -> Tier {
+        Tier::Ambient
+    }
+    async fn execute(&self, args: &Value, ctx: &ToolCtx<'_>) -> anyhow::Result<String> {
+        ctx.context.read_memory(args.get("file").and_then(|v| v.as_str()).unwrap_or_default()).map_err(|e| anyhow::anyhow!(e))
     }
 }
