@@ -71,6 +71,11 @@ function usageChip(usage: UsageInfo | null) {
   );
 }
 
+/** Same breakpoint as the CSS where the conversations sidebar becomes an overlay drawer. */
+function isNarrowScreen(): boolean {
+  return typeof window !== "undefined" && window.matchMedia("(max-width: 700px)").matches;
+}
+
 function App() {
   const [loggedIn, setLoggedIn] = useState(() => !!getStoredApiToken());
   const [view, setView] = useState<"chat" | "settings">("chat");
@@ -90,6 +95,8 @@ function App() {
   const [engineList, setEngineList] = useState<EngineList | null>(null);
   const [currentId, setCurrentId] = useState<string | null>(getCurrentSessionId());
   const [sidebarOpen, setSidebarOpen] = useState(() => {
+    // On a phone the sidebar is an overlay drawer: never start with it covering the chat.
+    if (isNarrowScreen()) return false;
     try {
       const saved = localStorage.getItem("loki_sidebar_open");
       if (saved !== null) return saved === "1";
@@ -169,8 +176,15 @@ function App() {
     });
   }
 
+  /** On a phone the drawer should get out of the way once you've chosen (not persisted). */
+  function closeDrawerIfNarrow() {
+    if (isNarrowScreen()) setSidebarOpen(false);
+  }
+
   function openSession(id: string) {
-    if (sending || id === currentId) return;
+    if (sending) return;
+    closeDrawerIfNarrow();
+    if (id === currentId) return;
     switchSession(id);
     setCurrentId(id);
     setError(null);
@@ -444,9 +458,16 @@ function App() {
 
   return (
     <div className="loki-app">
+      {sidebarOpen && <div className="loki-sidebar-backdrop" onClick={closeDrawerIfNarrow} aria-hidden="true" />}
       {sidebarOpen && (
         <aside className="loki-sidebar">
-          <button type="button" className="loki-new-chat" onClick={() => !sending && clearConversation()} disabled={sending}>
+          <button type="button" className="loki-new-chat" onClick={() => {
+              if (sending) return;
+              clearConversation();
+              closeDrawerIfNarrow();
+            }}
+            disabled={sending}
+          >
             + New chat
           </button>
           <div className="loki-session-list">
