@@ -417,3 +417,28 @@ export async function removePermissionRule(rule: string): Promise<void> {
   });
   if (!res.ok && res.status !== 404) throw new Error(await res.text());
 }
+
+
+// ---- engine picker ----
+
+export type Engine = { id: string; label: string; kind: string; cloud: boolean };
+export type EngineList = { engines: Engine[]; default: string; session: string | null; claude_mode: string };
+
+export async function listEngines(): Promise<EngineList> {
+  const q = sessionId ? `?session_id=${encodeURIComponent(sessionId)}` : "";
+  const res = await fetch(`/api/v1/engines${q}`, { headers: authHeaderIfPresent() });
+  if (!res.ok) throw new Error(await res.text());
+  return res.json();
+}
+
+/** Sets this conversation's engine (`scope: "session"`, creating the session id if the
+ * conversation hasn't started) or the server-wide default (`scope: "default"`). `auto` clears. */
+export async function setEngine(engine: string, scope: "session" | "default"): Promise<void> {
+  if (scope === "session" && !sessionId) rememberSessionId(newSession());
+  const res = await fetch("/api/v1/engines", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...authHeaderIfPresent() },
+    body: JSON.stringify({ engine, session_id: scope === "session" ? sessionId : undefined }),
+  });
+  if (!res.ok) throw new Error(await res.text());
+}

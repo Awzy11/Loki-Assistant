@@ -35,6 +35,9 @@ pub struct Persisted {
     /// folded into the summary.
     #[serde(default)]
     pub private_turns: Vec<usize>,
+    /// This conversation's engine choice (`engines`), if it has one.
+    #[serde(default)]
+    pub engine: Option<String>,
 }
 
 fn dir() -> anyhow::Result<PathBuf> {

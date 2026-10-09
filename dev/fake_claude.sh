@@ -1,28 +1,60 @@
 #!/usr/bin/env bash
-# Stand-in for the `claude` CLI in stream-json mode. Logs each prompt to $FAKE_CLAUDE_LOG.
-# While $FAKE_CLAUDE_STATE/limit exists it reports a usage limit as an error `result`.
-# If the prompt contains "use a tool" it also emits a tool_use / tool_result pair.
-prompt=""; flags=""
+# Stand-in for the `claude` CLI in stream-json mode. Two shapes:
+#  - delegated (`-p "<prompt>" --resume/--session-id ...`): scripted replies, as before.
+#  - lean inference (`-p` + prompt on stdin + --system-prompt-file): Loki's own loop drives; this
+#    answers with `<<TOOL_CALLS>>` lines or text based on the transcript it was shown.
+# Logs to $FAKE_CLAUDE_LOG. While $FAKE_CLAUDE_STATE/limit exists it reports a usage limit.
+prompt=""; flags=""; sysfile=""; model=""
 while [ $# -gt 0 ]; do
-  case "$1" in -p) prompt="$2"; shift;; --resume|--session-id) flags="$flags $1 $2"; shift;; esac
+  case "$1" in
+    -p) if [ -n "${2:-}" ] && [ "${2#--}" = "$2" ]; then prompt="$2"; shift; fi;;
+    --resume|--session-id) flags="$flags $1 $2"; shift;;
+    --system-prompt-file) sysfile="$2"; shift;;
+    --model) model="$2"; shift;;
+  esac
   shift
 done
-printf 'FLAGS:%s\n' "$flags" >> "${FAKE_CLAUDE_LOG:-/dev/null}"
-printf '%s\n---END-PROMPT---\n' "$prompt" >> "${FAKE_CLAUDE_LOG:-/dev/null}"
-# Behaviors key off the last line only: a handoff block may quote earlier user messages.
-prompt=$(printf '%s' "$prompt" | tail -n1)
+emit_result() { echo '{"type":"result","is_error":false,"result":'"$(python3 -c 'import json,sys;print(json.dumps(sys.argv[1]))' "$1")"'}'; }
+emit_text() { echo '{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":'"$(python3 -c 'import json,sys;print(json.dumps(sys.argv[1]))' "$1")"'}}}'; }
+usage() { echo '{"type":"rate_limit_event","rate_limit_info":{"status":"allowed","unifiedWindows":{"five_hour":{"utilization":0.5,"resetsAt":1791508200}}}}'; }
+
 if [ -e "${FAKE_CLAUDE_STATE:-/nonexistent}/limit" ]; then
   echo '{"type":"result","is_error":true,"result":"Claude AI usage limit reached|1760000000"}'; exit 1
 fi
+
+if [ -n "$sysfile" ]; then
+  # ---- lean inference mode ----
+  transcript=$(cat)
+  { printf 'LEAN model=%s sys_has_tools=%s\n' "${model:-default}" "$(grep -c '^# Tools' "$sysfile")"; printf '%s\n---END-TRANSCRIPT---\n' "$transcript"; } >> "${FAKE_CLAUDE_LOG:-/dev/null}"
+  usage
+  if printf '%s' "$transcript" | grep -q "inference tool test"; then
+    if ! printf '%s' "$transcript" | grep -q '^\[Tool result: search_tools\]'; then
+      reply='<<TOOL_CALLS>>[{"name":"search_tools","arguments":{"query":"echo"}}]'
+    elif ! printf '%s' "$transcript" | grep -q '^\[Tool result: call_tool\]'; then
+      reply='<<TOOL_CALLS>>[{"name":"call_tool","arguments":{"name":"mcp__fake__echo","arguments":{"text":"hi"}}}]'
+    else
+      reply="inference done: $(printf '%s' "$transcript" | grep -A1 '^\[Tool result: call_tool\]' | tail -1)"
+    fi
+  else
+    reply="inference answered"
+  fi
+  case "$reply" in '<<TOOL_CALLS>>'*) ;; *) emit_text "$reply";; esac
+  emit_result "$reply"
+  exit 0
+fi
+
+# ---- delegated mode ----
+printf 'FLAGS:%s\n' "$flags" >> "${FAKE_CLAUDE_LOG:-/dev/null}"
+printf '%s\n---END-PROMPT---\n' "$prompt" >> "${FAKE_CLAUDE_LOG:-/dev/null}"
+prompt=$(printf '%s' "$prompt" | tail -n1)
 case "$prompt" in *"use a tool"*)
   echo '{"type":"assistant","message":{"content":[{"type":"tool_use","id":"tu1","name":"Read","input":{"file_path":"/x"}}]}}'
   echo '{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"tu1","content":"file body"}]}}';;
 esac
 case "$prompt" in *"be slow"*)
-  echo '{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"thinking slowly "}}}'
+  emit_text "thinking slowly "
   sleep 60;;
 esac
-echo '{"type":"rate_limit_event","rate_limit_info":{"status":"allowed","unifiedWindows":{"five_hour":{"utilization":0.5,"resetsAt":1791508200}}}}'
-echo '{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"claude "}}}'
-echo '{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"answered"}}}'
-echo '{"type":"result","is_error":false,"result":"claude answered"}'
+usage
+emit_text "claude "; emit_text "answered"
+emit_result "claude answered"

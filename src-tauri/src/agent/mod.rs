@@ -88,6 +88,7 @@ const RECENT_MESSAGE_WINDOW: usize = 12;
 /// asked, scoped to this conversation's `session_id`. Get-something-working-first version:
 /// no cross-session recall, no re-ranking beyond the store's own distance ordering.
 async fn build_context_window(
+    llm: &dyn LlmProvider,
     ctx: &ToolCtx<'_>,
     session_id: &str,
     history: &[Message],
@@ -95,6 +96,13 @@ async fn build_context_window(
 ) -> Vec<Message> {
     if history.len() <= 1 + RECENT_MESSAGE_WINDOW {
         return history.to_vec();
+    }
+    // Providers with a big context + prefix cache take the whole transcript while it fits, so
+    // the prompt stays an append-only prefix (see `providers::claude_cli`).
+    if let Some(budget) = llm.full_history_budget() {
+        if history.iter().map(|m| m.content.len()).sum::<usize>() <= budget {
+            return history.to_vec();
+        }
     }
 
     let system = history[0].clone();
@@ -154,7 +162,7 @@ pub async fn run_turn(
         history.insert(0, Message::system(system_prompt(local_context)));
     }
 
-    let mut context_for_model = build_context_window(ctx, session_id, &history, summary).await;
+    let mut context_for_model = build_context_window(llm, ctx, session_id, &history, summary).await;
 
     // Names of every Tier::LocalOnly tool called so far this turn (across all rounds, not
     // just the current one) — see `permissions.rs` / `ToolRegistry::tier_of`. Once non-empty,
@@ -213,6 +221,9 @@ pub async fn run_turn(
                 emit(sink, ChatEvent::TextDelta { text: t.to_string() })
             })
             .await?;
+        if let Some(info) = llm.take_usage() {
+            emit(sink, ChatEvent::Usage { info });
+        }
         eprintln!(
             "[loki-debug] round {round}: got reply, content={:?}, tool_calls={:?}",
             reply.content, reply.tool_calls

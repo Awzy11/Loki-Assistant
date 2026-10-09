@@ -281,6 +281,7 @@ pub fn router(core: Arc<Core>, static_dir: Option<PathBuf>) -> Router {
         .route("/api/v1/history", get(v1_history))
         .route("/api/v1/sessions", get(v1_sessions))
         .route("/api/v1/mcp", get(v1_mcp_status))
+        .route("/api/v1/engines", get(engines_list).post(engines_set))
         .route("/api/v1/permissions/rules", get(rules_list).post(rules_add))
         .route("/api/v1/permissions/rules/remove", post(rules_remove))
         .route_layer(middleware::from_fn(crate::auth::require_bearer_token))
@@ -469,4 +470,28 @@ async fn rules_remove(State(core): State<Arc<Core>>, Json(req): Json<RuleRemoveR
 /// `GET /api/v1/mcp` — which MCP servers Loki is connected to and how many tools each gave it.
 async fn v1_mcp_status(State(core): State<Arc<Core>>) -> Json<serde_json::Value> {
     Json(serde_json::json!({ "servers": core.mcp_status() }))
+}
+
+#[derive(Deserialize)]
+struct EnginesQuery {
+    #[serde(default)]
+    session_id: Option<String>,
+}
+
+/// `GET /api/v1/engines[?session_id=…]` — selectable engines, the server default, and this
+/// conversation's own choice.
+async fn engines_list(State(core): State<Arc<Core>>, axum::extract::Query(q): axum::extract::Query<EnginesQuery>) -> Json<crate::engines::EngineList> {
+    Json(core.list_engines(q.session_id.as_deref()).await)
+}
+
+#[derive(Deserialize)]
+struct EngineSetRequest {
+    engine: String,
+    /// A conversation's choice; omit to set the server-wide default.
+    #[serde(default)]
+    session_id: Option<String>,
+}
+
+async fn engines_set(State(core): State<Arc<Core>>, Json(req): Json<EngineSetRequest>) -> Result<StatusCode, (StatusCode, String)> {
+    core.set_engine(req.session_id.as_deref(), &req.engine).await.map(|_| StatusCode::OK).map_err(|e| (StatusCode::BAD_REQUEST, e))
 }

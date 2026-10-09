@@ -4,6 +4,7 @@ use crate::bridge::Bridge;
 use crate::claude::ClaudeClient;
 use crate::config::{self, Config};
 use crate::content_classifier;
+use crate::engines::{self, Engine, EngineList, EngineSettings};
 use crate::events::{emit, ChatEvent, EventSink};
 use crate::conversation_log;
 use crate::knowledge::{IngestDoc, KnowledgeStore, QueryFilter, SearchResult, SqliteKnowledgeStore};
@@ -64,6 +65,8 @@ struct SessionState {
     /// Transcript turn indices that stayed local for privacy; never forwarded to Claude or
     /// summarized. See `router::build_catchup`.
     private_turns: Vec<usize>,
+    /// This conversation's engine choice (`engines`); `None` = the server default.
+    engine: Option<String>,
 }
 
 /// Snapshots a session's durable state to disk (and fills in its title on first use).
@@ -88,6 +91,7 @@ fn persist_state(sessions: &StdMutex<HashMap<String, SessionState>>, session_id:
             updated: session_store::now_unix(),
             turns: router::convo_len(&state.history),
             private_turns: state.private_turns.clone(),
+            engine: state.engine.clone(),
         }
     };
     session_store::save(session_id, &snapshot);
@@ -125,6 +129,14 @@ pub struct Core {
     fallbacks: Vec<Arc<dyn LlmProvider>>,
     /// Set when Claude Code reports a usage limit/overload; skips Claude until it expires.
     claude_cooldown: Cooldown,
+    /// Claude CLI settings for building inference providers on demand (see `providers::claude_cli`).
+    claude_cfg: crate::config::ClaudeConfig,
+    /// Display labels for `llm` and each fallback, in order (engine picker).
+    configured_label: String,
+    fallback_labels: Vec<String>,
+    /// Where to list local models from (the first Ollama endpoint in the config).
+    ollama_endpoint: Option<(String, u16)>,
+    engine_settings: StdMutex<EngineSettings>,
     /// Request/response channel to whoever is watching a streaming turn — see `bridge.rs`.
     bridge: Arc<Bridge>,
 }
@@ -254,6 +266,13 @@ impl Core {
         );
         let obsidian = Arc::new(ObsidianClient::new(config.obsidian));
         let fallbacks = config.fallbacks.iter().map(crate::providers::factory::build).collect();
+        let claude_cfg = config.claude.clone();
+        let configured_label = engines::backend_label(&config.llm);
+        let fallback_labels = config.fallbacks.iter().map(engines::backend_label).collect();
+        let ollama_endpoint = std::iter::once(&config.llm).chain(config.fallbacks.iter()).find_map(|b| match b {
+            crate::config::LlmBackend::Ollama { host, port, .. } => Some((host.clone(), *port)),
+            _ => None,
+        });
         let mcp = crate::mcp_hub::McpHub::from_config(&config.mcp);
         let tools = ToolRegistry::with_mcp(
             mcp.clone(),
@@ -273,6 +292,11 @@ impl Core {
             sessions: Arc::new(StdMutex::new(HashMap::new())),
             local_context,
             fallbacks,
+            claude_cfg,
+            configured_label,
+            fallback_labels,
+            ollama_endpoint,
+            engine_settings: StdMutex::new(EngineSettings::load()),
             claude_cooldown: Cooldown::default(),
             bridge: Arc::new(Bridge::new(Arc::new(match dirs::data_dir() {
                 Some(d) => crate::permission_rules::PermissionRules::load(d.join("loki").join("always_allow.json")),
@@ -347,6 +371,7 @@ impl Core {
             summarized_upto: p.summarized_upto,
             title: p.title,
             private_turns: p.private_turns,
+            engine: p.engine,
             ..Default::default()
         });
     }
@@ -359,6 +384,102 @@ impl Core {
     /// the unauthenticated legacy path anymore — it had stopped being a real "no token
     /// plumbing exists yet" tradeoff and become unnecessary open attack surface (full chat +
     /// real vault reads/writes, unauthenticated, reachable by anything on the LAN/Tailscale).
+    // ---- engine picker ----
+
+    /// The engine this conversation uses: its own choice, else the server default, else `auto`.
+    pub fn effective_engine(&self, session_id: &str) -> String {
+        let own = self.sessions.lock().unwrap().get(session_id).and_then(|s| s.engine.clone());
+        own.or_else(|| self.engine_settings.lock().unwrap().default_engine.clone()).unwrap_or_else(|| engines::AUTO.to_string())
+    }
+
+    pub async fn list_engines(&self, session_id: Option<&str>) -> EngineList {
+        let mut list = vec![
+            Engine { id: engines::AUTO.into(), label: "Auto (recommended)".into(), kind: "auto", cloud: false },
+            Engine { id: engines::CLAUDE_CODE.into(), label: "Claude Code (its own agent loop)".into(), kind: "claude_code", cloud: true },
+        ];
+        for m in &self.claude_cfg.inference_models {
+            list.push(Engine { id: format!("claude:{m}"), label: format!("Claude {m} (Loki's loop)"), kind: "claude", cloud: true });
+        }
+        list.push(Engine {
+            id: engines::CONFIGURED.into(),
+            label: format!("Configured model: {}", self.configured_label),
+            kind: "configured",
+            cloud: self.llm.is_cloud(),
+        });
+        for (i, label) in self.fallback_labels.iter().enumerate() {
+            list.push(Engine { id: format!("fallback:{i}"), label: format!("Fallback: {label}"), kind: "configured", cloud: self.fallbacks[i].is_cloud() });
+        }
+        if let Some((host, port)) = &self.ollama_endpoint {
+            for m in engines::ollama_models(host, *port).await {
+                list.push(Engine { id: format!("ollama:{m}"), label: format!("Ollama: {m}"), kind: "ollama", cloud: false });
+            }
+        }
+        let session = session_id.and_then(|id| self.sessions.lock().unwrap().get(id).and_then(|s| s.engine.clone()));
+        EngineList {
+            engines: list,
+            default: self.engine_settings.lock().unwrap().default_engine.clone().unwrap_or_else(|| engines::AUTO.to_string()),
+            session,
+            claude_mode: self.claude_cfg.mode,
+        }
+    }
+
+    /// Sets this conversation's engine (`session_id` given; `"auto"` clears it back to the
+    /// default) or the server-wide default (`session_id` is `None`).
+    pub async fn set_engine(&self, session_id: Option<&str>, engine: &str) -> Result<(), String> {
+        let valid = match engine {
+            engines::AUTO | engines::CLAUDE_CODE | engines::CONFIGURED => true,
+            e if e.starts_with("fallback:") => e[9..].parse::<usize>().map(|i| i < self.fallbacks.len()).unwrap_or(false),
+            e if e.starts_with("claude:") => self.claude_cfg.inference_models.iter().any(|m| m == &e[7..]),
+            e if e.starts_with("ollama:") => e.len() > 7 && self.ollama_endpoint.is_some(),
+            _ => false,
+        };
+        if !valid {
+            return Err(format!("unknown engine '{engine}'"));
+        }
+        match session_id {
+            Some(id) => {
+                self.ensure_session_seeded(id).await;
+                {
+                    let mut sessions = self.sessions.lock().unwrap();
+                    let state = sessions.entry(id.to_string()).or_default();
+                    state.engine = if engine == engines::AUTO { None } else { Some(engine.to_string()) };
+                }
+                persist_state(&self.sessions, id);
+            }
+            None => {
+                let mut s = self.engine_settings.lock().unwrap();
+                s.default_engine = if engine == engines::AUTO { None } else { Some(engine.to_string()) };
+                s.save();
+            }
+        }
+        Ok(())
+    }
+
+    fn claude_inference(&self, model: Option<String>) -> Arc<dyn LlmProvider> {
+        Arc::new(crate::providers::ClaudeCliProvider::new(self.claude_cfg.binary_path.clone(), model, self.claude_cfg.timeout_secs))
+    }
+
+    /// A specific (non-`auto`, non-`claude-code`) engine as a provider.
+    fn provider_for_engine(&self, id: &str) -> Option<Arc<dyn LlmProvider>> {
+        if id == engines::CONFIGURED {
+            return Some(self.llm.clone());
+        }
+        if let Some(i) = id.strip_prefix("fallback:").and_then(|n| n.parse::<usize>().ok()) {
+            return self.fallbacks.get(i).cloned();
+        }
+        if let Some(model) = id.strip_prefix("claude:") {
+            return Some(self.claude_inference(Some(model.to_string())));
+        }
+        if let (Some(model), Some((host, port))) = (id.strip_prefix("ollama:"), &self.ollama_endpoint) {
+            return Some(crate::providers::factory::build(&crate::config::LlmBackend::Ollama {
+                host: host.clone(),
+                port: *port,
+                model: model.to_string(),
+            }));
+        }
+        None
+    }
+
     /// Connects every configured MCP server in the background (see `McpHub::spawn_connect_all`).
     /// Called once from `loki-server`'s startup; other binaries that embed a `Core` skip it.
     pub fn spawn_mcp_connect(&self) {
@@ -454,6 +575,15 @@ impl Core {
         let mut local_only = force_local;
         // Why Claude was skipped, if it was — becomes `SentTurn::note`.
         let mut claude_skipped: Option<String> = None;
+        // Which engine this conversation uses (the picker); `auto` = normal routing.
+        let engine = self.effective_engine(session_id);
+        // The delegated Claude Code loop runs for `auto` (when `[claude] mode = delegated`) and
+        // when explicitly chosen; any other engine runs in Loki's own loop below.
+        let delegated = match engine.as_str() {
+            engines::CLAUDE_CODE => true,
+            engines::AUTO => self.claude_cfg.mode == crate::config::ClaudeMode::Delegated,
+            _ => false,
+        };
 
         if allow_routines {
             if message.trim().eq_ignore_ascii_case(ROUTINE_EXIT_COMMAND) {
@@ -478,7 +608,12 @@ impl Core {
             if !force_local {
                 local_only = content_classifier::should_stay_local(self.llm.as_ref(), &message).await;
             }
-            if !local_only {
+            if local_only && engine == engines::CLAUDE_CODE {
+                return Err(SendMessageError::Other(anyhow::anyhow!(
+                    "this message looks sensitive, so it can't go to Claude Code. Pick a local model (Ollama) from the engine menu, or switch back to Auto."
+                )));
+            }
+            if !local_only && delegated {
                 if let Some(left) = self.claude_cooldown.remaining() {
                     claude_skipped = Some(format!("Claude Code is out of usage right now (retrying in {} min)", left.as_secs() / 60 + 1));
                 } else {
@@ -547,12 +682,18 @@ impl Core {
                         Ok(limit_notice) => {
                             emit(sink, ChatEvent::Reset);
                             self.claude_cooldown.trip(claude_cooldown_duration());
+                            if engine == engines::CLAUDE_CODE {
+                                return Err(SendMessageError::Other(anyhow::anyhow!("Claude Code hit its usage limit ({}). Pick another engine, or switch to Auto to fail over.", limit_notice.trim())));
+                            }
                             claude_skipped = Some(format!("Claude Code hit its usage limit ({})", limit_notice.trim()));
                         }
                         Err(e) if router::is_limit_error(&e.to_string()) => {
                             emit(sink, ChatEvent::Reset);
                             self.claude_cooldown.trip(claude_cooldown_for(&e.to_string()));
                             let first_line: String = e.to_string().lines().next().unwrap_or("").chars().take(140).collect();
+                            if engine == engines::CLAUDE_CODE {
+                                return Err(SendMessageError::Other(anyhow::anyhow!("Claude Code is unavailable ({first_line}). Pick another engine, or switch to Auto to fail over.")));
+                            }
                             claude_skipped = Some(format!("Claude Code is unavailable ({first_line})"));
                             eprintln!("[loki-debug] claude failed over: {e}");
                         }
@@ -573,8 +714,39 @@ impl Core {
         if let Some(why) = &claude_skipped {
             emit(sink, ChatEvent::Status { message: format!("{why} — using {} instead", self.llm.name()) });
         }
-        let mut chain: Vec<Arc<dyn LlmProvider>> = vec![self.llm.clone()];
-        chain.extend(self.fallbacks.iter().filter(|p| !(local_only && p.is_cloud())).cloned());
+        let mut chain: Vec<Arc<dyn LlmProvider>> = Vec::new();
+        match engine.as_str() {
+            engines::AUTO | engines::CLAUDE_CODE => {
+                // `auto` in inference mode: Claude (as a pure model) first, unless it's out of
+                // usage or this message must stay local; then the usual chain.
+                if engine == engines::AUTO
+                    && self.claude_cfg.mode == crate::config::ClaudeMode::Inference
+                    && !local_only
+                    && allow_routines
+                {
+                    match self.claude_cooldown.remaining() {
+                        Some(left) => {
+                            claude_skipped = Some(format!("Claude is out of usage right now (retrying in {} min)", left.as_secs() / 60 + 1));
+                        }
+                        None => chain.push(self.claude_inference(self.claude_cfg.inference_model.clone())),
+                    }
+                }
+                chain.push(self.llm.clone());
+                chain.extend(self.fallbacks.iter().filter(|p| !(local_only && p.is_cloud())).cloned());
+            }
+            explicit => {
+                let provider = self
+                    .provider_for_engine(explicit)
+                    .ok_or_else(|| SendMessageError::Other(anyhow::anyhow!("engine '{explicit}' isn't available")))?;
+                if local_only && provider.is_cloud() {
+                    return Err(SendMessageError::Other(anyhow::anyhow!(
+                        "this message looks sensitive, so it can't go to {}. Pick a local model (Ollama) from the engine menu, or switch back to Auto.",
+                        explicit
+                    )));
+                }
+                chain.push(provider);
+            }
+        }
 
         let ctx = ToolCtx {
             obsidian: &self.obsidian,
@@ -592,8 +764,11 @@ impl Core {
             let local_context = &self.local_context;
             async move {
                 let r = agent::run_turn(provider.as_ref(), tools, ctx, session_id, history, local_context, summary_ref, sink).await;
-                if r.is_err() {
+                if let Err(e) = &r {
                     emit(sink, ChatEvent::Reset);
+                    if provider.name() == "claude-inference" && router::is_limit_error(&e.to_string()) {
+                        self.claude_cooldown.trip(claude_cooldown_for(&e.to_string()));
+                    }
                 }
                 r
             }

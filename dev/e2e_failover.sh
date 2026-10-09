@@ -36,6 +36,7 @@ binary_path = "$CLAUDE_BIN"
 routine_working_dir = "$T"
 bridge_binary = "$ROOT/src-tauri/target/debug/loki-bridge-mcp"
 bridge_url = "http://127.0.0.1:8499"
+mode = "${CLAUDE_MODE:-delegated}"
 extra_allowed_tools = ["mcp__fake__get_time"]
 [mcp]
 import_claude_servers = false
@@ -54,6 +55,39 @@ if [ "${1:-}" = "--client" ]; then shift; node $ROOT/dev/sse_client.mjs http://1
 if [ "${1:-}" = "--serve" ]; then echo "UI: http://127.0.0.1:8499  user=user password=$PW"; sleep ${2:-1800}; exit 0; fi
 SID=${SID:-e2e}
 chat() { curl -s -X POST localhost:8499/api/v1/chat -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' -d "{\"session_id\":\"$SID\",\"message\":\"$1\"}"; echo; }
+if [ "${1:-}" = "--inference" ]; then
+  H="Authorization: Bearer $TOKEN"
+  ev() { node $ROOT/dev/sse_client.mjs http://127.0.0.1:8499 "$TOKEN" "$@" 2>&1 | grep -E '"type":"(tool_start|permission_request|done|error)"' | sed -E 's/"(input|reply)":"?[^,}]{0,40}[^,}]*/"\1":…/' | cut -c1-170; }
+  echo "1) auto + mode=inference: Claude is a pure model in Loki's loop (search_tools -> call_tool -> approval)"; ev "inference tool test" --allow
+  echo "2) prompt prefix stays append-only across the loop's rounds (cache-friendly):"
+  python3 - "$FAKE_CLAUDE_LOG" <<'PY'
+import sys,re
+log=open(sys.argv[1]).read()
+rounds=[r.split("\n",1)[1] for r in log.split("---END-TRANSCRIPT---\n") if r.startswith("LEAN")]
+rounds=[r.rstrip("\n") for r in rounds]
+ok=True
+for a,b in zip(rounds,rounds[1:]):
+    stem=a[:-len("[Loki]")].rstrip("\n")  # drop the trailing cue
+    if not b.startswith(stem): ok=False; print("   NOT a prefix:", repr(b[:80]))
+print(f"   {len(rounds)} lean calls; append-only prefix:", "PASS" if ok else "FAIL")
+PY
+  echo "3) engine picker:"; curl -s "localhost:8499/api/v1/engines?session_id=pick1" -H "$H" | python3 -c 'import sys,json;d=json.load(sys.stdin);print("   ",[e["id"] for e in d["engines"]],"default=",d["default"],"mode=",d["claude_mode"])'
+  curl -s -X POST localhost:8499/api/v1/engines -H "$H" -H 'Content-Type: application/json' -d '{"engine":"claude:haiku","session_id":"pick1"}' -o /dev/null -w "   set session engine claude:haiku -> %{http_code}\n"
+  curl -s -X POST localhost:8499/api/v1/engines -H "$H" -H 'Content-Type: application/json' -d '{"engine":"nonsense"}' -o /dev/null -w "   set bogus engine -> %{http_code} (expect 400)\n"
+  SESSION=pick1 node $ROOT/dev/sse_client.mjs http://127.0.0.1:8499 "$TOKEN" "hello" 2>&1 | grep -E '"type":"(done|error)"' | cut -c1-140
+  echo "   model flag seen by the CLI:"; grep -E "^LEAN" $FAKE_CLAUDE_LOG | tail -1
+  echo "4) explicit cloud engine + sensitive message must refuse:"
+  SESSION=pick1 node $ROOT/dev/sse_client.mjs http://127.0.0.1:8499 "$TOKEN" "my ssn is 123-45-6789" 2>&1 | grep -E '"type":"(done|error)"' | cut -c1-220
+  grep -q "123-45-6789" $FAKE_CLAUDE_LOG && echo "   FAIL: sensitive text reached claude" || echo "   PASS: sensitive text never reached claude"
+  echo "5) explicit configured engine (no Claude involved):"
+  curl -s -X POST localhost:8499/api/v1/engines -H "$H" -H 'Content-Type: application/json' -d '{"engine":"configured","session_id":"pick2"}' -o /dev/null
+  SESSION=pick2 node $ROOT/dev/sse_client.mjs http://127.0.0.1:8499 "$TOKEN" "hello" 2>&1 | grep -E '"type":"(done|error)"' | cut -c1-140
+  echo "6) explicit claude-code with the limit hit must error, not fail over:"
+  curl -s -X POST localhost:8499/api/v1/engines -H "$H" -H 'Content-Type: application/json' -d '{"engine":"claude-code","session_id":"pick3"}' -o /dev/null
+  touch $FAKE_CLAUDE_STATE/limit
+  SESSION=pick3 node $ROOT/dev/sse_client.mjs http://127.0.0.1:8499 "$TOKEN" "hello" 2>&1 | grep -E '"type":"(done|error)"' | cut -c1-200
+  exit 0
+fi
 if [ "${1:-}" = "--mcp" ]; then
   touch $FAKE_CLAUDE_STATE/limit  # force the local (Loki-harness) path
   echo "mcp status:"; curl -s localhost:8499/api/v1/mcp -H "Authorization: Bearer $TOKEN"; echo

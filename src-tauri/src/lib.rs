@@ -8,6 +8,7 @@ pub mod content_classifier;
 pub mod conversation_log;
 pub mod device;
 pub mod core;
+pub mod engines;
 pub mod events;
 pub mod knowledge;
 pub mod local_context;

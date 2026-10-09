@@ -714,3 +714,9 @@ body {
 .loki-rule-row { display: flex; align-items: center; gap: 0.6rem; justify-content: space-between; }
 .loki-rule-row code { font-size: 0.75rem; color: #cfd2e6; word-break: break-all; }
 .loki-settings-field textarea { padding: 0.5rem 0.6rem; border-radius: 6px; border: 1px solid #33333d; background: #14151a; color: #e6e6ea; font: inherit; font-size: 0.85rem; }
+
+/* ---- engine picker ---- */
+.loki-engine-row { display: flex; align-items: center; gap: 0.6rem; padding: 0.35rem 0 0.2rem; font-size: 0.75rem; color: #8a8a96; flex-wrap: wrap; }
+.loki-engine-row select { background: #1c1d24; color: #e6e6ea; border: 1px solid #33333d; border-radius: 6px; padding: 0.25rem 0.4rem; font-size: 0.78rem; max-width: 22rem; }
+.loki-engine-row button { background: transparent; border: 1px solid #33333d; color: #a3a3ad; border-radius: 6px; padding: 0.2rem 0.5rem; font-size: 0.72rem; cursor: pointer; }
+.loki-engine-row button:hover:not(:disabled) { border-color: #4a6fd6; color: #e6e6ea; }

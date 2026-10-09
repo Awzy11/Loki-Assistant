@@ -39,25 +39,26 @@ fn user_mcp_servers() -> serde_json::Map<String, Value> {
         .unwrap_or_default()
 }
 
-/// A per-turn MCP config file readable only by this user, deleted when the turn ends.
-struct TempMcpConfig {
-    path: std::path::PathBuf,
+/// A temp file readable only by this user, deleted on drop. Used for per-turn MCP configs and
+/// system prompts so secrets and long prompts stay out of argv (`ps`, argument-length limits).
+pub(crate) struct PrivateTemp {
+    pub(crate) path: std::path::PathBuf,
 }
 
-impl TempMcpConfig {
-    fn write(value: &Value) -> anyhow::Result<Self> {
+impl PrivateTemp {
+    pub(crate) fn write(prefix: &str, ext: &str, bytes: &[u8]) -> anyhow::Result<Self> {
         use std::io::Write;
         use std::os::unix::fs::OpenOptionsExt;
         let dir = std::env::var_os("XDG_RUNTIME_DIR").map(std::path::PathBuf::from).unwrap_or_else(std::env::temp_dir);
         let nonce: u64 = rand::random();
-        let path = dir.join(format!("loki-mcp-{}-{nonce:x}.json", std::process::id()));
+        let path = dir.join(format!("{prefix}-{}-{nonce:x}.{ext}", std::process::id()));
         let mut f = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&path)?;
-        f.write_all(value.to_string().as_bytes())?;
+        f.write_all(bytes)?;
         Ok(Self { path })
     }
 }
 
-impl Drop for TempMcpConfig {
+impl Drop for PrivateTemp {
     fn drop(&mut self) {
         let _ = std::fs::remove_file(&self.path);
     }
@@ -242,7 +243,7 @@ impl ClaudeClient {
         let _mcp_file = if mcp_servers.is_empty() {
             None
         } else {
-            let file = TempMcpConfig::write(&serde_json::json!({ "mcpServers": mcp_servers }))?;
+            let file = PrivateTemp::write("loki-mcp", "json", serde_json::json!({ "mcpServers": mcp_servers }).to_string().as_bytes())?;
             args.push("--mcp-config".to_string());
             args.push(file.path.display().to_string());
             Some(file)
@@ -368,6 +369,7 @@ impl StreamState {
                 emit(sink, ChatEvent::Usage { info });
             }
             Some("result") => {
+                eprintln!("[loki-debug] claude usage (delegated): {}", crate::providers::claude_cli::usage_summary(&v));
                 let text = v["result"].as_str().unwrap_or_default().to_string();
                 if v["is_error"].as_bool().unwrap_or(false) {
                     self.error_text = Some(if text.is_empty() { v.to_string() } else { text });

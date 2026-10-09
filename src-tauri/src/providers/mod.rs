@@ -1,4 +1,5 @@
 pub mod anthropic;
+pub mod claude_cli;
 pub mod factory;
 pub mod gemini;
 pub mod ollama;
@@ -6,6 +7,7 @@ pub mod openai_compatible;
 pub mod types;
 
 pub use anthropic::AnthropicClient;
+pub use claude_cli::ClaudeCliProvider;
 pub use gemini::GeminiClient;
 pub use ollama::OllamaClient;
 pub use openai_compatible::OpenAiCompatibleClient;
@@ -15,11 +17,11 @@ use async_trait::async_trait;
 
 /// A swappable chat backend — local (Ollama) or cloud (OpenAI-compatible, Anthropic).
 ///
-/// `ClaudeClient` (see `crate::claude`) deliberately does NOT implement this trait. That's not
-/// a convention to remember, it's a compile-time guarantee: the owner's personal Claude Code
-/// subscription shell-out can never be selected from a BYOK provider list, because it doesn't
-/// implement the trait BYOK providers implement. Keep it that way — don't "simplify" this later
-/// by making ClaudeClient a generic LlmProvider impl.
+/// `ClaudeClient` (see `crate::claude`, the *delegated* Claude Code loop) deliberately does NOT
+/// implement this trait, and the BYOK `LlmBackend` config enum has no Claude-subscription
+/// variant: the subscription can't be selected through the API-key vendor list by accident.
+/// Claude as an inference engine is `ClaudeCliProvider` (`providers::claude_cli`), constructed
+/// only from the explicit `[claude]` settings / `claude:<model>` engines.
 #[async_trait]
 pub trait LlmProvider: Send + Sync {
     async fn chat(&self, messages: &[Message], tools: &[ToolDef]) -> anyhow::Result<Message>;
@@ -48,6 +50,19 @@ pub trait LlmProvider: Send + Sync {
             on_delta(&reply.content);
         }
         Ok(reply)
+    }
+
+    /// Providers with a large context and a prefix cache (the Claude CLI) want the whole
+    /// transcript every turn — an append-only prefix keeps the cache warm, whereas a sliding
+    /// window would break it. `Some(chars)` = send everything up to that many characters.
+    fn full_history_budget(&self) -> Option<usize> {
+        None
+    }
+
+    /// Usage info (e.g. Claude's rate-limit windows) from the last call, if the provider has
+    /// any. Taken (cleared) by the agent loop and forwarded to the UI.
+    fn take_usage(&self) -> Option<serde_json::Value> {
+        None
     }
 
     /// A cheaper/faster variant of `chat` for low-stakes, classification-shaped calls (today:

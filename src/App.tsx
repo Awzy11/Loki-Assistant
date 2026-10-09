@@ -11,11 +11,14 @@ import {
   setScreenClearMarker,
   newSession,
   listSessions,
+  listEngines,
+  setEngine,
   switchSession,
   respondBridge,
   runDeviceTool,
   addPermissionRule,
   type Block,
+  type EngineList,
   type SessionSummary,
   type StreamEvent,
   type Turn,
@@ -31,7 +34,8 @@ import "./App.css";
  * An unrecognized `via` value (a future BYOK vendor added to the backend before this map is
  * updated) still renders — generic cloud icon, capitalized name — rather than disappearing. */
 const VIA_BADGES: Record<string, { label: string; icon: string; cloud: boolean }> = {
-  claude: { label: "Claude", icon: "☁️", cloud: true },
+  claude: { label: "Claude Code", icon: "☁️", cloud: true },
+  "claude-inference": { label: "Claude (Loki's loop)", icon: "☁️", cloud: true },
   gemini: { label: "Gemini", icon: "☁️", cloud: true },
   anthropic: { label: "Anthropic", icon: "☁️", cloud: true },
   openai_compatible: { label: "OpenAI-compatible", icon: "☁️", cloud: true },
@@ -81,6 +85,7 @@ function App() {
   const [liveStatus, setLiveStatus] = useState<string | null>(null);
   const [usage, setUsage] = useState<UsageInfo | null>(null);
   const [sessions, setSessions] = useState<SessionSummary[]>([]);
+  const [engineList, setEngineList] = useState<EngineList | null>(null);
   const [currentId, setCurrentId] = useState<string | null>(getCurrentSessionId());
   const [sidebarOpen, setSidebarOpen] = useState(() => {
     try {
@@ -124,6 +129,19 @@ function App() {
       .catch(() => {});
   }
 
+  function refreshEngines() {
+    listEngines().then(setEngineList).catch(() => {});
+  }
+
+  function chooseEngine(engine: string, scope: "session" | "default") {
+    setEngine(engine, scope)
+      .then(() => {
+        setCurrentId(getCurrentSessionId());
+        refreshEngines();
+      })
+      .catch((e) => setError(String(e)));
+  }
+
   function refreshSessions() {
     listSessions().then(setSessions).catch(() => {});
   }
@@ -131,6 +149,7 @@ function App() {
   useEffect(() => {
     reloadHistory();
     refreshSessions();
+    refreshEngines();
     canCaptureScreen().then(setScreenCaptureAvailable);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -153,6 +172,7 @@ function App() {
     setError(null);
     setHistory([]);
     reloadHistory();
+    refreshEngines();
   }
 
   function clearScreen() {
@@ -170,6 +190,7 @@ function App() {
   // is left untouched, a new one starts on the next message sent.
   function clearConversation() {
     setCurrentId(newSession());
+    refreshEngines();
     setHistory([]);
     setClearedCount(0);
     setError(null);
@@ -485,6 +506,37 @@ function App() {
           <button type="button" onClick={() => setPendingScreenshot(null)}>
             Remove
           </button>
+        </div>
+      )}
+
+      {engineList && (
+        <div className="loki-engine-row">
+          <label>
+            Model{" "}
+            <select
+              value={engineList.session ?? engineList.default}
+              onChange={(e) => chooseEngine(e.currentTarget.value, "session")}
+              disabled={sending}
+              title="Which model answers this conversation. Auto lets Loki choose and fail over."
+            >
+              {engineList.engines.map((en) => (
+                <option key={en.id} value={en.id}>
+                  {en.cloud ? "☁ " : "🔒 "}
+                  {en.label}
+                </option>
+              ))}
+            </select>
+          </label>
+          {(engineList.session ?? engineList.default) !== engineList.default && (
+            <button type="button" onClick={() => chooseEngine(engineList.session as string, "default")} disabled={sending}>
+              Make default
+            </button>
+          )}
+          {engineList.session && (
+            <button type="button" onClick={() => chooseEngine("auto", "session")} disabled={sending}>
+              Back to default
+            </button>
+          )}
         </div>
       )}
 

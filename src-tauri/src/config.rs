@@ -94,6 +94,30 @@ pub struct ClaudeConfig {
     /// in the UI. Requires the bridge. Off by default.
     #[serde(default)]
     pub server_tools_with_approval: bool,
+    /// How `Auto` uses Claude: `delegated` runs Claude Code's own agent loop (`claude -p
+    /// --resume`, the original behavior); `inference` makes Claude a pure model inside Loki's
+    /// loop (`providers::claude_cli`) — Loki's tools, MCP and approvals, Claude only thinks.
+    /// Either can also be chosen per conversation from the engine picker.
+    #[serde(default)]
+    pub mode: ClaudeMode,
+    /// Claude model aliases offered in the engine picker (`claude:<alias>`).
+    #[serde(default = "default_inference_models")]
+    pub inference_models: Vec<String>,
+    /// Model `Auto` uses in `inference` mode; unset = the CLI's default.
+    #[serde(default)]
+    pub inference_model: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ClaudeMode {
+    #[default]
+    Delegated,
+    Inference,
+}
+
+fn default_inference_models() -> Vec<String> {
+    ["sonnet", "opus", "haiku"].iter().map(|s| s.to_string()).collect()
 }
 
 impl Default for ClaudeConfig {
@@ -106,6 +130,9 @@ impl Default for ClaudeConfig {
             bridge_url: default_bridge_url(),
             extra_allowed_tools: Vec::new(),
             server_tools_with_approval: false,
+            mode: ClaudeMode::Delegated,
+            inference_models: default_inference_models(),
+            inference_model: None,
         }
     }
 }
