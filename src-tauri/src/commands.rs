@@ -49,6 +49,70 @@ pub fn expand_in(message: &str, dir: &std::path::Path) -> Option<Expanded> {
     Some(Expanded { name: name.to_string(), text })
 }
 
+#[derive(serde::Serialize, Clone)]
+pub struct CommandInfo {
+    pub name: String,
+    pub description: String,
+}
+
+/// Every command Loki can expand, plus its own built-ins, for the `/` suggestion popup.
+pub fn list() -> Vec<CommandInfo> {
+    let mut out = vec![
+        CommandInfo { name: "clear".into(), description: "Start a new conversation".into() },
+        CommandInfo { name: "exit".into(), description: "Keep this conversation local-only (nothing goes to Claude)".into() },
+    ];
+    if let Some(dir) = commands_dir() {
+        out.extend(list_in(&dir));
+    }
+    out
+}
+
+pub fn list_in(dir: &std::path::Path) -> Vec<CommandInfo> {
+    let Ok(rd) = std::fs::read_dir(dir) else { return Vec::new() };
+    let mut v: Vec<CommandInfo> = rd
+        .filter_map(|e| e.ok())
+        .filter_map(|e| {
+            let path = e.path();
+            if path.extension().and_then(|x| x.to_str()) != Some("md") {
+                return None;
+            }
+            let name = path.file_stem()?.to_str()?.to_string();
+            let ok = name.chars().next().is_some_and(|c| c.is_ascii_lowercase())
+                && name.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || c == '_');
+            if !ok || RESERVED.contains(&name.as_str()) {
+                return None;
+            }
+            Some(CommandInfo { description: describe(&std::fs::read_to_string(&path).ok()?), name })
+        })
+        .collect();
+    v.sort_by(|a, b| a.name.cmp(&b.name));
+    v
+}
+
+/// Front-matter `description:` if present, else the first non-heading line.
+fn describe(body: &str) -> String {
+    let mut lines = body.lines();
+    if body.starts_with("---") {
+        lines.next();
+        for l in lines.by_ref() {
+            if l.trim() == "---" {
+                break;
+            }
+            if let Some(d) = l.strip_prefix("description:") {
+                return d.trim().trim_matches('"').chars().take(140).collect();
+            }
+        }
+    }
+    let first = body
+        .lines()
+        .map(|l| l.trim().trim_start_matches('#').trim())
+        .find(|l| !l.is_empty() && !l.starts_with("---"))
+        .unwrap_or("");
+    // First sentence, capped.
+    let sentence = first.split_once(". ").map(|(a, _)| a).unwrap_or(first);
+    sentence.trim_end_matches('.').chars().take(110).collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -61,6 +125,16 @@ mod tests {
             std::fs::write(d.join(format!("{n}.md")), c).unwrap();
         }
         d
+    }
+
+    #[test]
+    fn lists_commands_with_descriptions() {
+        let d = dir_with(&[("bod", "Beginning of day standup. Run each morning.\n\n## Steps"), ("fm", "---\ndescription: \"Front matter wins\"\n---\nbody"), ("Bad Name", "x"), ("exit", "reserved")]);
+        let l = list_in(&d);
+        let names: Vec<_> = l.iter().map(|c| c.name.as_str()).collect();
+        assert_eq!(names, vec!["bod", "fm"]);
+        assert_eq!(l[0].description, "Beginning of day standup");
+        assert_eq!(l[1].description, "Front matter wins");
     }
 
     #[test]

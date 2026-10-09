@@ -201,6 +201,7 @@ async fn main() {
                 let ctx = Ctx::new(false)?;
                 print_json(ctx.post("/api/v1/chat/cancel").json(&json!({ "session_id": a(1) }))).await
             }
+            "commands" => print_json(Ctx::new(false)?.get("/api/v1/commands")).await,
             "lessons" => print_json(Ctx::new(false)?.get("/api/v1/lessons")).await,
             "lesson" if args.len() >= 3 => {
                 let ctx = Ctx::new(false)?;

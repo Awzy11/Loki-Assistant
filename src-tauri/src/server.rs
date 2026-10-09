@@ -295,6 +295,7 @@ pub fn router(core: Arc<Core>, static_dir: Option<PathBuf>) -> Router {
         .route("/api/v1/history", get(v1_history))
         .route("/api/v1/sessions", get(v1_sessions))
         .route("/api/v1/sessions/rename", post(v1_session_rename))
+        .route("/api/v1/commands", get(v1_commands))
         .route("/api/v1/feedback", post(v1_feedback))
         .route("/api/v1/audit", post(v1_audit))
         .route("/api/v1/lessons", get(v1_lessons))
@@ -597,6 +598,10 @@ struct AuditRequest {
 /// `POST /api/v1/audit` — Claude audits one assistant message (waits for the result).
 async fn v1_audit(State(core): State<Arc<Core>>, Json(req): Json<AuditRequest>) -> Result<Json<crate::audit::AuditRecord>, (StatusCode, String)> {
     core.audit_turn(&req.session_id, req.index, false).await.map(Json).map_err(|e| (StatusCode::BAD_REQUEST, e))
+}
+
+async fn v1_commands() -> Json<serde_json::Value> {
+    Json(serde_json::json!({ "commands": crate::commands::list() }))
 }
 
 async fn v1_lessons() -> Json<serde_json::Value> {

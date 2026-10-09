@@ -634,3 +634,11 @@ export function nowStamp(): string {
   const p = (n: number) => String(n).padStart(2, "0");
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
 }
+
+export type SlashCommand = { name: string; description: string };
+
+export async function listCommands(): Promise<SlashCommand[]> {
+  const res = await fetch("/api/v1/commands", { headers: authHeaderIfPresent() });
+  if (!res.ok) return [];
+  return (await res.json()).commands;
+}

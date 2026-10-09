@@ -22,6 +22,8 @@ import {
   runDeviceTool,
   addPermissionRule,
   formatStamp,
+  listCommands,
+  type SlashCommand,
   nowStamp,
   type Block,
   type EngineList,
@@ -93,6 +95,9 @@ function App() {
   const [loggedIn, setLoggedIn] = useState(() => !!getStoredApiToken());
   const [view, setView] = useState<"chat" | "settings" | "lessons">("chat");
   const [showTroubleshoot, setShowTroubleshoot] = useState(false);
+  const [commands, setCommands] = useState<SlashCommand[]>([]);
+  const [slashIndex, setSlashIndex] = useState(0);
+  const [slashDismissed, setSlashDismissed] = useState(false);
   const [history, setHistory] = useState<Turn[]>([]);
   // Turns before this index are hidden from view, not deleted — see transport.ts's
   // `getScreenClearMarker`/`setScreenClearMarker` doc comment. Purely a "don't overwhelm me
@@ -187,6 +192,7 @@ function App() {
     reloadHistory();
     refreshSessions();
     refreshEngines();
+    listCommands().then(setCommands).catch(() => {});
     canCaptureScreen().then(setScreenCaptureAvailable);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -240,6 +246,22 @@ function App() {
     setError(null);
     setInRoutineMode(false);
     setForceLocal(false);
+  }
+
+  // "/" suggestions: shown while the first word of the input is being typed.
+  const slashQuery = !slashDismissed && /^\/[a-z0-9_-]*$/i.test(input) ? input.slice(1).toLowerCase() : null;
+  const slashMatches =
+    slashQuery === null
+      ? []
+      : [
+          ...commands.filter((c) => c.name.startsWith(slashQuery)),
+          ...commands.filter((c) => !c.name.startsWith(slashQuery) && (c.name.includes(slashQuery) || c.description.toLowerCase().includes(slashQuery))),
+        ].slice(0, 8);
+
+  function pickSlash(c: SlashCommand) {
+    setInput(`/${c.name} `);
+    setSlashIndex(0);
+    textareaRef.current?.focus();
   }
 
   const visibleHistory = history.slice(clearedCount);
@@ -738,6 +760,25 @@ function App() {
         </div>
       )}
 
+      {slashMatches.length > 0 && (
+        <div className="loki-slash" role="listbox" aria-label="Commands">
+          {slashMatches.map((c, i) => (
+            <button
+              type="button"
+              key={c.name}
+              role="option"
+              aria-selected={i === slashIndex}
+              className={i === slashIndex ? "loki-slash-active" : ""}
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => pickSlash(c)}
+            >
+              <span className="loki-slash-name">/{c.name}</span>
+              <span className="loki-slash-desc">{c.description}</span>
+            </button>
+          ))}
+        </div>
+      )}
+
       <form
         className="loki-input-row"
         onSubmit={(e) => {
@@ -760,8 +801,32 @@ function App() {
           autoFocus
           rows={1}
           value={input}
-          onChange={(e) => setInput(e.currentTarget.value)}
+          onChange={(e) => {
+            setInput(e.currentTarget.value);
+            setSlashIndex(0);
+            setSlashDismissed(false);
+          }}
           onKeyDown={(e) => {
+            if (slashMatches.length > 0) {
+              if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+                e.preventDefault();
+                const n = slashMatches.length;
+                setSlashIndex((i) => (e.key === "ArrowDown" ? (i + 1) % n : (i - 1 + n) % n));
+                return;
+              }
+              const chosen = slashMatches[Math.min(slashIndex, slashMatches.length - 1)];
+              const typedExactly = slashQuery === chosen.name;
+              if (e.key === "Tab" || (e.key === "Enter" && !e.shiftKey && !typedExactly)) {
+                e.preventDefault();
+                pickSlash(chosen);
+                return;
+              }
+              if (e.key === "Escape") {
+                e.preventDefault();
+                setSlashDismissed(true);
+                return;
+              }
+            }
             // Enter sends; Shift+Enter inserts a newline (the browser does that on its own —
             // only intercept the plain-Enter case, don't preventDefault the shifted one).
             if (e.key === "Enter" && !e.shiftKey) {

@@ -791,3 +791,16 @@ body {
 .loki-modal-head h2 { margin: 0; font-size: 1.05rem; }
 .loki-modal textarea { width: 100%; box-sizing: border-box; }
 .loki-primary { align-self: flex-start; }
+
+/* ---- "/" command suggestions ---- */
+.loki-slash {
+  display: flex; flex-direction: column; margin: 0 0.75rem 0.25rem; border: 1px solid #2b2d38; border-radius: 10px;
+  background: #17181f; overflow: hidden; max-height: 40vh; overflow-y: auto;
+}
+.loki-slash button {
+  display: flex; align-items: baseline; gap: 0.75rem; text-align: left; border: 0; background: transparent;
+  color: #c7c7d0; padding: 0.5rem 0.75rem; cursor: pointer; font-size: 0.85rem;
+}
+.loki-slash button:hover, .loki-slash-active { background: #232532 !important; }
+.loki-slash-name { color: #8fb0ff; font-weight: 600; flex: none; }
+.loki-slash-desc { color: #8a8a96; font-size: 0.78rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
