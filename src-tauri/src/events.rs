@@ -7,6 +7,11 @@ use serde_json::Value;
 #[derive(Debug, Clone, Serialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum ChatEvent {
+    /// A user message was submitted to the conversation (so other attached clients can show it).
+    /// `client_id` identifies the sender, so it can skip its own echo.
+    UserMessage { text: String, client_id: String },
+    /// An approval or device request was answered (by some client); others should dismiss it.
+    Resolved { id: String },
     /// First event of a stream: the session id the turn runs in.
     Started { session_id: String },
     /// Incremental assistant text.
@@ -42,10 +47,24 @@ pub enum ChatEvent {
     Error { message: String },
 }
 
-pub type EventSink = tokio::sync::mpsc::UnboundedSender<ChatEvent>;
+/// Where a running turn publishes its events: the conversation's bus, which fans out to every
+/// attached client. Cheap to clone.
+#[derive(Clone)]
+pub struct EventSink {
+    pub bus: std::sync::Arc<crate::bus::Bus>,
+    pub session_id: String,
+    /// The client that started this turn (so mirrors can skip its own echo).
+    pub client_id: String,
+}
+
+impl EventSink {
+    pub fn send(&self, event: ChatEvent) {
+        self.bus.publish(&self.session_id, event);
+    }
+}
 
 pub fn emit(sink: Option<&EventSink>, event: ChatEvent) {
     if let Some(s) = sink {
-        let _ = s.send(event);
+        s.send(event);
     }
 }

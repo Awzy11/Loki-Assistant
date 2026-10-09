@@ -301,10 +301,13 @@ impl Core {
             ollama_endpoint,
             engine_settings: StdMutex::new(EngineSettings::load()),
             claude_cooldown: Cooldown::default(),
-            bridge: Arc::new(Bridge::new(Arc::new(match dirs::data_dir() {
-                Some(d) => crate::permission_rules::PermissionRules::load(d.join("loki").join("always_allow.json")),
-                None => crate::permission_rules::PermissionRules::in_memory(),
-            }))),
+            bridge: Arc::new(Bridge::new(
+                Arc::new(match dirs::data_dir() {
+                    Some(d) => crate::permission_rules::PermissionRules::load(d.join("loki").join("always_allow.json")),
+                    None => crate::permission_rules::PermissionRules::in_memory(),
+                }),
+                Arc::new(crate::bus::Bus::default()),
+            )),
         }
     }
 
@@ -518,6 +521,11 @@ impl Core {
         &self.bridge
     }
 
+    /// The per-conversation event bus every client attaches to.
+    pub fn bus(&self) -> &Arc<crate::bus::Bus> {
+        self.bridge.bus()
+    }
+
     pub fn new_session(&self) -> String {
         new_session_id()
     }
@@ -566,9 +574,6 @@ impl Core {
         sink: Option<EventSink>,
     ) -> Result<SentTurn, SendMessageError> {
         let sink = sink.as_ref();
-        // Lets bridge requests for this session (device tools, approvals) reach this stream
-        // for as long as the turn runs; unregistered on drop, including on cancellation.
-        let _sink_registration = sink.map(|s| self.bridge.register_sink(session_id, s.clone()));
         self.ensure_session_seeded(session_id).await;
         // Slash commands: Loki expands `~/.claude/commands/<name>.md` itself so they work on any
         // engine. The delegated Claude Code path leaves the text alone — the CLI expands it.
@@ -608,6 +613,10 @@ impl Core {
             )
         };
         let _release = SessionBusyGuard { sessions: &self.sessions, session_id: session_id.to_string() };
+        // Let every other attached client (phone, desktop, sidebar, web) show this message.
+        if let Some(s) = sink {
+            emit(Some(s), ChatEvent::UserMessage { text: message.clone(), client_id: s.client_id.clone() });
+        }
 
         // Set when this turn must not reach a cloud model: the `/exit` override, or the
         // pre-turn classifier flagging the message. Restricts the fallback chain below.

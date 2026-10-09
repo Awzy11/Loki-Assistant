@@ -408,10 +408,12 @@ mod tests {
     use super::*;
 
     fn run(lines: &[&str]) -> (anyhow::Result<String>, Vec<ChatEvent>) {
-        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let bus = std::sync::Arc::new(crate::bus::Bus::default());
+        let (mut rx, _guard) = bus.subscribe("t", crate::bus::ClientInfo::default());
+        let sink = EventSink { bus: bus.clone(), session_id: "t".into(), client_id: "test".into() };
         let mut st = StreamState::default();
         for l in lines {
-            st.handle_line(l, Some(&tx));
+            st.handle_line(l, Some(&sink));
         }
         let res = st.finish(true, "");
         let mut evs = Vec::new();

@@ -10,7 +10,8 @@
 //! Fail-closed: no connected client, a timeout, or a dropped turn all mean "denied"/"error",
 //! never "allowed".
 
-use crate::events::{ChatEvent, EventSink};
+use crate::bus::Bus;
+use crate::events::ChatEvent;
 use crate::permission_rules::PermissionRules;
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -50,69 +51,75 @@ pub enum BridgeError {
 
 pub struct Bridge {
     rules: Arc<PermissionRules>,
+    bus: Arc<Bus>,
     next_id: AtomicU64,
-    pending: Mutex<HashMap<String, oneshot::Sender<Value>>>,
-    sinks: Mutex<HashMap<String, EventSink>>,
+    /// request id -> (conversation, where the answer goes)
+    pending: Mutex<HashMap<String, (String, oneshot::Sender<Value>)>>,
 }
 
 impl Default for Bridge {
     fn default() -> Self {
-        Self::new(Arc::new(PermissionRules::in_memory()))
+        Self::new(Arc::new(PermissionRules::in_memory()), Arc::new(Bus::default()))
     }
 }
 
-/// Unregisters a session's sink when the streaming turn ends (or is cancelled).
-pub struct SinkGuard {
-    bridge: Arc<Bridge>,
-    session_id: String,
+/// Who a request is delivered to.
+enum Target<'a> {
+    /// Every client attached to the conversation (approvals: any of them may answer).
+    All,
+    /// One client that declared this capability (device tools).
+    Capable(&'a str),
 }
 
-impl Drop for SinkGuard {
-    fn drop(&mut self) {
-        self.bridge.sinks.lock().unwrap().remove(&self.session_id);
-    }
-}
-
-/// Removes a pending request if the waiting future is dropped before an answer arrives.
+/// When the waiting future ends (answered, timed out, or the turn was cancelled), forget the
+/// request and tell every client to dismiss the prompt.
 struct PendingGuard<'a> {
     bridge: &'a Bridge,
     id: String,
+    session_id: String,
 }
 
 impl Drop for PendingGuard<'_> {
     fn drop(&mut self) {
         self.bridge.pending.lock().unwrap().remove(&self.id);
+        self.bridge.bus.publish(&self.session_id, ChatEvent::Resolved { id: self.id.clone() });
     }
 }
 
 impl Bridge {
-    pub fn new(rules: Arc<PermissionRules>) -> Self {
-        Self { rules, next_id: AtomicU64::new(0), pending: Mutex::new(HashMap::new()), sinks: Mutex::new(HashMap::new()) }
+    pub fn new(rules: Arc<PermissionRules>, bus: Arc<Bus>) -> Self {
+        Self { rules, bus, next_id: AtomicU64::new(0), pending: Mutex::new(HashMap::new()) }
     }
 
     pub fn rules(&self) -> &Arc<PermissionRules> {
         &self.rules
     }
 
-    pub fn register_sink(self: &Arc<Self>, session_id: &str, sink: EventSink) -> SinkGuard {
-        self.sinks.lock().unwrap().insert(session_id.to_string(), sink);
-        SinkGuard { bridge: self.clone(), session_id: session_id.to_string() }
+    pub fn bus(&self) -> &Arc<Bus> {
+        &self.bus
     }
 
-    /// Emits the event built by `make_event` (given a fresh request id) on `session_id`'s
-    /// stream and waits for the client's answer.
-    pub async fn ask(
+    /// Publishes the event built by `make_event` (given a fresh request id) to `target` on
+    /// `session_id` and waits for the answer.
+    async fn ask(
         &self,
         session_id: &str,
+        target: Target<'_>,
         make_event: impl FnOnce(String) -> ChatEvent,
         timeout: Duration,
     ) -> Result<Value, BridgeError> {
-        let sink = self.sinks.lock().unwrap().get(session_id).cloned().ok_or(BridgeError::NoClient)?;
         let id = format!("req-{}", self.next_id.fetch_add(1, Ordering::Relaxed));
         let (tx, rx) = oneshot::channel();
-        self.pending.lock().unwrap().insert(id.clone(), tx);
-        let _guard = PendingGuard { bridge: self, id: id.clone() };
-        sink.send(make_event(id)).map_err(|_| BridgeError::NoClient)?;
+        self.pending.lock().unwrap().insert(id.clone(), (session_id.to_string(), tx));
+        let _guard = PendingGuard { bridge: self, id: id.clone(), session_id: session_id.to_string() };
+        let event = make_event(id);
+        let delivered = match target {
+            Target::All => self.bus.publish(session_id, event) > 0,
+            Target::Capable(cap) => self.bus.publish_to_capable(session_id, cap, event),
+        };
+        if !delivered {
+            return Err(BridgeError::NoClient);
+        }
         match tokio::time::timeout(timeout, rx).await {
             Ok(Ok(v)) => Ok(v),
             Ok(Err(_)) => Err(BridgeError::Cancelled),
@@ -120,22 +127,21 @@ impl Bridge {
         }
     }
 
-    /// Delivers the client's answer. `false` if the request is unknown (already answered,
-    /// timed out, or the turn is gone).
+    /// Delivers a client's answer. `false` if the request is unknown (already answered by
+    /// another client, timed out, or the turn is gone).
     pub fn respond(&self, id: &str, value: Value) -> bool {
         match self.pending.lock().unwrap().remove(id) {
-            Some(tx) => tx.send(value).is_ok(),
+            Some((_, tx)) => tx.send(value).is_ok(),
             None => false,
         }
     }
 
-    /// Asks the user to approve `tool` with `input`. Any failure is a denial.
+    /// Asks the user to approve `tool` with `input` (any attached client may answer). Any
+    /// failure is a denial.
     pub async fn request_permission(&self, session_id: &str, tool: &str, input: &Value) -> bool {
         if self.rules.is_allowed(tool, input) {
             // Saved "always allow" rule: no prompt, but show the user it happened.
-            if let Some(sink) = self.sinks.lock().unwrap().get(session_id) {
-                let _ = sink.send(ChatEvent::PermissionAuto { tool: tool.to_string(), input: input.clone() });
-            }
+            self.bus.publish(session_id, ChatEvent::PermissionAuto { tool: tool.to_string(), input: input.clone() });
             return true;
         }
         let tool_owned = tool.to_string();
@@ -143,6 +149,7 @@ impl Bridge {
         let answer = self
             .ask(
                 session_id,
+                Target::All,
                 move |id| ChatEvent::PermissionRequest { id, tool: tool_owned, input: input_owned },
                 PERMISSION_TIMEOUT,
             )
@@ -156,9 +163,10 @@ impl Bridge {
         }
     }
 
-    /// Runs a `device_*` tool on the client's machine. `confirm`: ask the user first (the
-    /// Claude path, where nothing else gates it; the local path gates in `agent::run_turn`).
-    /// Returns the tool's text output, or an error string suitable for handing to a model.
+    /// Runs a `device_*` tool on an attached client that has the `device_fs` capability.
+    /// `confirm`: ask the user first (the Claude path, where nothing else gates it; the local
+    /// path gates in `agent::run_turn`). Returns the tool's text output, or an error string
+    /// suitable for handing to a model.
     pub async fn device_call(&self, session_id: &str, name: &str, input: &Value, confirm: bool) -> Result<String, String> {
         if !DEVICE_TOOLS.contains(&name) {
             return Err(format!("unknown device tool '{name}'"));
@@ -169,11 +177,16 @@ impl Bridge {
         let name_owned = name.to_string();
         let input_owned = input.clone();
         let answer = self
-            .ask(session_id, move |id| ChatEvent::DeviceRequest { id, name: name_owned, input: input_owned }, DEVICE_TIMEOUT)
+            .ask(
+                session_id,
+                Target::Capable("device_fs"),
+                move |id| ChatEvent::DeviceRequest { id, name: name_owned, input: input_owned },
+                DEVICE_TIMEOUT,
+            )
             .await
             .map_err(|e| match e {
                 BridgeError::NoClient => {
-                    "no device is connected — device tools only work from the Loki desktop app".to_string()
+                    "no device is connected to this conversation — device tools need the Loki desktop app (or another client with file access) attached".to_string()
                 }
                 other => other.to_string(),
             })?;
@@ -198,12 +211,27 @@ pub fn permission_decision(allow: bool, input: &Value) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::bus::{ClientInfo, SubGuard};
+    use tokio::sync::mpsc::UnboundedReceiver;
 
-    fn setup() -> (Arc<Bridge>, SinkGuard, tokio::sync::mpsc::UnboundedReceiver<ChatEvent>) {
+    fn client(id: &str, caps: &[&str]) -> ClientInfo {
+        ClientInfo { id: id.into(), kind: "test".into(), capabilities: caps.iter().map(|c| c.to_string()).collect() }
+    }
+
+    /// A bridge plus one attached client that has file access.
+    fn setup() -> (Arc<Bridge>, SubGuard, UnboundedReceiver<ChatEvent>) {
         let bridge = Arc::new(Bridge::default());
-        let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
-        let guard = bridge.register_sink("s", tx);
+        let (rx, guard) = bridge.bus().subscribe("s", client("desktop", &["device_fs"]));
         (bridge, guard, rx)
+    }
+
+    async fn next_request(rx: &mut UnboundedReceiver<ChatEvent>) -> ChatEvent {
+        loop {
+            match rx.recv().await.unwrap() {
+                ChatEvent::Resolved { .. } => continue,
+                other => return other,
+            }
+        }
     }
 
     #[tokio::test]
@@ -211,14 +239,14 @@ mod tests {
         let (bridge, _g, mut rx) = setup();
         let b = bridge.clone();
         let t = tokio::spawn(async move { b.request_permission("s", "obsidian_delete_file", &json!({"path":"a.md"})).await });
-        let ChatEvent::PermissionRequest { id, tool, .. } = rx.recv().await.unwrap() else { panic!("wrong event") };
+        let ChatEvent::PermissionRequest { id, tool, .. } = next_request(&mut rx).await else { panic!("wrong event") };
         assert_eq!(tool, "obsidian_delete_file");
         assert!(bridge.respond(&id, json!({"allow": true})));
         assert!(t.await.unwrap());
 
         let b = bridge.clone();
         let t = tokio::spawn(async move { b.request_permission("s", "x", &json!({})).await });
-        let ChatEvent::PermissionRequest { id, .. } = rx.recv().await.unwrap() else { panic!() };
+        let ChatEvent::PermissionRequest { id, .. } = next_request(&mut rx).await else { panic!() };
         bridge.respond(&id, json!({"allow": false}));
         assert!(!t.await.unwrap());
     }
@@ -229,11 +257,9 @@ mod tests {
         bridge.rules().add("Bash", &json!({"command": "ls"})).unwrap();
         assert!(bridge.request_permission("s", "Bash", &json!({"command": "ls"})).await);
         assert!(matches!(rx.recv().await.unwrap(), ChatEvent::PermissionAuto { .. }));
-        // A different command still prompts (and with no one answering, times out denied only
-        // after the long timeout — so just assert a request event is emitted).
         let b = bridge.clone();
         let t = tokio::spawn(async move { b.request_permission("s", "Bash", &json!({"command": "rm -rf /"})).await });
-        assert!(matches!(rx.recv().await.unwrap(), ChatEvent::PermissionRequest { .. }));
+        assert!(matches!(next_request(&mut rx).await, ChatEvent::PermissionRequest { .. }));
         t.abort();
     }
 
@@ -249,14 +275,14 @@ mod tests {
         let (bridge, _g, mut rx) = setup();
         let b = bridge.clone();
         let t = tokio::spawn(async move { b.device_call("s", "device_read_file", &json!({"path":"/a"}), true).await });
-        let ChatEvent::DeviceRequest { id, name, .. } = rx.recv().await.unwrap() else { panic!() };
+        let ChatEvent::DeviceRequest { id, name, .. } = next_request(&mut rx).await else { panic!() };
         assert_eq!(name, "device_read_file"); // reads never prompt, even with confirm=true
         bridge.respond(&id, json!({"content":"hello","is_error":false}));
         assert_eq!(t.await.unwrap().unwrap(), "hello");
 
         let b = bridge.clone();
         let t = tokio::spawn(async move { b.device_call("s", "device_write_file", &json!({}), true).await });
-        let ChatEvent::PermissionRequest { id, .. } = rx.recv().await.unwrap() else { panic!("write must prompt first") };
+        let ChatEvent::PermissionRequest { id, .. } = next_request(&mut rx).await else { panic!("write must prompt first") };
         bridge.respond(&id, json!({"allow": false}));
         assert!(t.await.unwrap().unwrap_err().contains("denied"));
     }
@@ -266,17 +292,50 @@ mod tests {
         let (bridge, _g, mut rx) = setup();
         let b = bridge.clone();
         let t = tokio::spawn(async move { b.request_permission("s", "x", &json!({})).await });
-        let ChatEvent::PermissionRequest { id, .. } = rx.recv().await.unwrap() else { panic!() };
+        let ChatEvent::PermissionRequest { id, .. } = next_request(&mut rx).await else { panic!() };
         t.abort();
         let _ = t.await;
         assert!(!bridge.respond(&id, json!({"allow": true})));
     }
 
     #[tokio::test]
-    async fn sink_guard_unregisters() {
+    async fn detaching_the_last_client_means_no_client() {
         let (bridge, guard, _rx) = setup();
         drop(guard);
-        assert_eq!(bridge.ask("s", |id| ChatEvent::Status { message: id }, Duration::from_millis(10)).await.unwrap_err(), BridgeError::NoClient);
+        assert!(!bridge.request_permission("s", "x", &json!({})).await);
+    }
+
+    #[tokio::test]
+    async fn approvals_reach_every_client_and_others_are_told_it_was_resolved() {
+        let bridge = Arc::new(Bridge::default());
+        let (mut phone, _gp) = bridge.bus().subscribe("s", client("phone", &[]));
+        let (mut desktop, _gd) = bridge.bus().subscribe("s", client("desktop", &["device_fs"]));
+        let b = bridge.clone();
+        let t = tokio::spawn(async move { b.request_permission("s", "mcp__x__y", &json!({})).await });
+        let ChatEvent::PermissionRequest { id, .. } = phone.recv().await.unwrap() else { panic!("phone should be asked") };
+        assert!(matches!(desktop.recv().await.unwrap(), ChatEvent::PermissionRequest { .. }));
+        // The phone answers; the desktop must be told to dismiss its prompt.
+        assert!(bridge.respond(&id, json!({"allow": true})));
+        assert!(t.await.unwrap());
+        assert!(matches!(desktop.recv().await.unwrap(), ChatEvent::Resolved { id: rid } if rid == id));
+        // A second (late) answer from the other client is rejected.
+        assert!(!bridge.respond(&id, json!({"allow": false})));
+    }
+
+    #[tokio::test]
+    async fn device_requests_only_go_to_a_capable_client() {
+        let bridge = Arc::new(Bridge::default());
+        // Only a phone (no file access) is attached: the request cannot be served.
+        let (_phone, _gp) = bridge.bus().subscribe("s", client("phone", &[]));
+        let err = bridge.device_call("s", "device_read_file", &json!({"path": "/a"}), false).await.unwrap_err();
+        assert!(err.contains("no device is connected"));
+        // Attach a desktop: now it is routed there, not to the phone.
+        let (mut desktop, _gd) = bridge.bus().subscribe("s", client("desktop", &["device_fs"]));
+        let b = bridge.clone();
+        let t = tokio::spawn(async move { b.device_call("s", "device_read_file", &json!({"path": "/a"}), false).await });
+        let ChatEvent::DeviceRequest { id, .. } = next_request(&mut desktop).await else { panic!() };
+        bridge.respond(&id, json!({"content": "x", "is_error": false}));
+        assert_eq!(t.await.unwrap().unwrap(), "x");
     }
 
     #[test]

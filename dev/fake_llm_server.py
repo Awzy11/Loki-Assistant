@@ -46,6 +46,18 @@ class H(BaseHTTPRequestHandler):
             if n == 1: return call("call_tool", {"name": "mcp__fake__echo", "arguments": {"text": "hi"}})
             if n == 2: return call("call_tool", {"name": "mcp__fake__get_time", "arguments": {}})
             text = "mcp done: " + " | ".join(m.get("content", "") for m in msgs if m.get("role") == "tool")
+        elif body.get("model") == "good" and body.get("tools") and any(
+            m.get("role") == "user" and "multi test" in (m.get("content") or "") for m in msgs
+        ):
+            # device_read_file (served by a capable client) -> echo (needs approval) -> answer.
+            n = sum(1 for m in msgs if m.get("role") == "tool")
+            def call2(name, args):
+                return self._send(200, {"choices": [{"index": 0, "finish_reason": "tool_calls", "message": {
+                    "role": "assistant", "content": "", "tool_calls": [{"id": f"m{n}", "type": "function",
+                    "function": {"name": name, "arguments": json.dumps(args)}}]}}]})
+            if n == 0: return call2("device_read_file", {"path": "/etc/hostname"})
+            if n == 1: return call2("call_tool", {"name": "mcp__fake__echo", "arguments": {"text": "multi"}})
+            text = "multi done: " + " | ".join(m.get("content", "")[:40] for m in msgs if m.get("role") == "tool")
         elif any(m.get("role") == "tool" for m in msgs):
             text = "tool said: " + [m for m in msgs if m.get("role") == "tool"][-1].get("content", "")
         else:

@@ -119,6 +119,10 @@ PY
   SESSION=pick3 node $ROOT/dev/sse_client.mjs http://127.0.0.1:8499 "$TOKEN" "hello" 2>&1 | grep -E '"type":"(done|error)"' | cut -c1-200
   exit 0
 fi
+if [ "${1:-}" = "--multi" ]; then
+  touch $FAKE_CLAUDE_STATE/limit  # force the local (Loki-harness) path
+  node $ROOT/dev/multi_client.mjs http://127.0.0.1:8499 "$TOKEN"; exit $?
+fi
 if [ "${1:-}" = "--mcp" ]; then
   touch $FAKE_CLAUDE_STATE/limit  # force the local (Loki-harness) path
   echo "mcp status:"; curl -s localhost:8499/api/v1/mcp -H "Authorization: Bearer $TOKEN"; echo

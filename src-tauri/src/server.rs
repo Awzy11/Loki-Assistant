@@ -79,6 +79,10 @@ struct V1ChatRequest {
     /// provider actually forwards these.
     #[serde(default)]
     images: Vec<String>,
+    /// Who is calling and what it can do (see `bus::ClientInfo`). Optional: a bare client is
+    /// attached without capabilities, so device requests are never routed to it.
+    #[serde(default)]
+    client: Option<crate::bus::ClientInfo>,
 }
 
 #[derive(serde::Serialize)]
@@ -273,6 +277,7 @@ pub fn router(core: Arc<Core>, static_dir: Option<PathBuf>) -> Router {
         .route("/api/config/claude", get(get_claude_config).post(save_claude_config))
         .route("/api/v1/chat", post(v1_chat))
         .route("/api/v1/chat/stream", post(v1_chat_stream))
+        .route("/api/v1/sessions/events", get(v1_watch))
         .route("/api/v1/bridge/respond", post(bridge_respond))
         .route("/api/v1/bridge/device", post(bridge_device))
         .route("/api/v1/bridge/permission", post(bridge_permission))
@@ -339,24 +344,45 @@ impl Drop for AbortOnDrop {
     }
 }
 
+fn sse_event(ev: &crate::events::ChatEvent) -> axum::response::sse::Event {
+    use axum::response::sse::Event;
+    let name = match serde_json::to_value(ev) {
+        Ok(v) => v["type"].as_str().unwrap_or("message").to_string(),
+        Err(_) => "message".to_string(),
+    };
+    Event::default().event(name).json_data(ev).unwrap_or_else(|_| Event::default().data("{}"))
+}
+
+/// Gives a caller without a client id one, so a mirror can tell its own echo apart.
+fn normalized_client(client: Option<crate::bus::ClientInfo>) -> crate::bus::ClientInfo {
+    let mut c = client.unwrap_or_default();
+    if c.id.is_empty() {
+        c.id = format!("anon-{:x}", rand::random::<u64>());
+    }
+    c
+}
+
 /// `POST /api/v1/chat/stream` — same request body as `/api/v1/chat`, but answers with a
 /// Server-Sent Events stream of `ChatEvent`s (event name = the event's `type`), ending with
-/// exactly one `done` or `error` event.
+/// exactly one `done` or `error` event. The caller is attached to the conversation's bus for
+/// the life of the stream, so other attached clients see the same events.
 async fn v1_chat_stream(
     State(core): State<Arc<Core>>,
     Json(req): Json<V1ChatRequest>,
 ) -> axum::response::sse::Sse<impl futures_util::Stream<Item = Result<axum::response::sse::Event, std::convert::Infallible>>> {
-    use axum::response::sse::{Event, KeepAlive, Sse};
-    use crate::events::ChatEvent;
+    use axum::response::sse::{KeepAlive, Sse};
+    use crate::events::{ChatEvent, EventSink};
 
     let session_id = req.session_id.clone().unwrap_or_else(|| core.new_session());
-    let (tx, rx) = tokio::sync::mpsc::unbounded_channel::<ChatEvent>();
-    let _ = tx.send(ChatEvent::Started { session_id: session_id.clone() });
+    let client = normalized_client(req.client.clone());
+    let (rx, sub) = core.bus().subscribe(&session_id, client.clone());
+    let sink = EventSink { bus: core.bus().clone(), session_id: session_id.clone(), client_id: client.id.clone() };
+    sink.send(ChatEvent::Started { session_id: session_id.clone() });
     let task = {
         let core = core.clone();
         let session_id = session_id.clone();
         tokio::spawn(async move {
-            let result = core.send_message_streaming(&session_id, req.message, true, req.images, Some(tx.clone())).await;
+            let result = core.send_message_streaming(&session_id, req.message, true, req.images, Some(sink.clone())).await;
             let terminal = match result {
                 Ok(turn) => ChatEvent::Done {
                     in_routine_mode: core.is_in_routine_mode(&session_id),
@@ -368,24 +394,61 @@ async fn v1_chat_stream(
                 },
                 Err(e) => ChatEvent::Error { message: e.to_string() },
             };
-            let _ = tx.send(terminal);
+            sink.send(terminal);
         })
     };
 
-    let stream = futures_util::stream::unfold((rx, AbortOnDrop(task), false), |(mut rx, guard, finished)| async move {
+    // The requester's stream ends with its own turn's terminal event; `sub` keeps it attached.
+    let stream = futures_util::stream::unfold((rx, AbortOnDrop(task), sub, false), |(mut rx, guard, sub, finished)| async move {
         if finished {
             return None;
         }
         let ev = rx.recv().await?;
         let terminal = matches!(ev, ChatEvent::Done { .. } | ChatEvent::Error { .. });
-        let name = match serde_json::to_value(&ev) {
-            Ok(v) => v["type"].as_str().unwrap_or("message").to_string(),
-            Err(_) => "message".to_string(),
-        };
-        let sse = Event::default().event(name).json_data(&ev).unwrap_or_else(|_| Event::default().data("{}"));
-        Some((Ok(sse), (rx, guard, terminal)))
+        Some((Ok(sse_event(&ev)), (rx, guard, sub, terminal)))
     });
     Sse::new(stream).keep_alive(KeepAlive::default())
+}
+
+#[derive(Deserialize)]
+struct WatchQuery {
+    session_id: String,
+    #[serde(default)]
+    client_id: String,
+    #[serde(default)]
+    kind: String,
+    /// Comma-separated capabilities, e.g. `device_fs`.
+    #[serde(default)]
+    caps: String,
+}
+
+/// `GET /api/v1/sessions/events?session_id=…[&client_id=…&kind=…&caps=device_fs]` — attach to a
+/// conversation without sending anything: you receive every event of every turn (started by
+/// any client) plus approval/device requests. Never ends on its own; the first event is
+/// `hello`. Fetch `/api/v1/history` first for what already happened.
+async fn v1_watch(
+    State(core): State<Arc<Core>>,
+    axum::extract::Query(q): axum::extract::Query<WatchQuery>,
+) -> axum::response::sse::Sse<impl futures_util::Stream<Item = Result<axum::response::sse::Event, std::convert::Infallible>>> {
+    use axum::response::sse::{Event, KeepAlive, Sse};
+
+    let client = normalized_client(Some(crate::bus::ClientInfo {
+        id: q.client_id,
+        kind: q.kind,
+        capabilities: q.caps.split(',').map(str::trim).filter(|c| !c.is_empty()).map(String::from).collect(),
+    }));
+    let (rx, sub) = core.bus().subscribe(&q.session_id, client);
+    let hello = Event::default()
+        .event("hello")
+        .json_data(serde_json::json!({ "type": "hello", "session_id": q.session_id, "attached": core.bus().attached(&q.session_id) }))
+        .unwrap_or_else(|_| Event::default().data("{}"));
+    let first = futures_util::stream::once(async move { Ok::<_, std::convert::Infallible>(hello) });
+    let rest = futures_util::stream::unfold((rx, sub), |(mut rx, sub)| async move {
+        let ev = rx.recv().await?;
+        Some((Ok(sse_event(&ev)), (rx, sub)))
+    });
+    use futures_util::StreamExt;
+    Sse::new(first.chain(rest)).keep_alive(KeepAlive::default())
 }
 
 #[derive(Deserialize)]
