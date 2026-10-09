@@ -710,3 +710,7 @@ body {
 @media (max-width: 700px) {
   .loki-sidebar { position: fixed; z-index: 10; left: 0; top: 0; box-shadow: 4px 0 24px rgba(0,0,0,0.5); }
 }
+
+.loki-rule-row { display: flex; align-items: center; gap: 0.6rem; justify-content: space-between; }
+.loki-rule-row code { font-size: 0.75rem; color: #cfd2e6; word-break: break-all; }
+.loki-settings-field textarea { padding: 0.5rem 0.6rem; border-radius: 6px; border: 1px solid #33333d; background: #14151a; color: #e6e6ea; font: inherit; font-size: 0.85rem; }

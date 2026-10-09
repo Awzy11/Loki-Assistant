@@ -24,6 +24,8 @@ pub enum ChatEvent {
     /// The turn wants the user's approval for `tool(input)`. The client answers via
     /// `POST /api/v1/bridge/respond` with `{id, value: {allow: bool}}`.
     PermissionRequest { id: String, tool: String, input: Value },
+    /// A permission request was answered automatically by a saved always-allow rule.
+    PermissionAuto { tool: String, input: Value },
     /// The turn needs the client's machine to run a `device_*` tool. The client answers via
     /// `POST /api/v1/bridge/respond` with `{id, value: {content, is_error}}`.
     DeviceRequest { id: String, name: String, input: Value },

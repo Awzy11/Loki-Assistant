@@ -280,6 +280,8 @@ pub fn router(core: Arc<Core>, static_dir: Option<PathBuf>) -> Router {
         .route("/api/v1/ingest", post(v1_ingest))
         .route("/api/v1/history", get(v1_history))
         .route("/api/v1/sessions", get(v1_sessions))
+        .route("/api/v1/permissions/rules", get(rules_list).post(rules_add))
+        .route("/api/v1/permissions/rules/remove", post(rules_remove))
         .route_layer(middleware::from_fn(crate::auth::require_bearer_token))
         .with_state(core.clone());
 
@@ -434,4 +436,31 @@ async fn bridge_permission(State(core): State<Arc<Core>>, Json(req): Json<Bridge
 /// `GET /api/v1/sessions` — conversations for the session picker, newest first.
 async fn v1_sessions(State(core): State<Arc<Core>>) -> Json<serde_json::Value> {
     Json(serde_json::json!({ "sessions": core.list_sessions().await }))
+}
+
+/// `GET /api/v1/permissions/rules` — the server-side "always allow" rules shared by all clients.
+async fn rules_list(State(core): State<Arc<Core>>) -> Json<serde_json::Value> {
+    Json(serde_json::json!({ "rules": core.bridge().rules().list() }))
+}
+
+#[derive(Deserialize)]
+struct RuleAddRequest {
+    tool: String,
+    #[serde(default)]
+    input: serde_json::Value,
+}
+
+/// `POST /api/v1/permissions/rules` — "Yes, always" for exactly this call (see
+/// `permission_rules::rule_key` for how specific a rule is). 400 for never-always tools.
+async fn rules_add(State(core): State<Arc<Core>>, Json(req): Json<RuleAddRequest>) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    core.bridge().rules().add(&req.tool, &req.input).map(|rule| Json(serde_json::json!({ "rule": rule }))).map_err(|e| (StatusCode::BAD_REQUEST, e))
+}
+
+#[derive(Deserialize)]
+struct RuleRemoveRequest {
+    rule: String,
+}
+
+async fn rules_remove(State(core): State<Arc<Core>>, Json(req): Json<RuleRemoveRequest>) -> StatusCode {
+    if core.bridge().rules().remove(&req.rule) { StatusCode::OK } else { StatusCode::NOT_FOUND }
 }

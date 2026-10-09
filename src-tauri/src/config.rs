@@ -83,6 +83,17 @@ pub struct ClaudeConfig {
     /// Where that helper reaches `loki-server` (the helper runs on the same machine).
     #[serde(default = "default_bridge_url")]
     pub bridge_url: String,
+    /// Extra tool-allowlist entries (e.g. `"mcp__zotero__*"`) appended to the built-in Tier 0/1
+    /// list in `claude.rs`, so widening what Loki's Claude may do without asking is a config
+    /// edit on this server rather than a rebuild. Everything not allowed still reaches the
+    /// user as an approval prompt when the bridge is configured.
+    #[serde(default)]
+    pub extra_allowed_tools: Vec<String>,
+    /// Let Claude use its built-in Bash/Read/Write/Edit/Glob/Grep **on this server** (not the
+    /// desktop; that's `device_*`). They are never auto-allowed: each call asks for approval
+    /// in the UI. Requires the bridge. Off by default.
+    #[serde(default)]
+    pub server_tools_with_approval: bool,
 }
 
 impl Default for ClaudeConfig {
@@ -93,6 +104,8 @@ impl Default for ClaudeConfig {
             routine_working_dir: None,
             bridge_binary: None,
             bridge_url: default_bridge_url(),
+            extra_allowed_tools: Vec::new(),
+            server_tools_with_approval: false,
         }
     }
 }

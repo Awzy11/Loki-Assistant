@@ -44,6 +44,7 @@ export type StreamEvent =
   | { type: "tool_result"; id: string; content: string; is_error: boolean }
   | { type: "status"; message: string }
   | { type: "permission_request"; id: string; tool: string; input: unknown }
+  | { type: "permission_auto"; tool: string; input: unknown }
   | { type: "device_request"; id: string; name: string; input: unknown }
   | { type: "usage"; info: UsageInfo }
   | {
@@ -338,6 +339,10 @@ export type ClaudeConfig = {
   binary_path: string;
   timeout_secs: number;
   routine_working_dir: string | null;
+  bridge_binary?: string | null;
+  bridge_url?: string;
+  extra_allowed_tools?: string[];
+  server_tools_with_approval?: boolean;
 };
 
 export async function getClaudeConfig(): Promise<ClaudeConfig> {
@@ -381,57 +386,34 @@ export async function runDeviceTool(name: string, input: unknown): Promise<{ con
   }
 }
 
-// ---- "Always allow" rules for approval prompts (client-side policy; the server still asks) ----
+// ---- "Always allow" rules: stored on the server, shared by every client/device ----
 
-const ALWAYS_KEY = "loki_always_allow";
-
-/** Tools whose approval can never be made permanent. */
-const NEVER_ALWAYS = new Set(["delete_file", "mcp__obsidian__obsidian_delete_file"]);
-
+/** Mirrors `permission_rules::can_always` — hides the button for actions that always ask. The
+ * server is authoritative and rejects these anyway. */
 export function canAlwaysAllow(tool: string): boolean {
-  return !NEVER_ALWAYS.has(tool) && !/delete/i.test(tool);
+  return !/delete|merge|push|publish|send|trash|spam|remove|drop/i.test(tool);
 }
 
-/** Rule key: the tool name, plus the command's first word for shell commands so "always
- * allow `git`" doesn't also allow `rm`. */
-export function ruleKey(tool: string, input: unknown): string {
-  if (tool === "device_run_command" || tool === "Bash") {
-    const cmd = String((input as { command?: unknown })?.command ?? "").trim();
-    return `${tool}:${cmd.split(/\s+/)[0] ?? ""}`;
-  }
-  return tool;
+export async function addPermissionRule(tool: string, input: unknown): Promise<void> {
+  const res = await fetch("/api/v1/permissions/rules", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...authHeaderIfPresent() },
+    body: JSON.stringify({ tool, input }),
+  });
+  if (!res.ok) throw new Error(await res.text());
 }
 
-function loadRules(): string[] {
-  try {
-    const parsed = JSON.parse(localStorage.getItem(ALWAYS_KEY) ?? "[]");
-    return Array.isArray(parsed) ? parsed.filter((x) => typeof x === "string") : [];
-  } catch {
-    return [];
-  }
+export async function listPermissionRules(): Promise<string[]> {
+  const res = await fetch("/api/v1/permissions/rules", { headers: authHeaderIfPresent() });
+  if (!res.ok) throw new Error(await res.text());
+  return (await res.json()).rules;
 }
 
-export function isAlwaysAllowed(tool: string, input: unknown): boolean {
-  return canAlwaysAllow(tool) && loadRules().includes(ruleKey(tool, input));
-}
-
-export function addAlwaysAllow(tool: string, input: unknown) {
-  if (!canAlwaysAllow(tool)) return;
-  try {
-    localStorage.setItem(ALWAYS_KEY, JSON.stringify([...new Set([...loadRules(), ruleKey(tool, input)])]));
-  } catch {
-    // Best-effort: without storage the prompt simply appears again next time.
-  }
-}
-
-export function listAlwaysAllowRules(): string[] {
-  return loadRules();
-}
-
-export function removeAlwaysAllow(rule: string) {
-  try {
-    localStorage.setItem(ALWAYS_KEY, JSON.stringify(loadRules().filter((r) => r !== rule)));
-  } catch {
-    // Best-effort.
-  }
+export async function removePermissionRule(rule: string): Promise<void> {
+  const res = await fetch("/api/v1/permissions/rules/remove", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...authHeaderIfPresent() },
+    body: JSON.stringify({ rule }),
+  });
+  if (!res.ok && res.status !== 404) throw new Error(await res.text());
 }

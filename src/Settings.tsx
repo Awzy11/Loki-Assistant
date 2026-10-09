@@ -3,6 +3,8 @@ import {
   getClaudeConfig,
   getLlmConfig,
   getStoredApiToken,
+  listPermissionRules,
+  removePermissionRule,
   saveClaudeConfig,
   saveLlmConfig,
   setStoredApiToken,
@@ -218,10 +220,66 @@ function ClaudeConfigForm() {
           onChange={(e) => setConfig((c) => ({ ...c, timeout_secs: Number(e.currentTarget.value) }))}
         />
       </label>
+      <label className="loki-settings-field">
+        Approval bridge binary <span className="loki-settings-hint">(loki-bridge-mcp path; enables approval prompts + device tools for Claude turns)</span>
+        <input
+          value={config.bridge_binary ?? ""}
+          onChange={(e) => setConfig((c) => ({ ...c, bridge_binary: e.currentTarget.value || null }))}
+          placeholder="/home/user/Desktop/Loki/src-tauri/target/release/loki-bridge-mcp"
+        />
+      </label>
+      <label className="loki-settings-field">
+        Extra tools Claude may use without asking <span className="loki-settings-hint">(one per line, e.g. mcp__zotero__*)</span>
+        <textarea
+          rows={3}
+          value={(config.extra_allowed_tools ?? []).join("\n")}
+          onChange={(e) =>
+            setConfig((c) => ({ ...c, extra_allowed_tools: e.currentTarget.value.split("\n").map((l) => l.trim()).filter(Boolean) }))
+          }
+        />
+      </label>
+      <label className="loki-settings-field">
+        <span>
+          <input
+            type="checkbox"
+            checked={config.server_tools_with_approval ?? false}
+            onChange={(e) => setConfig((c) => ({ ...c, server_tools_with_approval: e.currentTarget.checked }))}
+          />{" "}
+          Let Claude use Bash / file tools on this server <span className="loki-settings-hint">(every call asks for approval)</span>
+        </span>
+      </label>
       <button type="button" onClick={save}>
         Save Claude subprocess config
       </button>
       {status && <div className="loki-settings-status">{status}</div>}
+    </div>
+  );
+}
+
+function PermissionRulesSettings() {
+  const [rules, setRules] = useState<string[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const refresh = () => listPermissionRules().then(setRules).catch((e) => setError(String(e)));
+  useEffect(() => {
+    refresh();
+  }, []);
+  return (
+    <div className="loki-settings-section">
+      <h2>Always-allowed actions</h2>
+      <p className="loki-settings-note">
+        Saved on the server, so they apply on every device. Each is as narrow as the action you approved
+        (the exact command, the file, the website). Deletes and other outward-facing actions always ask.
+      </p>
+      {error && <div className="loki-settings-status">{error}</div>}
+      {rules && rules.length === 0 && <div className="loki-settings-status">None saved.</div>}
+      {rules?.map((rule) => (
+        <div key={rule} className="loki-rule-row">
+          <code>{rule}</code>
+          <button type="button" onClick={() => removePermissionRule(rule).then(refresh).catch((e) => setError(String(e)))}>
+            Revoke
+          </button>
+        </div>
+      ))}
     </div>
   );
 }
@@ -238,6 +296,7 @@ export default function Settings() {
       <BackendForm section="llm" label="Chat model" />
       <BackendForm section="embedding" label="Embedding model" />
       <ClaudeConfigForm />
+      <PermissionRulesSettings />
     </div>
   );
 }

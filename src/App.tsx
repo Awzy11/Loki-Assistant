@@ -14,8 +14,7 @@ import {
   switchSession,
   respondBridge,
   runDeviceTool,
-  isAlwaysAllowed,
-  addAlwaysAllow,
+  addPermissionRule,
   type Block,
   type SessionSummary,
   type StreamEvent,
@@ -254,7 +253,7 @@ function App() {
   function answerPermission(id: string, allow: boolean, always: boolean) {
     const block = liveRef.current.find((b) => b.kind === "permission" && b.id === id);
     if (!block || block.kind !== "permission") return;
-    if (allow && always) addAlwaysAllow(block.tool, block.input);
+    if (allow && always) addPermissionRule(block.tool, block.input).catch((e) => setError(String(e)));
     setLiveBlocks(
       liveRef.current.map((b) =>
         b.kind === "permission" && b.id === id ? { ...b, status: allow ? ("allowed" as const) : ("denied" as const) } : b,
@@ -311,15 +310,14 @@ function App() {
             runDeviceTool(ev.name, ev.input)
               .then((r) => respondBridge(ev.id, r))
               .catch((e) => setError(String(e)));
-          } else if (ev.type === "permission_request" && isAlwaysAllowed(ev.tool, ev.input)) {
+          } else if (ev.type === "permission_auto") {
+            // Answered on the server by a saved always-allow rule; show it happened.
             blocks = [
               ...blocks,
-              { kind: "permission", id: ev.id, tool: ev.tool, input: ev.input, status: "allowed", auto: true },
+              { kind: "permission", id: `auto-${blocks.length}`, tool: ev.tool, input: ev.input, status: "allowed", auto: true },
             ];
             setLiveBlocks(blocks);
-            respondBridge(ev.id, { allow: true }).catch((e) => setError(String(e)));
-          }
-          else if (ev.type === "done") {
+          } else if (ev.type === "done") {
             finished = true;
             const hasText = blocks.some((b) => b.kind === "text" && b.text.trim());
             const final = hasText ? blocks : [...blocks, { kind: "text" as const, text: ev.reply }];

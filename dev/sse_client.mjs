@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Test stand-in for the desktop app: streams one chat turn, prints every event, and answers
-// bridge requests. Usage: sse_client.mjs <base-url> <token> "<message>" [--allow|--deny]
+// bridge requests. Usage: sse_client.mjs <base-url> <token> "<message>" [--allow|--deny|--always]
 //   device_read_file / device_list_dir are served from the real filesystem.
 import fs from "node:fs";
 import os from "node:os";
@@ -22,7 +22,10 @@ for (;;) {
     const ev = JSON.parse(data);
     if (ev.type !== "text_delta" && ev.type !== "usage") console.log(JSON.stringify(ev).slice(0, 300));
     if (ev.type === "text_delta") process.stdout.write(ev.text);
-    if (ev.type === "permission_request") await respond(ev.id, { allow: mode === "--allow" });
+    if (ev.type === "permission_request") {
+      if (mode === "--always") await fetch(`${base}/api/v1/permissions/rules`, { method: "POST", headers: H, body: JSON.stringify({ tool: ev.tool, input: ev.input }) });
+      await respond(ev.id, { allow: mode !== "--deny" });
+    }
     if (ev.type === "device_request") {
       let content, is_error = false;
       try {

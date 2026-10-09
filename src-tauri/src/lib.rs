@@ -13,6 +13,7 @@ pub mod knowledge;
 pub mod local_context;
 pub mod mcp_server;
 pub mod obsidian;
+pub mod permission_rules;
 pub mod permissions;
 pub mod providers;
 pub mod router;

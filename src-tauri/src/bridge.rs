@@ -11,6 +11,7 @@
 //! never "allowed".
 
 use crate::events::{ChatEvent, EventSink};
+use crate::permission_rules::PermissionRules;
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -47,11 +48,17 @@ pub enum BridgeError {
     Cancelled,
 }
 
-#[derive(Default)]
 pub struct Bridge {
+    rules: Arc<PermissionRules>,
     next_id: AtomicU64,
     pending: Mutex<HashMap<String, oneshot::Sender<Value>>>,
     sinks: Mutex<HashMap<String, EventSink>>,
+}
+
+impl Default for Bridge {
+    fn default() -> Self {
+        Self::new(Arc::new(PermissionRules::in_memory()))
+    }
 }
 
 /// Unregisters a session's sink when the streaming turn ends (or is cancelled).
@@ -79,6 +86,14 @@ impl Drop for PendingGuard<'_> {
 }
 
 impl Bridge {
+    pub fn new(rules: Arc<PermissionRules>) -> Self {
+        Self { rules, next_id: AtomicU64::new(0), pending: Mutex::new(HashMap::new()), sinks: Mutex::new(HashMap::new()) }
+    }
+
+    pub fn rules(&self) -> &Arc<PermissionRules> {
+        &self.rules
+    }
+
     pub fn register_sink(self: &Arc<Self>, session_id: &str, sink: EventSink) -> SinkGuard {
         self.sinks.lock().unwrap().insert(session_id.to_string(), sink);
         SinkGuard { bridge: self.clone(), session_id: session_id.to_string() }
@@ -116,6 +131,13 @@ impl Bridge {
 
     /// Asks the user to approve `tool` with `input`. Any failure is a denial.
     pub async fn request_permission(&self, session_id: &str, tool: &str, input: &Value) -> bool {
+        if self.rules.is_allowed(tool, input) {
+            // Saved "always allow" rule: no prompt, but show the user it happened.
+            if let Some(sink) = self.sinks.lock().unwrap().get(session_id) {
+                let _ = sink.send(ChatEvent::PermissionAuto { tool: tool.to_string(), input: input.clone() });
+            }
+            return true;
+        }
         let tool_owned = tool.to_string();
         let input_owned = input.clone();
         let answer = self
@@ -199,6 +221,20 @@ mod tests {
         let ChatEvent::PermissionRequest { id, .. } = rx.recv().await.unwrap() else { panic!() };
         bridge.respond(&id, json!({"allow": false}));
         assert!(!t.await.unwrap());
+    }
+
+    #[tokio::test]
+    async fn saved_rule_auto_allows_without_prompting() {
+        let (bridge, _g, mut rx) = setup();
+        bridge.rules().add("Bash", &json!({"command": "ls"})).unwrap();
+        assert!(bridge.request_permission("s", "Bash", &json!({"command": "ls"})).await);
+        assert!(matches!(rx.recv().await.unwrap(), ChatEvent::PermissionAuto { .. }));
+        // A different command still prompts (and with no one answering, times out denied only
+        // after the long timeout — so just assert a request event is emitted).
+        let b = bridge.clone();
+        let t = tokio::spawn(async move { b.request_permission("s", "Bash", &json!({"command": "rm -rf /"})).await });
+        assert!(matches!(rx.recv().await.unwrap(), ChatEvent::PermissionRequest { .. }));
+        t.abort();
     }
 
     #[tokio::test]

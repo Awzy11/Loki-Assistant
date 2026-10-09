@@ -47,6 +47,17 @@ if [ "${1:-}" = "--client" ]; then shift; node $ROOT/dev/sse_client.mjs http://1
 if [ "${1:-}" = "--serve" ]; then echo "UI: http://127.0.0.1:8499  user=user password=$PW"; sleep ${2:-1800}; exit 0; fi
 SID=${SID:-e2e}
 chat() { curl -s -X POST localhost:8499/api/v1/chat -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' -d "{\"session_id\":\"$SID\",\"message\":\"$1\"}"; echo; }
+if [ "${1:-}" = "--rules" ]; then
+  C() { node $ROOT/dev/sse_client.mjs http://127.0.0.1:8499 "$TOKEN" "Use the WebFetch tool on https://example.com and give the page title in 3 words." $1 2>&1 | grep -E '"type":"(permission_request|permission_auto|error)"' | cut -c1-140; }
+  echo "run 1 (approve with 'always'):"; C --always
+  echo "rules on server:"; curl -s localhost:8499/api/v1/permissions/rules -H "Authorization: Bearer $TOKEN"; echo
+  echo "run 2 (expect permission_auto, no request):"; C --deny
+  echo "revoke + run 3 (expect a request again):"
+  curl -s -X POST localhost:8499/api/v1/permissions/rules/remove -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' -d '{"rule":"WebFetch:example.com"}' -o /dev/null -w "   remove -> %{http_code}\n"
+  C --deny
+  echo "delete can't be always:"; curl -s -X POST localhost:8499/api/v1/permissions/rules -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' -d '{"tool":"delete_file","input":{}}' -w "   -> %{http_code}\n"
+  exit 0
+fi
 if [ "${1:-}" = "--sessions" ]; then
   SID=sess-e2e; short() { python3 -c 'import sys,json;d=json.loads(sys.stdin.read());print("   via=%s reply=%s"%(d["via"],d["reply"]))'; }
   echo "1) normal turn -> claude";                 chat "hello one" | short

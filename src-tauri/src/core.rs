@@ -256,7 +256,10 @@ impl Core {
             local_context,
             fallbacks,
             claude_cooldown: Cooldown::default(),
-            bridge: Arc::new(Bridge::default()),
+            bridge: Arc::new(Bridge::new(Arc::new(match dirs::data_dir() {
+                Some(d) => crate::permission_rules::PermissionRules::load(d.join("loki").join("always_allow.json")),
+                None => crate::permission_rules::PermissionRules::in_memory(),
+            }))),
         }
     }
 

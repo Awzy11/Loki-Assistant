@@ -158,6 +158,10 @@ const TIER01_ALLOWED_TOOLS: &[&str] = &[
     "mcp__youtube-transcript__get_timed_transcript",
     "mcp__youtube-transcript__get_video_info",
     "mcp__fetch__fetch",
+    // Odin (Exercise A / School country studies) and OSINT (subsea cables, IXPs, ASNs, satellites,
+    // outages) — keyless, read-only lookups.
+    "mcp__odin__*",
+    "mcp__osint__*",
 ];
 
 /// MCP server name `loki-bridge-mcp` is registered under for a turn.
@@ -172,6 +176,12 @@ Code's built-in file or shell tools. To act on the owner's computer use the devi
 device_list_dir, device_write_file, device_edit_file, device_run_command. Reads run immediately; writes, edits and \
 commands each ask the owner to approve in the Loki UI, so say briefly what you are about to do. The vault is reached \
 through the Obsidian tools as usual.";
+
+const BRIDGE_SYSTEM_PROMPT_SERVER_TOOLS: &str = "You are running inside Loki, the owner's personal agent app, on the Loki server (a Raspberry \
+Pi). Your built-in Bash, Read, Write, Edit, Glob and Grep act on THAT server, and every call asks the owner to approve in \
+the Loki UI, so say briefly what you are about to do and keep calls few. To act on the owner's own computer use the \
+device_* tools instead: device_read_file, device_list_dir, device_write_file, device_edit_file, device_run_command \
+(reads run immediately; writes, edits and commands ask him). The vault is reached through the Obsidian tools as usual.";
 
 /// Identifies the Loki session a Claude turn belongs to, for the bridge helper.
 pub struct BridgeSession<'a> {
@@ -323,6 +333,13 @@ impl ClaudeClient {
         args.push("--permission-mode".to_string());
         args.push("acceptEdits".to_string());
         let mut allowed: Vec<String> = TIER01_ALLOWED_TOOLS.iter().map(|t| t.to_string()).collect();
+        allowed.extend(self.config.extra_allowed_tools.iter().cloned());
+        // Loki owns this process's permissions: don't inherit allow/deny rules from the host's
+        // interactive `~/.claude/settings.json` (e.g. an auto-allowed Bash or delete tool,
+        // which would silently bypass the approval gate). MCP servers, CLAUDE.md and the
+        // project's own settings still load.
+        args.push("--setting-sources".to_string());
+        args.push("project,local".to_string());
 
         // Bridge: approvals + device tools through `loki-bridge-mcp`, only when configured and
         // this turn has a client to ask (a streaming turn).
@@ -339,10 +356,13 @@ impl ClaudeClient {
             // pre-allowed here without bypassing the gate. The CLI's own file/shell tools would
             // act on the server's disk, not the owner's computer, so they are removed outright.
             allowed.extend(crate::bridge::DEVICE_TOOLS.iter().map(|t| format!("mcp__{BRIDGE_SERVER}__{t}")));
-            args.push("--disallowedTools".to_string());
-            args.push(DISALLOWED_BUILTINS.join(" "));
+            let server_tools = self.config.server_tools_with_approval;
+            if !server_tools {
+                args.push("--disallowedTools".to_string());
+                args.push(DISALLOWED_BUILTINS.join(" "));
+            }
             args.push("--append-system-prompt".to_string());
-            args.push(BRIDGE_SYSTEM_PROMPT.to_string());
+            args.push(if server_tools { BRIDGE_SYSTEM_PROMPT_SERVER_TOOLS } else { BRIDGE_SYSTEM_PROMPT }.to_string());
         }
         args.push("--allowedTools".to_string());
         args.push(allowed.join(" "));
