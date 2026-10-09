@@ -15,6 +15,13 @@
 //! engine answered in between, the history was rewritten, the tool set changed) it starts a
 //! fresh session and replays — correctness never depends on the session's memory.
 //!
+//! **A CLI quirk this depends on.** By default the CLI sends first-party requests in an
+//! experimental wire format whose only cache breakpoint is a trailing system-role message that
+//! is re-rendered differently on the next request, so a resumed session's history was
+//! re-written to the cache on every call (found by capturing the real requests with a
+//! TLS-intercepting proxy). `CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS=1` restores incremental
+//! caching: a follow-up turn writes tens of tokens instead of the whole transcript.
+//!
 //! **Tool calls.** The CLI can't take Loki's tool schemas natively, so tools are described in
 //! the system prompt and the model replies either with plain prose (streamed live) or with a
 //! `<<TOOL_CALLS>>` line followed by a JSON array. Invalid output gets one repair retry.
@@ -118,6 +125,12 @@ impl ClaudeCliProvider {
         if let Some(m) = &self.model {
             cmd.args(["--model", m]);
         }
+        // The CLI's newer experimental wire format re-renders earlier messages between
+        // requests (a trailing system-role message carries the only cache breakpoint and is
+        // re-rendered as a plain string on the next call), so a resumed session's history never
+        // hits the prompt cache. Without the experimental betas the conversation caches
+        // incrementally — verified by capturing the real requests (see the module docs).
+        cmd.env("CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS", "1");
         cmd.current_dir(&self.cwd).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).kill_on_drop(true);
         let mut child = cmd.spawn().map_err(|e| anyhow::anyhow!("couldn't run '{}': {e}", self.binary))?;
 
