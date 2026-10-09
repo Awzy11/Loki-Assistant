@@ -103,6 +103,13 @@ pub struct Config {
     /// `config.example.toml`.
     #[serde(default)]
     pub embedding: Option<LlmBackend>,
+    /// Ordered backup chat models, tried after `llm` fails (quota, 429, unreachable). Written
+    /// as repeated `[[fallbacks]]` tables in config.toml. Hand-edited bootstrap path only: an
+    /// `api_key` here is plaintext like the other bootstrap keys (the Settings UI's encrypted
+    /// secrets file covers `[llm]`/`[embedding]` only). Turns flagged local-only skip any
+    /// cloud entry — see `Core::send_message_in_session_with_images`.
+    #[serde(default)]
+    pub fallbacks: Vec<LlmBackend>,
     pub obsidian: ObsidianConfig,
     /// Optional — an existing config.toml with no [claude] section still loads fine and
     /// falls back to `claude` on PATH with a 120s timeout.

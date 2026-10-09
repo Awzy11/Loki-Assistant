@@ -12,6 +12,7 @@ pub mod mcp_server;
 pub mod obsidian;
 pub mod permissions;
 pub mod providers;
+pub mod router;
 pub mod secrets;
 pub mod server;
 

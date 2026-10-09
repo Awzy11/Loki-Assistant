@@ -1,0 +1,32 @@
+#!/usr/bin/env python3
+"""OpenAI-compatible stand-in for failover tests. Stdlib only.
+
+- Classifier requests (system prompt mentions "privacy gate") -> "CLOUD".
+- model == "bad" and the request carries `tools` -> HTTP 429 (simulates quota exhaustion).
+- Everything else -> "<model> answered".
+- /v1/embeddings -> a fixed 8-dim vector.
+Usage: fake_llm_server.py [port]
+"""
+import json, sys
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+class H(BaseHTTPRequestHandler):
+    def log_message(self, *a): pass
+    def _send(self, code, obj):
+        b = json.dumps(obj).encode()
+        self.send_response(code); self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(b))); self.end_headers(); self.wfile.write(b)
+    def do_POST(self):
+        body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))) or b"{}")
+        if self.path.endswith("/embeddings"):
+            return self._send(200, {"data": [{"embedding": [0.1] * 8, "index": 0}]})
+        msgs = body.get("messages", [])
+        if any("privacy gate" in (m.get("content") or "") for m in msgs if m.get("role") == "system"):
+            text = "CLOUD"
+        elif body.get("model") == "bad" and body.get("tools"):
+            return self._send(429, {"error": {"message": "quota exceeded"}})
+        else:
+            text = f"{body.get('model')} answered"
+        self._send(200, {"choices": [{"index": 0, "finish_reason": "stop", "message": {"role": "assistant", "content": text}}]})
+
+ThreadingHTTPServer(("127.0.0.1", int(sys.argv[1]) if len(sys.argv) > 1 else 9101), H).serve_forever()

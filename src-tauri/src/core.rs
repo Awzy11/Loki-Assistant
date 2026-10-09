@@ -7,6 +7,7 @@ use crate::conversation_log;
 use crate::knowledge::{IngestDoc, KnowledgeStore, QueryFilter, SearchResult, SqliteKnowledgeStore};
 use crate::obsidian::ObsidianClient;
 use crate::providers::{LlmProvider, Message};
+use crate::router::{self, Cooldown};
 use rand::Rng;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex as StdMutex};
@@ -45,6 +46,12 @@ struct SessionState {
     /// everything that happened in it (patching it in after the fact isn't worth the
     /// complexity for a label).
     routine_name: Option<String>,
+    /// How many entries of `history` Claude's own CLI session has already seen (everything
+    /// before this index). Anything at or past it — turns answered by other backends, or the
+    /// whole transcript after a restart that lost the CLI session — is sent to Claude as a
+    /// handoff block (`router::build_catchup`) on its next turn, so switching backends never
+    /// needs a manual context transfer.
+    claude_synced: usize,
 }
 
 /// Shared application logic, transport-agnostic. Tauri's IPC commands, the web server, and
@@ -73,6 +80,18 @@ pub struct Core {
     /// `local_context::build`'s doc comment for what this is and why it exists. Computed once
     /// at startup, same "restart to pick up a change" convention as the rest of `Config`.
     local_context: String,
+    /// Ordered backup chat models after `llm` — see `Config::fallbacks`.
+    fallbacks: Vec<Arc<dyn LlmProvider>>,
+    /// Set when Claude Code reports a usage limit/overload; skips Claude until it expires.
+    claude_cooldown: Cooldown,
+}
+
+/// How long to stop trying Claude after it reports a limit. The CLI's own reset time is
+/// prose we don't parse; retrying every 15 minutes costs one cheap failed spawn at worst.
+/// `LOKI_CLAUDE_COOLDOWN_SECS` overrides it (used by `dev/e2e_failover.sh`).
+fn claude_cooldown_duration() -> std::time::Duration {
+    let secs = std::env::var("LOKI_CLAUDE_COOLDOWN_SECS").ok().and_then(|v| v.parse().ok()).unwrap_or(15 * 60);
+    std::time::Duration::from_secs(secs)
 }
 
 /// Clears a session's busy flag on drop — including on early return via `?` or task
@@ -111,6 +130,9 @@ pub struct ChatTurn {
 pub struct SentTurn {
     pub reply: String,
     pub via: String,
+    /// Set when the turn was answered by a fallback, e.g. "Claude Code hit its usage limit —
+    /// answered by gemini. Retrying Claude in 14 min." For the UI to show beside the badge.
+    pub note: Option<String>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -179,6 +201,7 @@ impl Core {
                 .expect("couldn't open the knowledge store — see the error above"),
         );
         let obsidian = Arc::new(ObsidianClient::new(config.obsidian));
+        let fallbacks = config.fallbacks.iter().map(crate::providers::factory::build).collect();
         let routine_working_dir = config.claude.routine_working_dir.clone();
         let claude = ClaudeClient::new(config.claude);
         let local_context = crate::local_context::build(routine_working_dir.as_deref());
@@ -190,6 +213,8 @@ impl Core {
             tools: ToolRegistry::default_registry(),
             sessions: StdMutex::new(HashMap::new()),
             local_context,
+            fallbacks,
+            claude_cooldown: Cooldown::default(),
         }
     }
 
@@ -233,6 +258,7 @@ impl Core {
             force_local: false,
             conversation_log_path: Some(path),
             routine_name: None,
+            claude_synced: 0,
         });
     }
 
@@ -277,7 +303,7 @@ impl Core {
         images: Vec<String>,
     ) -> Result<SentTurn, SendMessageError> {
         self.ensure_session_seeded(session_id).await;
-        let (history, active_routine_session, force_local) = {
+        let (history, active_routine_session, force_local, claude_synced) = {
             let mut sessions = self.sessions.lock().unwrap();
             let state = sessions.entry(session_id.to_string()).or_insert_with(|| SessionState {
                 history: Vec::new(),
@@ -286,6 +312,7 @@ impl Core {
                 force_local: false,
                 conversation_log_path: None,
                 routine_name: None,
+                claude_synced: 0,
             });
             if state.busy {
                 return Err(SendMessageError::Busy);
@@ -296,9 +323,15 @@ impl Core {
             } else {
                 Message::user_with_images(message.clone(), images)
             });
-            (state.history.clone(), state.routine_claude_session.clone(), state.force_local)
+            (state.history.clone(), state.routine_claude_session.clone(), state.force_local, state.claude_synced)
         };
         let _release = SessionBusyGuard { sessions: &self.sessions, session_id: session_id.to_string() };
+
+        // Set when this turn must not reach a cloud model: the `/exit` override, or the
+        // pre-turn classifier flagging the message. Restricts the fallback chain below.
+        let mut local_only = force_local;
+        // Why Claude was skipped, if it was — becomes `SentTurn::note`.
+        let mut claude_skipped: Option<String> = None;
 
         if allow_routines {
             if message.trim().eq_ignore_ascii_case(ROUTINE_EXIT_COMMAND) {
@@ -310,7 +343,7 @@ impl Core {
                 } else {
                     "Switched back to Claude Code as the default for this conversation.".to_string()
                 };
-                return self.finish_toggle_turn(session_id, history, reply, now_local, &message).await.map(|reply| SentTurn { reply, via: "system".to_string() });
+                return self.finish_toggle_turn(session_id, history, reply, now_local, &message).await.map(|reply| SentTurn { reply, via: "system".to_string(), note: None });
             }
 
             // Default-to-Claude routing (2026-09-01 design decision): every turn is eligible
@@ -320,42 +353,83 @@ impl Core {
             // never whatever this session might otherwise be talking to — see
             // `content_classifier::should_stay_local`'s doc comment for why that has to be
             // the case for the check to mean anything.
-            if !force_local && !content_classifier::should_stay_local(self.llm.as_ref(), &message).await {
-                let (claude_session_id, is_new_session) = match active_routine_session {
-                    Some(id) => (id, false),
-                    None => (new_claude_session_uuid(), true),
-                };
-                let reply = self.claude.run_routine_turn(&claude_session_id, &message, is_new_session).await?;
-                // Purely a label for the vault conversation log's `routine:` frontmatter
-                // (`SessionState::routine_name`) — only checked on the turn that actually
-                // starts a fresh Claude session, and only affects that metadata, not routing:
-                // an unrecognized name still goes to Claude like any other clean turn above.
-                let routine_name_if_starting = if is_new_session {
-                    let trigger = message.trim().trim_start_matches('/').to_lowercase();
-                    self.claude
-                        .list_available_commands()
-                        .ok()
-                        .filter(|commands| commands.contains(&trigger))
-                        .map(|_| trigger)
-                } else {
-                    None
-                };
-                return self
-                    .finish_routine_turn(session_id, history, reply, Some(claude_session_id), routine_name_if_starting, &message)
-                    .await
-                    .map(|reply| SentTurn { reply, via: "claude".to_string() });
+            if !force_local {
+                local_only = content_classifier::should_stay_local(self.llm.as_ref(), &message).await;
             }
-            // Flagged local-only (or force_local) — fall through to the local path below.
-            // Deliberately leaves `active_routine_session`/`routine_claude_session` untouched:
-            // Claude's own session never sees this turn at all (that's the whole point), so a
-            // later clean turn can still `--resume` it right where it left off. The gap this
-            // leaves in Claude's own context is an accepted tradeoff, not an oversight — see
-            // `content_classifier`'s doc comment.
+            if !local_only {
+                if let Some(left) = self.claude_cooldown.remaining() {
+                    claude_skipped = Some(format!("Claude Code is out of usage right now (retrying in {} min)", left.as_secs() / 60 + 1));
+                } else {
+                    let (claude_session_id, is_new_session) = match active_routine_session {
+                        Some(id) => (id, false),
+                        None => (new_claude_session_uuid(), true),
+                    };
+                    // Handoff: send Claude whatever it hasn't seen — turns other backends
+                    // answered, or the whole transcript if its CLI session was lost. `history`
+                    // ends with the new user message, which is sent as-is, not in the digest.
+                    let seen = if is_new_session { 0 } else { claude_synced };
+                    let catchup = router::build_catchup(&history, seen, router::convo_len(&history).saturating_sub(1));
+                    let outgoing = match &catchup {
+                        Some(block) => format!("{block}{message}"),
+                        None => message.clone(),
+                    };
+                    match self.claude.run_routine_turn(&claude_session_id, &outgoing, is_new_session).await {
+                        Ok(reply) if !router::reply_is_limit_notice(&reply) => {
+                            // Purely a label for the vault conversation log's `routine:`
+                            // frontmatter (`SessionState::routine_name`) — only checked on the
+                            // turn that actually starts a fresh Claude session, and only
+                            // affects that metadata, not routing.
+                            let routine_name_if_starting = if is_new_session {
+                                let trigger = message.trim().trim_start_matches('/').to_lowercase();
+                                self.claude
+                                    .list_available_commands()
+                                    .ok()
+                                    .filter(|commands| commands.contains(&trigger))
+                                    .map(|_| trigger)
+                            } else {
+                                None
+                            };
+                            return self
+                                .finish_routine_turn(session_id, history, reply, Some(claude_session_id), routine_name_if_starting, &message)
+                                .await
+                                .map(|reply| SentTurn { reply, via: "claude".to_string(), note: None });
+                        }
+                        Ok(limit_notice) => {
+                            self.claude_cooldown.trip(claude_cooldown_duration());
+                            claude_skipped = Some(format!("Claude Code hit its usage limit ({})", limit_notice.trim()));
+                        }
+                        Err(e) if router::is_limit_error(&e.to_string()) => {
+                            self.claude_cooldown.trip(claude_cooldown_duration());
+                            claude_skipped = Some("Claude Code is unavailable (usage limit or overload)".to_string());
+                            eprintln!("[loki-debug] claude failed over: {e}");
+                        }
+                        Err(e) => return Err(e.into()),
+                    }
+                    // A new Claude session that failed before answering is simply discarded; the
+                    // next attempt starts another with a fresh handoff.
+                }
+            }
+            // Flagged local-only, forced local, or Claude unavailable — fall through to the
+            // provider chain below. Leaves `routine_claude_session` untouched: a later clean
+            // turn resumes it and gets the missed turns as a handoff block.
         }
 
+        // Provider chain: the configured `llm`, then `[[fallbacks]]` in order. Cloud fallbacks
+        // are excluded for local-only turns (the primary keeps its pre-existing behavior; its
+        // tool-level guard is in `agent::run_turn`).
+        let mut chain: Vec<Arc<dyn LlmProvider>> = vec![self.llm.clone()];
+        chain.extend(self.fallbacks.iter().filter(|p| !(local_only && p.is_cloud())).cloned());
+
         let ctx = ToolCtx { obsidian: &self.obsidian, knowledge: self.knowledge.clone(), claude: &self.claude };
-        let (updated_history, reply) =
-            agent::run_turn(self.llm.as_ref(), &self.tools, &ctx, session_id, history, &self.local_context).await?;
+        let outcome = router::first_success(&chain, |provider| {
+            let history = history.clone();
+            let ctx = &ctx;
+            let tools = &self.tools;
+            let local_context = &self.local_context;
+            async move { agent::run_turn(provider.as_ref(), tools, ctx, session_id, history, local_context).await }
+        })
+        .await?;
+        let (updated_history, reply) = outcome.value;
 
         {
             let mut sessions = self.sessions.lock().unwrap();
@@ -366,7 +440,10 @@ impl Core {
 
         self.log_conversation_turn(session_id, &message, &reply);
 
-        Ok(SentTurn { reply, via: self.llm.name().to_string() })
+        let mut notes: Vec<String> = claude_skipped.into_iter().collect();
+        notes.extend(outcome.skipped);
+        let note = (!notes.is_empty()).then(|| format!("{} — answered by {}.", notes.join("; "), outcome.provider));
+        Ok(SentTurn { reply, via: outcome.provider, note })
     }
 
     /// Shared tail for a turn relayed to Claude Code, whether starting a fresh session or
@@ -395,6 +472,8 @@ impl Core {
             if let Some(state) = sessions.get_mut(session_id) {
                 state.history = history;
                 state.routine_claude_session = new_routine_session;
+                // Claude has now seen everything in `history`, including this reply.
+                state.claude_synced = router::convo_len(&state.history);
                 if let Some(name) = routine_name_if_starting {
                     state.routine_name = Some(name);
                 }

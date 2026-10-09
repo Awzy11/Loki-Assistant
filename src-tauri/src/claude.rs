@@ -204,8 +204,11 @@ impl ClaudeClient {
             })?;
 
         if !output.status.success() {
+            // The CLI reports subscription-limit notices on stdout, not stderr — include both so
+            // `router::is_limit_error` can recognise them and fail over.
             let stderr = String::from_utf8_lossy(&output.stderr);
-            anyhow::bail!("claude CLI exited with {}: {}", output.status, stderr.trim());
+            let stdout = String::from_utf8_lossy(&output.stdout);
+            anyhow::bail!("claude CLI exited with {}: {} {}", output.status, stderr.trim(), stdout.trim());
         }
 
         let text = String::from_utf8_lossy(&output.stdout).trim().to_string();

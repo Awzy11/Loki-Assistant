@@ -95,6 +95,8 @@ struct V1ChatResponse {
     /// (e.g. `"ollama"`), or `"system"`. See `core::SentTurn`'s doc comment for why this is
     /// per-turn rather than folded into `in_routine_mode`.
     via: String,
+    /// Why a fallback answered, if one did — see `core::SentTurn::note`.
+    note: Option<String>,
 }
 
 /// Shared by `v1_chat` and the voice-note webhook — same underlying turn, different body
@@ -119,7 +121,7 @@ async fn chat_turn_with_images(
         .map(|turn| {
             let in_routine_mode = core.is_in_routine_mode(&session_id);
             let force_local = core.is_force_local(&session_id);
-            Json(V1ChatResponse { session_id, reply: turn.reply, in_routine_mode, force_local, via: turn.via })
+            Json(V1ChatResponse { session_id, reply: turn.reply, in_routine_mode, force_local, via: turn.via, note: turn.note })
         })
         .map_err(|e| {
             let status = match &e {

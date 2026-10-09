@@ -1,0 +1,47 @@
+#!/usr/bin/env bash
+# End-to-end check of Claude -> fallback failover and the context handoff, with no real
+# models, no real vault and no quota: fake LLM server + fake `claude` + mock Obsidian.
+# Usage: dev/e2e_failover.sh   (from the repo root; needs `cargo build --bin loki-server`)
+set -u
+ROOT=$(cd "$(dirname "$0")/.." && pwd)
+T=$(mktemp -d); trap 'kill $(jobs -p) 2>/dev/null; rm -rf "$T"' EXIT
+export XDG_CONFIG_HOME=$T/cfg XDG_DATA_HOME=$T/data FAKE_CLAUDE_LOG=$T/claude.log FAKE_CLAUDE_STATE=$T/state
+mkdir -p $XDG_CONFIG_HOME/loki $XDG_DATA_HOME $FAKE_CLAUDE_STATE $T/vault
+cp -r $ROOT/dev/dummy-vault/. $T/vault/
+cat > $XDG_CONFIG_HOME/loki/config.toml <<TOML
+[llm]
+vendor = "openai_compatible"
+base_url = "http://127.0.0.1:9101/v1"
+api_key = "x"
+model = "bad"
+[[fallbacks]]
+vendor = "openai_compatible"
+base_url = "http://127.0.0.1:9101/v1"
+api_key = "x"
+model = "good"
+[embedding]
+vendor = "openai_compatible"
+base_url = "http://127.0.0.1:9101/v1"
+api_key = "x"
+model = "emb"
+[obsidian]
+host = "127.0.0.1"
+port = 27124
+api_key = "t"
+[claude]
+binary_path = "$ROOT/dev/fake_claude.sh"
+routine_working_dir = "$T"
+TOML
+python3 $ROOT/dev/fake_llm_server.py 9101 & python3 $ROOT/dev/mock_obsidian_server.py --root $T/vault --port 27124 --token t >/dev/null 2>&1 &
+LOKI_CLAUDE_COOLDOWN_SECS=4 LOKI_PORT=8499 LOKI_BIND=127.0.0.1 $ROOT/src-tauri/target/debug/loki-server >$T/server.log 2>&1 &
+sleep 3; grep -q listening $T/server.log || { echo "server failed to start:"; cat $T/server.log; exit 1; }
+PW=$(grep password: $T/server.log | awk '{print $2}')
+TOKEN=$(curl -s -X POST localhost:8499/api/login -H 'Content-Type: application/json' -d "{\"username\":\"user\",\"password\":\"$PW\"}" | python3 -c 'import sys,json;print(json.load(sys.stdin)["token"])')
+chat() { curl -s -X POST localhost:8499/api/v1/chat -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' -d "{\"session_id\":\"e2e\",\"message\":\"$1\"}"; echo; }
+echo "1) Claude healthy:";           chat "first question"
+touch $FAKE_CLAUDE_STATE/limit
+echo "2) Claude at limit -> expect fallback 'good' with note:"; chat "second question"
+echo "3) Cooldown active (no new claude spawn):"; n=$(grep -c END-PROMPT $T/claude.log); chat "third question"; echo "claude spawns during turn 3: $(( $(grep -c END-PROMPT $T/claude.log) - n ))"
+rm $FAKE_CLAUDE_STATE/limit; sleep 5
+echo "4) Claude recovered -> expect via=claude, and its prompt carries the handoff:"; chat "fourth question"
+echo "--- last prompt sent to claude:"; awk '/---END-PROMPT---/{n++} END{}1' $T/claude.log | tail -12
