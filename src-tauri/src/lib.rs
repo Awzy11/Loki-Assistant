@@ -6,6 +6,7 @@ pub mod config_api;
 pub mod content_classifier;
 pub mod conversation_log;
 pub mod core;
+pub mod events;
 pub mod knowledge;
 pub mod local_context;
 pub mod mcp_server;

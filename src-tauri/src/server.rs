@@ -272,6 +272,7 @@ pub fn router(core: Arc<Core>, static_dir: Option<PathBuf>) -> Router {
         .route("/api/config/{section}", get(get_llm_config).post(save_llm_config))
         .route("/api/config/claude", get(get_claude_config).post(save_claude_config))
         .route("/api/v1/chat", post(v1_chat))
+        .route("/api/v1/chat/stream", post(v1_chat_stream))
         .route("/api/v1/query", post(v1_query))
         .route("/api/v1/ingest", post(v1_ingest))
         .route("/api/v1/history", get(v1_history))
@@ -317,4 +318,64 @@ pub fn router(core: Arc<Core>, static_dir: Option<PathBuf>) -> Router {
         }
         None => combined,
     }
+}
+
+
+/// Aborts the spawned turn when dropped. The SSE response stream owns one, so a client that
+/// disconnects (closes the tab, or presses Stop, which aborts its fetch) drops the stream,
+/// which aborts the turn: the Claude child is killed and the session's busy flag released.
+struct AbortOnDrop(tokio::task::JoinHandle<()>);
+impl Drop for AbortOnDrop {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
+}
+
+/// `POST /api/v1/chat/stream` — same request body as `/api/v1/chat`, but answers with a
+/// Server-Sent Events stream of `ChatEvent`s (event name = the event's `type`), ending with
+/// exactly one `done` or `error` event.
+async fn v1_chat_stream(
+    State(core): State<Arc<Core>>,
+    Json(req): Json<V1ChatRequest>,
+) -> axum::response::sse::Sse<impl futures_util::Stream<Item = Result<axum::response::sse::Event, std::convert::Infallible>>> {
+    use axum::response::sse::{Event, KeepAlive, Sse};
+    use crate::events::ChatEvent;
+
+    let session_id = req.session_id.clone().unwrap_or_else(|| core.new_session());
+    let (tx, rx) = tokio::sync::mpsc::unbounded_channel::<ChatEvent>();
+    let _ = tx.send(ChatEvent::Started { session_id: session_id.clone() });
+    let task = {
+        let core = core.clone();
+        let session_id = session_id.clone();
+        tokio::spawn(async move {
+            let result = core.send_message_streaming(&session_id, req.message, true, req.images, Some(tx.clone())).await;
+            let terminal = match result {
+                Ok(turn) => ChatEvent::Done {
+                    in_routine_mode: core.is_in_routine_mode(&session_id),
+                    force_local: core.is_force_local(&session_id),
+                    session_id,
+                    reply: turn.reply,
+                    via: turn.via,
+                    note: turn.note,
+                },
+                Err(e) => ChatEvent::Error { message: e.to_string() },
+            };
+            let _ = tx.send(terminal);
+        })
+    };
+
+    let stream = futures_util::stream::unfold((rx, AbortOnDrop(task), false), |(mut rx, guard, finished)| async move {
+        if finished {
+            return None;
+        }
+        let ev = rx.recv().await?;
+        let terminal = matches!(ev, ChatEvent::Done { .. } | ChatEvent::Error { .. });
+        let name = match serde_json::to_value(&ev) {
+            Ok(v) => v["type"].as_str().unwrap_or("message").to_string(),
+            Err(_) => "message".to_string(),
+        };
+        let sse = Event::default().event(name).json_data(&ev).unwrap_or_else(|_| Event::default().data("{}"));
+        Some((Ok(sse), (rx, guard, terminal)))
+    });
+    Sse::new(stream).keep_alive(KeepAlive::default())
 }

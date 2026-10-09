@@ -45,3 +45,6 @@ echo "3) Cooldown active (no new claude spawn):"; n=$(grep -c END-PROMPT $T/clau
 rm $FAKE_CLAUDE_STATE/limit; sleep 5
 echo "4) Claude recovered -> expect via=claude, and its prompt carries the handoff:"; chat "fourth question"
 echo "--- last prompt sent to claude:"; awk '/---END-PROMPT---/{n++} END{}1' $T/claude.log | tail -12
+
+echo "5) SSE stream with a tool call:"
+curl -sN -X POST localhost:8499/api/v1/chat/stream -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' -d '{"session_id":"e2e","message":"please use a tool"}'

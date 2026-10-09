@@ -33,6 +33,23 @@ pub trait LlmProvider: Send + Sync {
     /// Short identifier for logging/debugging (e.g. "ollama", "anthropic").
     fn name(&self) -> &str;
 
+    /// Like `chat`, but calls `on_delta` with text as it is generated. The default has no
+    /// token streaming: it calls `chat` and delivers the finished text in one piece (only for
+    /// a plain reply — narration that accompanies tool calls is delivered too, it is part of
+    /// the turn). Providers with a streaming wire format override this.
+    async fn chat_stream(
+        &self,
+        messages: &[Message],
+        tools: &[ToolDef],
+        on_delta: &mut (dyn for<'s> FnMut(&'s str) + Send),
+    ) -> anyhow::Result<Message> {
+        let reply = self.chat(messages, tools).await?;
+        if !reply.content.is_empty() {
+            on_delta(&reply.content);
+        }
+        Ok(reply)
+    }
+
     /// A cheaper/faster variant of `chat` for low-stakes, classification-shaped calls (today:
     /// auto-tagging in `knowledge::tags`) where deep reasoning isn't worth the latency.
     /// Default just delegates to `chat` — providers with no equivalent lever (OpenAI-compatible,

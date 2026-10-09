@@ -1,6 +1,10 @@
 use crate::config::ClaudeConfig;
+use crate::events::{emit, ChatEvent, EventSink};
+use serde_json::Value;
 use std::collections::HashSet;
+use std::process::Stdio;
 use std::time::Duration;
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, BufReader};
 use tokio::process::Command;
 use tokio::time::timeout;
 
@@ -269,6 +273,7 @@ impl ClaudeClient {
         claude_session_id: &str,
         message: &str,
         is_new_session: bool,
+        sink: Option<&EventSink>,
     ) -> anyhow::Result<String> {
         let working_dir = self.config.routine_working_dir.as_deref().ok_or_else(|| {
             anyhow::anyhow!(
@@ -279,7 +284,16 @@ impl ClaudeClient {
             )
         })?;
 
-        let mut args = vec!["-p".to_string(), message.to_string(), "--output-format".to_string(), "text".to_string()];
+        // stream-json + --verbose + --include-partial-messages: one JSON object per line —
+        // text deltas, tool_use / tool_result blocks, rate-limit info, and a final `result`.
+        let mut args = vec![
+            "-p".to_string(),
+            message.to_string(),
+            "--output-format".to_string(),
+            "stream-json".to_string(),
+            "--verbose".to_string(),
+            "--include-partial-messages".to_string(),
+        ];
         if is_new_session {
             args.push("--session-id".to_string());
         } else {
@@ -291,6 +305,194 @@ impl ClaudeClient {
         args.push("--allowedTools".to_string());
         args.push(TIER01_ALLOWED_TOOLS.join(" "));
 
-        self.spawn_and_capture(&args, Some(working_dir)).await
+        let mut cmd = Command::new(&self.config.binary_path);
+        cmd.args(&args)
+            .current_dir(working_dir)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            // Dropping this future (client disconnected / Stop pressed) must not leave a
+            // Claude process running tool calls in the background.
+            .kill_on_drop(true);
+        let mut child = cmd.spawn().map_err(|e| {
+            anyhow::anyhow!(
+                "couldn't run '{}': {e}. Is Claude Code installed and on PATH \
+                 (or is claude.binary_path in config.toml pointing at the right binary)?",
+                self.config.binary_path
+            )
+        })?;
+        let stdout = child.stdout.take().expect("piped");
+        let mut stderr = child.stderr.take().expect("piped");
+        let stderr_task = tokio::spawn(async move {
+            let mut buf = String::new();
+            let _ = stderr.read_to_string(&mut buf).await;
+            buf
+        });
+
+        // `timeout_secs` is an *idle* timeout here: a long tool-using turn that keeps
+        // producing events is fine, a silent hang is not.
+        let idle = Duration::from_secs(self.config.timeout_secs);
+        let mut lines = BufReader::new(stdout).lines();
+        let mut state = StreamState::default();
+        loop {
+            match timeout(idle, lines.next_line()).await {
+                Err(_) => anyhow::bail!("claude CLI timed out after {}s of silence", self.config.timeout_secs),
+                Ok(Err(e)) => anyhow::bail!("reading claude output failed: {e}"),
+                Ok(Ok(None)) => break,
+                Ok(Ok(Some(line))) => state.handle_line(&line, sink),
+            }
+        }
+        let status = child.wait().await?;
+        let stderr_text = stderr_task.await.unwrap_or_default();
+        state.finish(status.success(), &stderr_text)
+    }
+}
+
+/// Accumulates what a `stream-json` run tells us while forwarding live events.
+#[derive(Default)]
+struct StreamState {
+    /// `result.result` of the final `result` event.
+    final_text: Option<String>,
+    /// Set when the run ended in an error `result`, or a rate-limit rejection was reported.
+    error_text: Option<String>,
+    /// Text seen via deltas, used only if the CLI never sent a `result`.
+    streamed_text: String,
+}
+
+impl StreamState {
+    fn handle_line(&mut self, line: &str, sink: Option<&EventSink>) {
+        let Ok(v) = serde_json::from_str::<Value>(line) else { return };
+        match v.get("type").and_then(Value::as_str) {
+            Some("stream_event") => {
+                let delta = &v["event"]["delta"];
+                if v["event"]["type"] == "content_block_delta" && delta["type"] == "text_delta" {
+                    if let Some(t) = delta["text"].as_str() {
+                        self.streamed_text.push_str(t);
+                        emit(sink, ChatEvent::TextDelta { text: t.to_string() });
+                    }
+                }
+            }
+            Some("assistant") => {
+                for block in v["message"]["content"].as_array().into_iter().flatten() {
+                    if block["type"] == "tool_use" {
+                        emit(
+                            sink,
+                            ChatEvent::ToolStart {
+                                id: block["id"].as_str().unwrap_or_default().to_string(),
+                                name: block["name"].as_str().unwrap_or_default().to_string(),
+                                input: block["input"].clone(),
+                            },
+                        );
+                    }
+                }
+            }
+            Some("user") => {
+                for block in v["message"]["content"].as_array().into_iter().flatten() {
+                    if block["type"] == "tool_result" {
+                        emit(
+                            sink,
+                            ChatEvent::ToolResult {
+                                id: block["tool_use_id"].as_str().unwrap_or_default().to_string(),
+                                content: tool_result_text(&block["content"]),
+                                is_error: block["is_error"].as_bool().unwrap_or(false),
+                            },
+                        );
+                    }
+                }
+            }
+            Some("rate_limit_event") => {
+                let info = v["rate_limit_info"].clone();
+                if info["status"] == "rejected" {
+                    self.error_text = Some(format!("Claude usage limit reached (rate limit rejected): {info}"));
+                }
+                emit(sink, ChatEvent::Usage { info });
+            }
+            Some("result") => {
+                let text = v["result"].as_str().unwrap_or_default().to_string();
+                if v["is_error"].as_bool().unwrap_or(false) {
+                    self.error_text = Some(if text.is_empty() { v.to_string() } else { text });
+                } else {
+                    self.final_text = Some(text);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn finish(self, exited_ok: bool, stderr: &str) -> anyhow::Result<String> {
+        if let Some(e) = self.error_text {
+            anyhow::bail!("claude CLI reported an error: {e}");
+        }
+        let text = self.final_text.unwrap_or(self.streamed_text);
+        if !exited_ok && text.trim().is_empty() {
+            anyhow::bail!("claude CLI failed: {}", stderr.trim());
+        }
+        let text = text.trim().to_string();
+        if text.is_empty() {
+            anyhow::bail!("claude CLI returned no output");
+        }
+        Ok(text)
+    }
+}
+
+/// A tool_result's `content` is either a plain string or an array of `{type:"text", text}`.
+fn tool_result_text(content: &Value) -> String {
+    match content {
+        Value::String(s) => s.clone(),
+        Value::Array(items) => items.iter().filter_map(|i| i["text"].as_str()).collect::<Vec<_>>().join("\n"),
+        other => other.to_string(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn run(lines: &[&str]) -> (anyhow::Result<String>, Vec<ChatEvent>) {
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let mut st = StreamState::default();
+        for l in lines {
+            st.handle_line(l, Some(&tx));
+        }
+        let res = st.finish(true, "");
+        let mut evs = Vec::new();
+        while let Ok(e) = rx.try_recv() {
+            evs.push(e);
+        }
+        (res, evs)
+    }
+
+    #[test]
+    fn parses_tool_use_text_and_result() {
+        let (res, evs) = run(&[
+            r#"{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t1","name":"Read","input":{"file_path":"/a"}}]}}"#,
+            r#"{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t1","content":"1\thello"}]}}"#,
+            r#"{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"hel"}}}"#,
+            r#"{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"lo"}}}"#,
+            r#"{"type":"result","is_error":false,"result":"hello"}"#,
+        ]);
+        assert_eq!(res.unwrap(), "hello");
+        assert!(matches!(&evs[0], ChatEvent::ToolStart { name, .. } if name == "Read"));
+        assert!(matches!(&evs[1], ChatEvent::ToolResult { content, .. } if content == "1\thello"));
+        assert!(matches!(&evs[3], ChatEvent::TextDelta { text } if text == "lo"));
+    }
+
+    #[test]
+    fn error_result_becomes_limit_detectable_error() {
+        let (res, _) = run(&[r#"{"type":"result","is_error":true,"result":"Claude AI usage limit reached|1760000000"}"#]);
+        let msg = res.unwrap_err().to_string();
+        assert!(crate::router::is_limit_error(&msg));
+    }
+
+    #[test]
+    fn rejected_rate_limit_is_an_error() {
+        let (res, _) = run(&[r#"{"type":"rate_limit_event","rate_limit_info":{"status":"rejected","rateLimitType":"five_hour"}}"#]);
+        assert!(crate::router::is_limit_error(&res.unwrap_err().to_string()));
+    }
+
+    #[test]
+    fn tool_result_array_content() {
+        let v: Value = serde_json::from_str(r#"[{"type":"text","text":"a"},{"type":"text","text":"b"}]"#).unwrap();
+        assert_eq!(tool_result_text(&v), "a\nb");
     }
 }

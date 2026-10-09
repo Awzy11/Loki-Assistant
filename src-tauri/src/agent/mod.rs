@@ -1,6 +1,7 @@
 pub mod tools;
 
 use crate::content_classifier;
+use crate::events::{emit, ChatEvent, EventSink};
 use crate::knowledge::QueryFilter;
 use crate::permissions::Tier;
 use crate::providers::{LlmProvider, Message};
@@ -128,6 +129,7 @@ pub async fn run_turn(
     session_id: &str,
     mut history: Vec<Message>,
     local_context: &str,
+    sink: Option<&EventSink>,
 ) -> anyhow::Result<(Vec<Message>, String)> {
     let tools = registry.definitions();
 
@@ -190,7 +192,11 @@ pub async fn run_turn(
             llm.name(),
             tools_for_round.len()
         );
-        let reply = llm.chat(&context_for_model, tools_for_round).await?;
+        let reply = llm
+            .chat_stream(&context_for_model, tools_for_round, &mut |t: &str| {
+                emit(sink, ChatEvent::TextDelta { text: t.to_string() })
+            })
+            .await?;
         eprintln!(
             "[loki-debug] round {round}: got reply, content={:?}, tool_calls={:?}",
             reply.content, reply.tool_calls
@@ -207,8 +213,10 @@ pub async fn run_turn(
         history.push(reply.clone());
         context_for_model.push(reply);
 
-        for call in tool_calls {
+        for (call_index, call) in tool_calls.into_iter().enumerate() {
             let name = call.function.name.clone();
+            let call_id = format!("local-{round}-{call_index}");
+            emit(sink, ChatEvent::ToolStart { id: call_id.clone(), name: name.clone(), input: call.function.arguments.clone() });
 
             // Hard-block escalation if any local-only tool was touched earlier this turn.
             // Checked before registry.execute() runs, so claude.ask() is never even called —
@@ -222,6 +230,7 @@ pub async fn run_turn(
                          and what you've already gathered instead."
                     );
                     eprintln!("[loki-debug] blocked escalate_to_claude: local_only_touched={local_only_touched:?}");
+                    emit(sink, ChatEvent::ToolResult { id: call_id, content: msg.clone(), is_error: true });
                     let result_msg = Message::tool_result(name, msg);
                     history.push(result_msg.clone());
                     context_for_model.push(result_msg);
@@ -247,7 +256,8 @@ pub async fn run_turn(
 
             eprintln!("[loki-debug] executing tool {} with args {:?}", call.function.name, call.function.arguments);
             let result = registry.execute(&name, &call.function.arguments, ctx).await;
-            eprintln!("[loki-debug] tool result: {}", &result[..result.len().min(300)]);
+            eprintln!("[loki-debug] tool result: {}", &result[..result.floor_char_boundary(result.len().min(300))]);
+            emit(sink, ChatEvent::ToolResult { id: call_id, is_error: result.starts_with("error:"), content: result.clone() });
             let result_msg = Message::tool_result(name, result);
             history.push(result_msg.clone());
             context_for_model.push(result_msg);

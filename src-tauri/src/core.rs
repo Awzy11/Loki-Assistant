@@ -3,6 +3,7 @@ use crate::agent::tools::{ToolCtx, ToolRegistry};
 use crate::claude::ClaudeClient;
 use crate::config::{self, Config};
 use crate::content_classifier;
+use crate::events::{emit, ChatEvent, EventSink};
 use crate::conversation_log;
 use crate::knowledge::{IngestDoc, KnowledgeStore, QueryFilter, SearchResult, SqliteKnowledgeStore};
 use crate::obsidian::ObsidianClient;
@@ -302,6 +303,22 @@ impl Core {
         allow_routines: bool,
         images: Vec<String>,
     ) -> Result<SentTurn, SendMessageError> {
+        self.send_message_streaming(session_id, message, allow_routines, images, None).await
+    }
+
+    /// The full implementation behind the two wrappers above. With a `sink`, the turn emits
+    /// live `ChatEvent`s (text deltas, tool calls/results, status, usage) while it runs.
+    /// Dropping this future cancels the turn: the Claude child process is killed
+    /// (`kill_on_drop`) and the session's busy flag is released.
+    pub async fn send_message_streaming(
+        &self,
+        session_id: &str,
+        message: String,
+        allow_routines: bool,
+        images: Vec<String>,
+        sink: Option<EventSink>,
+    ) -> Result<SentTurn, SendMessageError> {
+        let sink = sink.as_ref();
         self.ensure_session_seeded(session_id).await;
         let (history, active_routine_session, force_local, claude_synced) = {
             let mut sessions = self.sessions.lock().unwrap();
@@ -373,7 +390,7 @@ impl Core {
                         Some(block) => format!("{block}{message}"),
                         None => message.clone(),
                     };
-                    match self.claude.run_routine_turn(&claude_session_id, &outgoing, is_new_session).await {
+                    match self.claude.run_routine_turn(&claude_session_id, &outgoing, is_new_session, sink).await {
                         Ok(reply) if !router::reply_is_limit_notice(&reply) => {
                             // Purely a label for the vault conversation log's `routine:`
                             // frontmatter (`SessionState::routine_name`) — only checked on the
@@ -395,10 +412,12 @@ impl Core {
                                 .map(|reply| SentTurn { reply, via: "claude".to_string(), note: None });
                         }
                         Ok(limit_notice) => {
+                            emit(sink, ChatEvent::Reset);
                             self.claude_cooldown.trip(claude_cooldown_duration());
                             claude_skipped = Some(format!("Claude Code hit its usage limit ({})", limit_notice.trim()));
                         }
                         Err(e) if router::is_limit_error(&e.to_string()) => {
+                            emit(sink, ChatEvent::Reset);
                             self.claude_cooldown.trip(claude_cooldown_duration());
                             claude_skipped = Some("Claude Code is unavailable (usage limit or overload)".to_string());
                             eprintln!("[loki-debug] claude failed over: {e}");
@@ -417,6 +436,9 @@ impl Core {
         // Provider chain: the configured `llm`, then `[[fallbacks]]` in order. Cloud fallbacks
         // are excluded for local-only turns (the primary keeps its pre-existing behavior; its
         // tool-level guard is in `agent::run_turn`).
+        if let Some(why) = &claude_skipped {
+            emit(sink, ChatEvent::Status { message: format!("{why} — using {} instead", self.llm.name()) });
+        }
         let mut chain: Vec<Arc<dyn LlmProvider>> = vec![self.llm.clone()];
         chain.extend(self.fallbacks.iter().filter(|p| !(local_only && p.is_cloud())).cloned());
 
@@ -426,7 +448,13 @@ impl Core {
             let ctx = &ctx;
             let tools = &self.tools;
             let local_context = &self.local_context;
-            async move { agent::run_turn(provider.as_ref(), tools, ctx, session_id, history, local_context).await }
+            async move {
+                let r = agent::run_turn(provider.as_ref(), tools, ctx, session_id, history, local_context, sink).await;
+                if r.is_err() {
+                    emit(sink, ChatEvent::Reset);
+                }
+                r
+            }
         })
         .await?;
         let (updated_history, reply) = outcome.value;

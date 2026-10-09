@@ -51,6 +51,52 @@ impl OllamaClient {
         Self { http: reqwest::Client::new(), config }
     }
 
+    /// Streaming variant of `chat_impl`: Ollama's `stream: true` mode returns NDJSON, one
+    /// partial `message` per line. Text accumulates; `tool_calls` arrive whole in whichever
+    /// chunk carries them.
+    async fn chat_stream_impl(
+        &self,
+        messages: &[Message],
+        tools: &[ToolDef],
+        on_delta: &mut (dyn for<'s> FnMut(&'s str) + Send),
+    ) -> anyhow::Result<Message> {
+        use futures_util::StreamExt;
+        let url = format!("{}/api/chat", self.config.base_url());
+        let req = ChatRequest { model: &self.config.model, messages, tools, stream: true, keep_alive: "30m", think: None };
+        let resp = self.http.post(&url).json(&req).send().await?;
+        if !resp.status().is_success() {
+            let status = resp.status();
+            let body = resp.text().await.unwrap_or_default();
+            anyhow::bail!("Ollama returned {status}: {body}");
+        }
+        let mut out = Message::assistant(String::new());
+        let mut buf: Vec<u8> = Vec::new();
+        let mut bytes = resp.bytes_stream();
+        let handle_line = |line: &[u8], out: &mut Message, on_delta: &mut (dyn for<'s> FnMut(&'s str) + Send)| -> anyhow::Result<()> {
+            if line.iter().all(|b| b.is_ascii_whitespace()) {
+                return Ok(());
+            }
+            let chunk: ChatResponse = serde_json::from_slice(line)?;
+            if !chunk.message.content.is_empty() {
+                on_delta(&chunk.message.content);
+                out.content.push_str(&chunk.message.content);
+            }
+            if let Some(calls) = chunk.message.tool_calls {
+                out.tool_calls.get_or_insert_with(Vec::new).extend(calls);
+            }
+            Ok(())
+        };
+        while let Some(piece) = bytes.next().await {
+            buf.extend_from_slice(&piece?);
+            while let Some(pos) = buf.iter().position(|b| *b == b'\n') {
+                let line: Vec<u8> = buf.drain(..=pos).collect();
+                handle_line(&line, &mut out, on_delta)?;
+            }
+        }
+        handle_line(&buf, &mut out, on_delta)?;
+        Ok(out)
+    }
+
     async fn chat_impl(&self, messages: &[Message], tools: &[ToolDef], think: Option<bool>) -> anyhow::Result<Message> {
         let url = format!("{}/api/chat", self.config.base_url());
         let req = ChatRequest { model: &self.config.model, messages, tools, stream: false, keep_alive: "30m", think };
@@ -72,6 +118,15 @@ impl LlmProvider for OllamaClient {
     /// (which may itself contain tool_calls the agent loop needs to execute).
     async fn chat(&self, messages: &[Message], tools: &[ToolDef]) -> anyhow::Result<Message> {
         self.chat_impl(messages, tools, None).await
+    }
+
+    async fn chat_stream(
+        &self,
+        messages: &[Message],
+        tools: &[ToolDef],
+        on_delta: &mut (dyn for<'s> FnMut(&'s str) + Send),
+    ) -> anyhow::Result<Message> {
+        self.chat_stream_impl(messages, tools, on_delta).await
     }
 
     /// See the `think` field's doc comment on `ChatRequest` — this is the 67s-vs-0.9s fix,
