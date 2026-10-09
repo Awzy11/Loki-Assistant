@@ -177,12 +177,28 @@ impl ClaudeCliProvider {
         // this conversation (fingerprint), under the same system prompt. A call with no tools
         // (last round) reuses the session's prompt: the "out of tool budget" note arrives as a
         // message, and replies are parsed without tools.
+        let mut why_not = String::from("no session yet");
         let reusable = self.sessions.as_ref().and_then(|(state, key)| {
             let info = state.map.lock().unwrap().get(key).cloned()?;
-            let prefix_ok = info.consumed <= convo.len() && fingerprint(&convo[..info.consumed]) == info.fingerprint;
+            let prefix_ok = info.consumed <= convo.len() && fingerprint(&convo[..info.consumed.min(convo.len())]) == info.fingerprint;
             let system_ok = tools.is_empty() || info.system == fresh_system;
-            (prefix_ok && system_ok && info.consumed < convo.len()).then_some(info)
+            let has_new = info.consumed < convo.len();
+            if !(prefix_ok && system_ok && has_new) {
+                why_not = format!(
+                    "prefix_ok={prefix_ok} system_ok={system_ok} has_new={has_new} (consumed={}, history={})",
+                    info.consumed,
+                    convo.len()
+                );
+                return None;
+            }
+            Some(info)
         });
+        if self.sessions.is_some() {
+            match &reusable {
+                Some(i) => eprintln!("[loki-debug] claude inference session: resume {} (consumed {} of {})", &i.uuid[..8], i.consumed, convo.len()),
+                None => eprintln!("[loki-debug] claude inference session: new ({why_not})"),
+            }
+        }
 
         let (system, prompt, flag_owned): (String, String, Option<(bool, String)>) = match (&reusable, &self.sessions) {
             // Resume: only what the session hasn't seen.
