@@ -22,6 +22,8 @@ pub enum ChatEvent {
     /// A tool call began. `input` is the final arguments.
     ToolStart { id: String, name: String, input: Value },
     ToolResult { id: String, content: String, is_error: bool },
+    /// The model's reasoning trace for one round (recorded for audits; clients may ignore it).
+    Thinking { text: String },
     /// Human-readable progress/status line (e.g. "Claude is out of usage, trying gemini…").
     Status { message: String },
     /// Claude subscription usage as reported by the CLI's `rate_limit_event` (raw window info).

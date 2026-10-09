@@ -295,6 +295,13 @@ pub fn router(core: Arc<Core>, static_dir: Option<PathBuf>) -> Router {
         .route("/api/v1/history", get(v1_history))
         .route("/api/v1/sessions", get(v1_sessions))
         .route("/api/v1/sessions/rename", post(v1_session_rename))
+        .route("/api/v1/feedback", post(v1_feedback))
+        .route("/api/v1/audit", post(v1_audit))
+        .route("/api/v1/lessons", get(v1_lessons))
+        .route("/api/v1/lessons/update", post(v1_lessons_update))
+        .route("/api/v1/audit/settings", post(v1_audit_settings))
+        .route("/api/v1/troubleshoot", post(v1_troubleshoot).layer(axum::extract::DefaultBodyLimit::max(40 * 1024 * 1024)))
+        .route("/api/v1/troubleshoot/{id}", get(v1_troubleshoot_status))
         .route("/api/v1/mcp", get(v1_mcp_status))
         .route("/api/v1/engines", get(engines_list).post(engines_set))
         .route("/api/v1/permissions/rules", get(rules_list).post(rules_add))
@@ -401,6 +408,17 @@ async fn v1_chat_stream(
         let session_id_done = session_id.clone();
         tokio::spawn(async move {
             let result = core.send_message_streaming(&session_id, req.message, true, req.images, Some(sink.clone())).await;
+            if let Ok(turn) = &result {
+                if core.auto_audit_all_local() && !matches!(turn.via.as_str(), "claude" | "system") {
+                    let (core, sid) = (core.clone(), session_id.clone());
+                    tokio::spawn(async move {
+                        let n = core.get_history_in_session(&sid).await.len();
+                        if n > 0 {
+                            let _ = core.audit_turn(&sid, n - 1, true).await;
+                        }
+                    });
+                }
+            }
             let terminal = match result {
                 Ok(turn) => ChatEvent::Done {
                     in_routine_mode: core.is_in_routine_mode(&session_id),
@@ -548,6 +566,93 @@ struct SessionRenameRequest {
 /// `POST /api/v1/sessions/rename` — custom conversation title.
 async fn v1_session_rename(State(core): State<Arc<Core>>, Json(req): Json<SessionRenameRequest>) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
     core.rename_session(&req.session_id, &req.title).map(|t| Json(serde_json::json!({ "title": t }))).map_err(|e| (StatusCode::BAD_REQUEST, e))
+}
+
+#[derive(Deserialize)]
+struct FeedbackRequest {
+    session_id: String,
+    index: usize,
+    rating: String,
+}
+
+/// `POST /api/v1/feedback` — thumbs up/down on an assistant message. A downvote starts a Claude
+/// audit in the background when auto-audit is on (the setting is `downvotes` by default).
+async fn v1_feedback(State(core): State<Arc<Core>>, Json(req): Json<FeedbackRequest>) -> Result<StatusCode, (StatusCode, String)> {
+    core.rate_turn(&req.session_id, req.index, &req.rating).map_err(|e| (StatusCode::BAD_REQUEST, e))?;
+    if req.rating == "down" && core.auto_audit_on_downvote() {
+        let (core, sid, idx) = (core.clone(), req.session_id.clone(), req.index);
+        tokio::spawn(async move {
+            let _ = core.audit_turn(&sid, idx, true).await;
+        });
+    }
+    Ok(StatusCode::OK)
+}
+
+#[derive(Deserialize)]
+struct AuditRequest {
+    session_id: String,
+    index: usize,
+}
+
+/// `POST /api/v1/audit` — Claude audits one assistant message (waits for the result).
+async fn v1_audit(State(core): State<Arc<Core>>, Json(req): Json<AuditRequest>) -> Result<Json<crate::audit::AuditRecord>, (StatusCode, String)> {
+    core.audit_turn(&req.session_id, req.index, false).await.map(Json).map_err(|e| (StatusCode::BAD_REQUEST, e))
+}
+
+async fn v1_lessons() -> Json<serde_json::Value> {
+    Json(serde_json::json!({ "lessons": crate::lessons::list(), "settings": crate::lessons::settings() }))
+}
+
+#[derive(Deserialize)]
+struct LessonUpdate {
+    id: String,
+    action: String,
+    #[serde(default)]
+    text: Option<String>,
+}
+
+async fn v1_lessons_update(Json(req): Json<LessonUpdate>) -> Result<StatusCode, (StatusCode, String)> {
+    crate::lessons::update(&req.id, &req.action, req.text.as_deref()).map(|_| StatusCode::OK).map_err(|e| (StatusCode::BAD_REQUEST, e))
+}
+
+#[derive(Deserialize)]
+struct AuditSettingsRequest {
+    auto: String,
+}
+
+async fn v1_audit_settings(Json(req): Json<AuditSettingsRequest>) -> Result<StatusCode, (StatusCode, String)> {
+    crate::lessons::set_auto(&req.auto).map(|_| StatusCode::OK).map_err(|e| (StatusCode::BAD_REQUEST, e))
+}
+
+#[derive(Deserialize)]
+struct TroubleshootRequest {
+    session_id: String,
+    #[serde(default)]
+    note: String,
+    #[serde(default)]
+    ui: crate::troubleshoot::UiSnapshot,
+}
+
+/// `POST /api/v1/troubleshoot` — starts a background Claude review of this conversation plus the
+/// client's UI snapshot; poll `GET /api/v1/troubleshoot/{id}`.
+async fn v1_troubleshoot(State(core): State<Arc<Core>>, Json(req): Json<TroubleshootRequest>) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    let dir = core.build_troubleshoot_bundle(&req.session_id, &req.ui).await.map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    let id = crate::troubleshoot::new_job(&dir);
+    let (core, job, note) = (core.clone(), id.clone(), req.note.clone());
+    tokio::spawn(async move {
+        match core.run_troubleshoot(&dir, &note).await {
+            Ok(text) => {
+                let _ = std::fs::write(dir.join("claude-report.md"), &text);
+                crate::troubleshoot::finish(&job, true, text)
+            }
+            Err(e) => crate::troubleshoot::finish(&job, false, e),
+        }
+    });
+    Ok(Json(serde_json::json!({ "id": id })))
+}
+
+async fn v1_troubleshoot_status(axum::extract::Path(id): axum::extract::Path<String>) -> Result<Json<crate::troubleshoot::Job>, StatusCode> {
+    crate::troubleshoot::job(&id).map(Json).ok_or(StatusCode::NOT_FOUND)
 }
 
 /// `GET /api/v1/permissions/rules` — the server-side "always allow" rules shared by all clients.

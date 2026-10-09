@@ -38,6 +38,9 @@ pub struct Persisted {
     /// This conversation's engine choice (`engines`), if it has one.
     #[serde(default)]
     pub engine: Option<String>,
+    /// Thumbs up/down per assistant message index (`"up"` / `"down"`).
+    #[serde(default)]
+    pub feedback: std::collections::HashMap<usize, String>,
 }
 
 fn dir() -> anyhow::Result<PathBuf> {

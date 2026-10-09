@@ -81,6 +81,9 @@ impl OllamaClient {
                 on_delta(&chunk.message.content);
                 out.content.push_str(&chunk.message.content);
             }
+            if !chunk.message.thinking.is_empty() {
+                out.thinking.push_str(&chunk.message.thinking);
+            }
             if let Some(calls) = chunk.message.tool_calls {
                 out.tool_calls.get_or_insert_with(Vec::new).extend(calls);
             }

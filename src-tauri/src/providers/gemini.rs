@@ -200,6 +200,8 @@ fn from_gemini_response(resp: GenerateContentResponse) -> anyhow::Result<Message
         tool_name: None,
         images: Vec::new(),
                 display: None,
+    thinking: String::new(),
+    at: None,
     })
 }
 

@@ -172,6 +172,8 @@ fn from_anthropic_response(blocks: Vec<Block>) -> Message {
         tool_name: None,
         images: Vec::new(),
         display: None,
+    thinking: String::new(),
+    at: None,
     }
 }
 

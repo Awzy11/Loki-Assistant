@@ -142,6 +142,14 @@ impl ClaudeClient {
         self.spawn_and_capture(&args, None).await
     }
 
+    /// Like `ask`, with extra CLI flags and a working directory — for the review jobs (audits
+    /// run tool-less; troubleshooting gets read-only file access to its evidence bundle).
+    pub async fn ask_with(&self, prompt: &str, extra_args: &[String], cwd: Option<&str>) -> anyhow::Result<String> {
+        let mut args = vec!["-p".to_string(), prompt.to_string(), "--output-format".to_string(), "text".to_string()];
+        args.extend_from_slice(extra_args);
+        self.spawn_and_capture(&args, cwd).await
+    }
+
     /// The set of routine names Loki will recognize as a Routine Mode trigger — the file
     /// stems under `~/.claude/commands/` (e.g. `bod`, `eod`, `bow`). Deliberately reads the
     /// real directory rather than hardcoding a list, so a new command the owner adds there works

@@ -22,8 +22,10 @@ const KNOWLEDGE_STORE_NOTE: &str = "\n\nOlder parts of a long conversation may a
 /// which is always true now that Phase 2 exists, so this is currently a fixed concat rather
 /// than a real template — deliberately not over-built ahead of Phase 3/4/5 actually adding
 /// more describable sources (imported/connected PKMS content).
+const SYSTEM_PROMPT_BASE_HEAD: &str = "You are Loki, the owner's personal agent.";
+
 fn system_prompt(local_context: &str) -> String {
-    format!("{SYSTEM_PROMPT_BASE}{KNOWLEDGE_STORE_NOTE}{local_context}")
+    format!("{SYSTEM_PROMPT_BASE}{KNOWLEDGE_STORE_NOTE}{local_context}{}", crate::lessons::prompt_block())
 }
 
 /// How many of the most recent raw messages (after the system prompt) get sent to the model
@@ -113,6 +115,11 @@ pub async fn run_turn(
     // Ensure the system prompt is present exactly once, at the front.
     if history.first().map(|m| m.role.as_str()) != Some("system") {
         history.insert(0, Message::system(system_prompt(local_context)));
+    } else if history[0].content.starts_with(SYSTEM_PROMPT_BASE_HEAD) {
+        // A long-lived conversation picks up newly approved lessons on its next turn.
+        const MARK: &str = "\n\nLessons learned from past reviews";
+        let base = history[0].content.split(MARK).next().unwrap_or("").to_string();
+        history[0].content = format!("{base}{}", crate::lessons::prompt_block());
     }
 
     let mut context_for_model = build_context_window(llm, ctx, session_id, &history, summary).await;
@@ -176,6 +183,9 @@ pub async fn run_turn(
             .await?;
         if let Some(info) = llm.take_usage() {
             emit(sink, ChatEvent::Usage { info });
+        }
+        if !reply.thinking.trim().is_empty() {
+            emit(sink, ChatEvent::Thinking { text: reply.thinking.chars().take(6000).collect() });
         }
         eprintln!(
             "[loki-debug] round {round}: got reply, content={:?}, tool_calls={:?}",

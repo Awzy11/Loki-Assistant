@@ -7,6 +7,8 @@
 //!   loki-cli watch <session>                          attach and stream every event (reconnects)
 //!   loki-cli respond <request-id> '<json>'            answer an approval / device request
 //!   loki-cli always <tool> '<input json>'             save an "always allow" rule
+//!   loki-cli rate <session> <index> up|down|none | audit <session> <index> | cancel <session>
+//!   loki-cli lessons | lesson <id> approve|reject|delete|edit [text] | troubleshoot <session> <note> [info-json]
 //!   loki-cli sessions | history <session> | engines [<session>] | engine <id> [<session>]
 //!
 //! Config: server URL from `[desktop] server_url` in ~/.config/loki/config.toml (or $LOKI_URL),
@@ -137,6 +139,34 @@ async fn print_json(req: reqwest::RequestBuilder) -> anyhow::Result<i32> {
     Ok(if ok { 0 } else { 1 })
 }
 
+/// Sends the conversation plus this machine's screen to Claude for diagnosis and prints the
+/// outcome as one JSON line. `info` is optional JSON the caller knows about its own rendering.
+async fn troubleshoot(session: &str, note: &str, info: Option<&str>) -> anyhow::Result<i32> {
+    use base64::Engine as _;
+    let ctx = Ctx::new(false)?;
+    // A real screenshot of what the sidebar looks like (scaled down to keep the upload small).
+    let shot = std::process::Command::new("grim").args(["-s", "0.6", "-t", "png", "-"]).output().ok().filter(|o| o.status.success() && !o.stdout.is_empty());
+    let screenshot_b64 = shot.map(|o| base64::engine::general_purpose::STANDARD.encode(o.stdout));
+    let mut info: Value = info.and_then(|i| serde_json::from_str(i).ok()).unwrap_or_else(|| json!({}));
+    info["screenshot_taken"] = json!(screenshot_b64.is_some());
+    let ui = json!({ "kind": "sidebar", "info": info, "rendered": std::env::var("LOKI_RENDERED").unwrap_or_default(), "screenshot_b64": screenshot_b64 });
+    let started: Value = ctx.post("/api/v1/troubleshoot").json(&json!({ "session_id": session, "note": note, "ui": ui })).send().await?.json().await?;
+    let Some(id) = started["id"].as_str() else {
+        println!("{}", json!({ "status": "error", "result": started.to_string() }));
+        return Ok(1);
+    };
+    for _ in 0..120 {
+        tokio::time::sleep(std::time::Duration::from_secs(3)).await;
+        let job: Value = ctx.get(&format!("/api/v1/troubleshoot/{id}")).send().await?.json().await?;
+        if job["status"] != "running" {
+            println!("{job}");
+            return Ok(if job["status"] == "done" { 0 } else { 1 });
+        }
+    }
+    println!("{}", json!({ "status": "error", "result": "Timed out waiting for Claude." }));
+    Ok(1)
+}
+
 #[tokio::main]
 async fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -159,6 +189,24 @@ async fn main() {
                 let ctx = Ctx::new(false)?;
                 print_json(ctx.post("/api/v1/sessions/rename").json(&json!({ "session_id": a(1), "title": a(2) }))).await
             }
+            "rate" if args.len() >= 4 => {
+                let ctx = Ctx::new(false)?;
+                print_json(ctx.post("/api/v1/feedback").json(&json!({ "session_id": a(1), "index": a(2).parse::<u64>().unwrap_or(0), "rating": a(3) }))).await
+            }
+            "audit" if args.len() >= 3 => {
+                let ctx = Ctx::new(false)?;
+                print_json(ctx.post("/api/v1/audit").json(&json!({ "session_id": a(1), "index": a(2).parse::<u64>().unwrap_or(0) })).timeout(std::time::Duration::from_secs(300))).await
+            }
+            "cancel" if args.len() >= 2 => {
+                let ctx = Ctx::new(false)?;
+                print_json(ctx.post("/api/v1/chat/cancel").json(&json!({ "session_id": a(1) }))).await
+            }
+            "lessons" => print_json(Ctx::new(false)?.get("/api/v1/lessons")).await,
+            "lesson" if args.len() >= 3 => {
+                let ctx = Ctx::new(false)?;
+                print_json(ctx.post("/api/v1/lessons/update").json(&json!({ "id": a(1), "action": a(2), "text": args.get(3) }))).await
+            }
+            "troubleshoot" if args.len() >= 2 => troubleshoot(&a(1), &a(2), args.get(3).map(String::as_str)).await,
             "history" if args.len() >= 2 => print_json(Ctx::new(false)?.get("/api/v1/history").query(&[("session_id", a(1))])).await,
             "engines" => {
                 let ctx = Ctx::new(false)?;

@@ -67,6 +67,8 @@ struct SessionState {
     private_turns: Vec<usize>,
     /// This conversation's engine choice (`engines`); `None` = the server default.
     engine: Option<String>,
+    /// Thumbs up/down per assistant message index.
+    feedback: std::collections::HashMap<usize, String>,
 }
 
 /// Snapshots a session's durable state to disk (and fills in its title on first use).
@@ -74,6 +76,9 @@ fn persist_state(sessions: &StdMutex<HashMap<String, SessionState>>, session_id:
     let snapshot = {
         let mut guard = sessions.lock().unwrap();
         let Some(state) = guard.get_mut(session_id) else { return };
+        for m in state.history.iter_mut().filter(|m| m.at.is_none() && router::is_turn(m)) {
+            m.at = Some(conversation_log::now_local());
+        }
         if state.title.is_none() {
             state.title = state
                 .history
@@ -92,6 +97,7 @@ fn persist_state(sessions: &StdMutex<HashMap<String, SessionState>>, session_id:
             turns: router::convo_len(&state.history),
             private_turns: state.private_turns.clone(),
             engine: state.engine.clone(),
+            feedback: state.feedback.clone(),
         }
     };
     session_store::save(session_id, &snapshot);
@@ -186,6 +192,16 @@ impl Drop for SessionBusyGuard<'_> {
 pub struct ChatTurn {
     pub role: String,
     pub content: String,
+    /// Position among the conversation's turns — the handle for feedback and audits.
+    pub index: usize,
+    /// Local time sent/received (`YYYY-MM-DD HH:MM:SS TZ`), if known.
+    pub at: Option<String>,
+    /// "up" | "down" on assistant messages.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub feedback: Option<String>,
+    /// Latest Claude audit of this message.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub audit: Option<crate::audit::AuditRecord>,
 }
 
 /// A completed turn's reply, plus which backend actually produced it — `"claude"` for a
@@ -399,6 +415,7 @@ impl Core {
             title: p.title,
             private_turns: p.private_turns,
             engine: p.engine,
+            feedback: p.feedback,
             ..Default::default()
         });
     }
@@ -619,6 +636,7 @@ impl Core {
                 user_msg.display = Some(message.clone());
                 state.routine_name.get_or_insert_with(|| e.name.clone());
             }
+            user_msg.at = Some(conversation_log::now_local());
             state.history.push(user_msg);
             (
                 state.history.clone(),
@@ -990,6 +1008,136 @@ impl Core {
         Ok(title)
     }
 
+    /// Thumbs up/down on an assistant message. `rating`: "up" | "down" | "none".
+    pub fn rate_turn(&self, session_id: &str, index: usize, rating: &str) -> Result<(), String> {
+        if !matches!(rating, "up" | "down" | "none") {
+            return Err("rating must be up, down or none".into());
+        }
+        {
+            let mut guard = self.sessions.lock().unwrap();
+            let state = guard.get_mut(session_id).ok_or("unknown conversation")?;
+            let is_assistant = state.history.iter().filter(|m| router::is_turn(m)).nth(index).map(|m| m.role == "assistant").unwrap_or(false);
+            if !is_assistant {
+                return Err("only assistant messages can be rated".into());
+            }
+            if rating == "none" {
+                state.feedback.remove(&index);
+            } else {
+                state.feedback.insert(index, rating.to_string());
+            }
+        }
+        persist_state(&self.sessions, session_id);
+        Ok(())
+    }
+
+    /// Whether a downvote should kick off an audit on its own (setting `downvotes`/`all_local`).
+    pub fn auto_audit_on_downvote(&self) -> bool {
+        crate::lessons::settings().auto != "off"
+    }
+
+    pub fn auto_audit_all_local(&self) -> bool {
+        crate::lessons::settings().auto == "all_local"
+    }
+
+    /// Claude reviews one assistant message. Refuses privacy-flagged turns.
+    pub async fn audit_turn(&self, session_id: &str, index: usize, auto: bool) -> Result<crate::audit::AuditRecord, String> {
+        self.ensure_session_seeded(session_id).await;
+        let (question, answer, ordinal, engine_note) = {
+            let guard = self.sessions.lock().unwrap();
+            let state = guard.get(session_id).ok_or("unknown conversation")?;
+            let convo: Vec<&Message> = state.history.iter().filter(|m| router::is_turn(m)).collect();
+            let answer = convo.get(index).filter(|m| m.role == "assistant").ok_or("that isn't an assistant message")?;
+            let uidx = (0..index).rev().find(|i| convo[*i].role == "user").ok_or("no user message before that reply")?;
+            if state.private_turns.contains(&index) || state.private_turns.contains(&uidx) {
+                return Err("that turn was kept local for privacy and can't be sent to Claude".into());
+            }
+            let ordinal = convo[..=uidx].iter().filter(|m| m.role == "user").count();
+            let q = convo[uidx].display.clone().unwrap_or_else(|| convo[uidx].content.clone());
+            let note = match state.engine.as_deref() {
+                Some(e) => format!("(Conversation engine setting: {e}.)\n"),
+                None => String::new(),
+            };
+            (q, answer.content.clone(), ordinal, note)
+        };
+        let events = crate::event_log::turn_events(session_id, ordinal);
+        let process = crate::event_log::render(&events);
+        let process = if process.chars().count() > 12000 { process.chars().take(12000).collect::<String>() + "\n… [truncated]" } else { process };
+        let lessons: String = crate::lessons::list().iter().filter(|l| l.status == "approved").map(|l| format!("- {}", l.text)).collect::<Vec<_>>().join("\n");
+        let prompt = crate::audit::build_prompt(
+            conversation_log::strip_preamble(&question),
+            &answer,
+            if process.is_empty() { "(no process record for this turn)" } else { &process },
+            &engine_note,
+            if lessons.is_empty() { "(none)" } else { &lessons },
+        );
+        let args: Vec<String> = crate::audit::CLAUDE_ARGS.iter().map(|s| s.to_string()).collect();
+        let text = self.claude.ask_with(&prompt, &args, None).await.map_err(|e| format!("Claude audit failed: {e}"))?;
+        let rec = crate::audit::parse(session_id, index, auto, &text)?;
+        crate::audit::save(&rec);
+        crate::lessons::add_pending(&rec.suggested_lessons, &format!("{session_id}#{index}"));
+        Ok(rec)
+    }
+
+    /// Builds the troubleshoot evidence bundle and returns its directory.
+    pub async fn build_troubleshoot_bundle(&self, session_id: &str, ui: &crate::troubleshoot::UiSnapshot) -> anyhow::Result<std::path::PathBuf> {
+        let dir = crate::troubleshoot::bundle_dir()?;
+        let turns = self.get_history_in_session(session_id).await;
+        let private: Vec<usize> = self.sessions.lock().unwrap().get(session_id).map(|s| s.private_turns.clone()).unwrap_or_default();
+        let mut md = format!("# Conversation {session_id}\n\n");
+        for t in &turns {
+            let who = if t.role == "user" { "the owner" } else { "Loki" };
+            let body = if private.contains(&t.index) { "[withheld: kept local for privacy]".to_string() } else { t.content.clone() };
+            md.push_str(&format!("## {who} — {}\n", t.at.as_deref().unwrap_or("time unknown")));
+            if let Some(f) = &t.feedback {
+                md.push_str(&format!("(rated: thumbs {f})\n"));
+            }
+            if let Some(a) = &t.audit {
+                md.push_str(&format!("(Claude audit: {} — {})\n", a.verdict, a.summary));
+            }
+            md.push_str(&format!("\n{body}\n\n"));
+        }
+        std::fs::write(dir.join("transcript.md"), md)?;
+        let events = crate::event_log::read(session_id);
+        let skip: Vec<usize> = {
+            // user-turn ordinals of private turns, so their process records are withheld too
+            let guard = self.sessions.lock().unwrap();
+            match guard.get(session_id) {
+                Some(st) => {
+                    let convo: Vec<&Message> = st.history.iter().filter(|m| router::is_turn(m)).collect();
+                    private.iter().filter_map(|i| (0..=*i.min(&convo.len().saturating_sub(1))).rev().find(|j| convo.get(*j).map(|m| m.role == "user").unwrap_or(false))).map(|u| convo[..=u].iter().filter(|m| m.role == "user").count()).collect()
+                }
+                None => Vec::new(),
+            }
+        };
+        let mut n = 0;
+        let kept: Vec<serde_json::Value> = events
+            .into_iter()
+            .filter(|e| {
+                if e["ev"]["type"] == "user_message" {
+                    n += 1;
+                }
+                !skip.contains(&n)
+            })
+            .collect();
+        let tail: Vec<serde_json::Value> = kept.iter().rev().take(300).rev().cloned().collect();
+        std::fs::write(dir.join("events.txt"), crate::event_log::render(&tail))?;
+        if private.is_empty() {
+            if let Ok(out) = std::process::Command::new("journalctl").args(["-u", "loki-server", "-n", "250", "--no-pager", "-o", "short-iso"]).output() {
+                let log: String = String::from_utf8_lossy(&out.stdout).lines().map(|l| l.chars().take(600).collect::<String>()).collect::<Vec<_>>().join("\n");
+                std::fs::write(dir.join("server_log.txt"), log)?;
+            }
+        }
+        crate::troubleshoot::write_ui(&dir, ui);
+        Ok(dir)
+    }
+
+    pub async fn run_troubleshoot(&self, dir: &std::path::PathBuf, note: &str) -> Result<String, String> {
+        let repo = std::env::current_dir().map(|p| p.display().to_string()).unwrap_or_else(|_| ".".into());
+        let prompt = crate::troubleshoot::prompt(note, dir, &repo, dir.join("ui.png").exists());
+        let args = crate::troubleshoot::claude_args(dir, &repo);
+        self.claude.ask_with(&prompt, &args, dir.to_str()).await.map_err(|e| format!("Claude troubleshooting failed: {e}"))
+    }
+
     pub async fn list_sessions(&self) -> Vec<session_store::SessionSummary> {
         let mut out = session_store::list();
         let known: std::collections::HashSet<String> = out.iter().map(|s| s.session_id.clone()).collect();
@@ -1092,11 +1240,20 @@ impl Core {
         sessions
             .get(session_id)
             .map(|s| {
+                let audits = crate::audit::latest_by_index(session_id);
                 s.history
                     .iter()
                     .filter(|m| m.role == "user" || m.role == "assistant")
                     .filter(|m| !m.content.is_empty())
-                    .map(|m| ChatTurn { role: m.role.clone(), content: m.display.clone().unwrap_or_else(|| m.content.clone()) })
+                    .enumerate()
+                    .map(|(i, m)| ChatTurn {
+                        role: m.role.clone(),
+                        content: m.display.clone().unwrap_or_else(|| m.content.clone()),
+                        index: i,
+                        at: m.at.clone(),
+                        feedback: s.feedback.get(&i).cloned(),
+                        audit: audits.get(&i).cloned(),
+                    })
                     .collect()
             })
             .unwrap_or_default()

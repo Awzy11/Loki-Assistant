@@ -317,6 +317,8 @@ mod tests {
                 tool_name: None,
                 images: Vec::new(),
                 display: None,
+            thinking: String::new(),
+            at: None,
             })
         }
         fn is_cloud(&self) -> bool {

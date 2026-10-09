@@ -25,6 +25,10 @@ pub const CONVERSATION_LOG_DIR: &str = "98 - Loki Conversations";
 /// Falls back to a UTC Unix-time render (`civil_from_days` below) if the `date` subprocess
 /// is ever unavailable or fails — logging a conversation turn should never hard-fail over a
 /// timestamp format.
+pub fn now_local() -> String {
+    local_datetime_now()
+}
+
 fn local_datetime_now() -> String {
     run_date(&["+%Y-%m-%d %H:%M:%S %Z"]).unwrap_or_else(|| format!("{} (UTC fallback)", format_utc_datetime(now_unix_secs())))
 }
@@ -241,6 +245,7 @@ fn parse_log(content: &str) -> Vec<Message> {
         let mut parts = block.splitn(2, '\n');
         let heading = parts.next().unwrap_or("");
         let turn_content = parts.next().unwrap_or("").trim();
+        let at = heading.split_once(" — ").map(|(_, t)| t.trim().to_string()).filter(|t| !t.is_empty());
         let role = match heading.split(" — ").next().unwrap_or("").trim() {
             "User" => "user",
             "Loki" => "assistant",
@@ -254,6 +259,8 @@ fn parse_log(content: &str) -> Vec<Message> {
                 tool_name: None,
                 images: Vec::new(),
                 display: None,
+                thinking: String::new(),
+                at,
             });
         }
     }
