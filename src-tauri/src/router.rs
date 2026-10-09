@@ -20,8 +20,10 @@ use std::sync::Arc;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-/// True for failures meaning "this backend is out of capacity right now" — usage/rate limits,
-/// quota exhaustion, overload, upstream 5xx, or being unreachable. Deliberately a text match:
+/// True for failures meaning "this backend can't serve the turn right now" — usage/rate limits,
+/// quota exhaustion, overload, upstream 5xx, being unreachable, or (Claude CLI) not being
+/// logged in / an expired OAuth session, which should fail over with an explanation rather
+/// than surface as a dead end. Deliberately a text match:
 /// the Claude CLI reports its subscription limit as prose ("5-hour limit reached ∙ resets
 /// 3pm"), and the HTTP providers surface status codes inside their error strings. Timeouts are
 /// NOT included: a timed-out Claude turn may have been mid-way through vault writes, and
@@ -46,6 +48,11 @@ pub fn is_limit_error(msg: &str) -> bool {
         "connection refused",
         "error sending request",
         "couldn't run",
+        // Claude CLI login problems (fix: `claude /login` on the server).
+        "failed to authenticate",
+        "oauth session expired",
+        "not logged in",
+        "please run /login",
     ];
     NEEDLES.iter().any(|n| m.contains(n))
 }
@@ -219,6 +226,8 @@ mod tests {
         assert!(is_limit_error("RESOURCE_EXHAUSTED: quota exceeded"));
         assert!(is_limit_error("anthropic: overloaded_error"));
         assert!(!is_limit_error("claude CLI timed out after 120s"));
+        assert!(is_limit_error("claude CLI reported an error: Failed to authenticate: OAuth session expired and could not be refreshed"));
+        assert!(is_limit_error("Not logged in · Please run /login"));
         assert!(!is_limit_error("invalid api key"));
     }
 
