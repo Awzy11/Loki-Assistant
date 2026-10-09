@@ -1,8 +1,7 @@
 import { useEffect, useRef, useState } from "react";
-import ReactMarkdown from "react-markdown";
-import remarkGfm from "remark-gfm";
+import { BlockList, Markdown } from "./Blocks";
 import {
-  sendMessage,
+  streamMessage,
   getHistory,
   captureScreenshot,
   canCaptureScreen,
@@ -11,7 +10,10 @@ import {
   getScreenClearMarker,
   setScreenClearMarker,
   newSession,
+  type Block,
+  type StreamEvent,
   type Turn,
+  type UsageInfo,
 } from "./transport";
 import Settings from "./Settings";
 import Login from "./Login";
@@ -42,6 +44,21 @@ function viaBadge(via?: string) {
   );
 }
 
+/** "5h 43%" chip from the Claude CLI's rate-limit info; amber past 70%, red past 90%. */
+function usageChip(usage: UsageInfo | null) {
+  const w = usage?.unifiedWindows?.five_hour;
+  if (!w || typeof w.utilization !== "number") return null;
+  const pct = Math.round(w.utilization * 100);
+  const level = pct >= 90 ? "high" : pct >= 70 ? "mid" : "low";
+  const resets = w.resetsAt ? ` — resets ${new Date(w.resetsAt * 1000).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}` : "";
+  return (
+    <span className={`loki-usage loki-usage-${level}`} title={`Claude 5-hour usage window${resets}`}>
+      {" "}
+      · Claude 5h {pct}%
+    </span>
+  );
+}
+
 function App() {
   const [loggedIn, setLoggedIn] = useState(() => !!getStoredApiToken());
   const [view, setView] = useState<"chat" | "settings">("chat");
@@ -53,6 +70,11 @@ function App() {
   const [input, setInput] = useState("");
   const [sending, setSending] = useState(false);
   const [elapsedSec, setElapsedSec] = useState(0);
+  // The turn being streamed right now. `null` when idle.
+  const [live, setLive] = useState<Block[] | null>(null);
+  const [liveStatus, setLiveStatus] = useState<string | null>(null);
+  const [usage, setUsage] = useState<UsageInfo | null>(null);
+  const abortRef = useRef<AbortController | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [inRoutineMode, setInRoutineMode] = useState(false);
   const [forceLocal, setForceLocal] = useState(false);
@@ -120,7 +142,7 @@ function App() {
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: "smooth" });
-  }, [history]);
+  }, [history, live]);
 
   // Auto-grow the textarea to fit its content (up to a CSS-enforced max-height, past which
   // it scrolls internally) — routine-mode replies can genuinely run to several lines (EOD's
@@ -147,6 +169,41 @@ function App() {
     return () => clearInterval(id);
   }, [sending]);
 
+  /** Folds one stream event into the live blocks. Returns the new blocks (immutably). */
+  function applyEvent(blocks: Block[], ev: StreamEvent): Block[] {
+    switch (ev.type) {
+      case "text_delta": {
+        const last = blocks[blocks.length - 1];
+        if (last && last.kind === "text") return [...blocks.slice(0, -1), { kind: "text", text: last.text + ev.text }];
+        return [...blocks, { kind: "text", text: ev.text }];
+      }
+      case "reset":
+        return [];
+      case "tool_start":
+        return [...blocks, { kind: "tool", id: ev.id, name: ev.name, input: ev.input }];
+      case "tool_result":
+        return blocks.map((b) =>
+          b.kind === "tool" && b.id === ev.id ? { ...b, result: ev.content, isError: ev.is_error } : b,
+        );
+      default:
+        return blocks;
+    }
+  }
+
+  function stop() {
+    abortRef.current?.abort();
+  }
+
+  // Esc stops a running reply (the textarea is disabled while sending, so listen on window).
+  useEffect(() => {
+    if (!sending) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") abortRef.current?.abort();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [sending]);
+
   async function send() {
     const message = input.trim();
     if (!message || sending) return;
@@ -161,20 +218,51 @@ function App() {
     setError(null);
     setHistory((h) => [...h, { role: "user", content: images.length ? `${message}\n\n📎 screenshot attached` : message }]);
     setSending(true);
+    setLive([]);
+    setLiveStatus(null);
+    const controller = new AbortController();
+    abortRef.current = controller;
+    let blocks: Block[] = [];
+    let finished = false;
     try {
-      const { reply, inRoutineMode: nowInRoutine, forceLocal: nowForceLocal, via } = await sendMessage(message, images);
-      setHistory((h) => [...h, { role: "assistant", content: reply, via }]);
-      setInRoutineMode(nowInRoutine);
-      setForceLocal(nowForceLocal);
+      await streamMessage(
+        message,
+        images,
+        (ev) => {
+          if (ev.type === "status") setLiveStatus(ev.message);
+          else if (ev.type === "usage") setUsage(ev.info);
+          else if (ev.type === "error") throw new Error(ev.message);
+          else if (ev.type === "done") {
+            finished = true;
+            const hasText = blocks.some((b) => b.kind === "text" && b.text.trim());
+            const final = hasText ? blocks : [...blocks, { kind: "text" as const, text: ev.reply }];
+            setHistory((h) => [
+              ...h,
+              { role: "assistant", content: ev.reply, via: ev.via, note: ev.note ?? undefined, blocks: final },
+            ]);
+            setInRoutineMode(ev.in_routine_mode);
+            setForceLocal(ev.force_local);
+          } else {
+            blocks = applyEvent(blocks, ev);
+            setLive(blocks);
+          }
+        },
+        controller.signal,
+      );
+      if (!finished && !controller.signal.aborted) throw new Error("The connection closed before Loki finished replying.");
     } catch (e) {
-      const raw = String(e);
-      const hint =
-        raw.includes("Failed to fetch") || raw.includes("NetworkError")
-          ? " — this usually means the connection dropped mid-request, not that Loki crashed. Open-ended questions can genuinely take 60-90+ seconds with this model; if it's been under a minute, try again rather than assuming something's broken."
-          : "";
-      setError(raw + hint);
+      if (controller.signal.aborted) {
+        // Stop pressed: keep what streamed so far, marked as interrupted.
+        const text = blocks.filter((b) => b.kind === "text").map((b) => (b as { text: string }).text).join("\n\n");
+        setHistory((h) => [...h, { role: "assistant", content: text, blocks, stopped: true }]);
+      } else {
+        setError(String(e instanceof Error ? e.message : e));
+      }
     } finally {
       setSending(false);
+      setLive(null);
+      setLiveStatus(null);
+      abortRef.current = null;
     }
   }
 
@@ -207,7 +295,10 @@ function App() {
             </button>
           </nav>
         </div>
-        <span className="loki-subtitle">v0 — BYOK model layer, local-first by default</span>
+        <span className="loki-subtitle">
+          Claude Code by default, local-first for anything sensitive
+          {usageChip(usage)}
+        </span>
       </header>
 
       {view === "settings" ? (
@@ -252,16 +343,20 @@ function App() {
             <div className="loki-turn-role">
               {turn.role === "user" ? "You" : "Loki"}
               {turn.role === "assistant" && viaBadge(turn.via)}
+              {turn.stopped && <span className="loki-stopped-tag">stopped</span>}
             </div>
-            <div className="loki-turn-content">
-              <ReactMarkdown remarkPlugins={[remarkGfm]}>{turn.content}</ReactMarkdown>
-            </div>
+            {turn.note && <div className="loki-turn-note">{turn.note}</div>}
+            {turn.blocks ? <BlockList blocks={turn.blocks} /> : <Markdown text={turn.content} />}
           </div>
         ))}
         {sending && (
-          <div className="loki-turn loki-turn-assistant loki-thinking">
-            Loki is thinking… {elapsedSec}s
-            {elapsedSec > 20 && <span className="loki-thinking-note"> — open-ended questions can take 60-90s+ with this model</span>}
+          <div className="loki-turn loki-turn-assistant loki-live">
+            <div className="loki-turn-role">Loki</div>
+            {liveStatus && <div className="loki-turn-note">{liveStatus}</div>}
+            {live && live.length > 0 && <BlockList blocks={live} />}
+            <div className="loki-thinking">
+              <span className="loki-spinner" /> working… {elapsedSec}s
+            </div>
           </div>
         )}
         {error && <div className="loki-error">Error: {error}</div>}
@@ -315,9 +410,15 @@ function App() {
           }
           disabled={sending}
         />
-        <button type="submit" disabled={sending || !input.trim()}>
-          Send
-        </button>
+        {sending ? (
+          <button type="button" className="loki-stop" onClick={stop} title="Stop this reply (Esc)">
+            ■ Stop
+          </button>
+        ) : (
+          <button type="submit" disabled={!input.trim()}>
+            Send
+          </button>
+        )}
       </form>
         </>
       )}

@@ -2,7 +2,54 @@
  * — history restored via `getHistory` doesn't carry it, since it isn't persisted anywhere
  * (the vault conversation log has no per-turn backend field). `undefined` means "unknown /
  * not tracked for this turn," not "was local" — don't treat it as a local indicator. */
-export type Turn = { role: "user" | "assistant"; content: string; via?: string };
+export type Turn = {
+  role: "user" | "assistant";
+  content: string;
+  via?: string;
+  /** Why a fallback model answered, e.g. "Claude Code hit its usage limit — answered by gemini." */
+  note?: string;
+  /** Streamed text + tool calls for a turn produced this page session (not restored history). */
+  blocks?: Block[];
+  /** The user pressed Stop before the reply finished. */
+  stopped?: boolean;
+};
+
+export type ToolBlock = {
+  kind: "tool";
+  id: string;
+  name: string;
+  input: unknown;
+  result?: string;
+  isError?: boolean;
+};
+export type TextBlock = { kind: "text"; text: string };
+export type Block = TextBlock | ToolBlock;
+
+/** Mirrors `ChatEvent` in src-tauri/src/events.rs (serde tag = "type"). */
+export type StreamEvent =
+  | { type: "started"; session_id: string }
+  | { type: "text_delta"; text: string }
+  | { type: "reset" }
+  | { type: "tool_start"; id: string; name: string; input: unknown }
+  | { type: "tool_result"; id: string; content: string; is_error: boolean }
+  | { type: "status"; message: string }
+  | { type: "usage"; info: UsageInfo }
+  | {
+      type: "done";
+      session_id: string;
+      reply: string;
+      via: string;
+      note: string | null;
+      in_routine_mode: boolean;
+      force_local: boolean;
+    }
+  | { type: "error"; message: string };
+
+/** Subset of the Claude CLI's `rate_limit_event.rate_limit_info` that the UI uses. */
+export type UsageInfo = {
+  status?: string;
+  unifiedWindows?: Record<string, { utilization?: number; resetsAt?: number }>;
+};
 export type ChatResult = { reply: string; inRoutineMode: boolean; forceLocal: boolean; via: string };
 export type HistoryResult = { turns: Turn[]; inRoutineMode: boolean; forceLocal: boolean };
 
@@ -144,6 +191,55 @@ export async function sendMessage(message: string, images: string[] = []): Promi
   const body = await res.json();
   rememberSessionId(body.session_id);
   return { reply: body.reply, inRoutineMode: body.in_routine_mode, forceLocal: body.force_local, via: body.via };
+}
+
+/**
+ * Streaming variant of `sendMessage`: POSTs to `/api/v1/chat/stream` and calls `onEvent` for
+ * each server-sent event. Resolves when the stream ends; rejects on HTTP/network failure.
+ * Aborting `signal` closes the connection, which makes the server cancel the turn (it kills
+ * the Claude process) — that is how the Stop button works.
+ *
+ * Uses `fetch` + a stream reader rather than `EventSource` because the endpoint needs the
+ * bearer-token `Authorization` header, which `EventSource` can't send.
+ */
+export async function streamMessage(
+  message: string,
+  images: string[],
+  onEvent: (ev: StreamEvent) => void,
+  signal: AbortSignal,
+): Promise<void> {
+  const token = getStoredApiToken();
+  if (!token) {
+    throw new Error("No Loki API token set — log in or open Settings and paste the token.");
+  }
+  const res = await fetch("/api/v1/chat/stream", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+    body: JSON.stringify({ session_id: sessionId ?? undefined, message, ...(images.length ? { images } : {}) }),
+    signal,
+  });
+  if (!res.ok || !res.body) throw new Error(await res.text());
+  const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
+  let buf = "";
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    buf += value;
+    let sep: number;
+    while ((sep = buf.indexOf("\n\n")) >= 0) {
+      const frame = buf.slice(0, sep);
+      buf = buf.slice(sep + 2);
+      const data = frame
+        .split("\n")
+        .filter((l) => l.startsWith("data:"))
+        .map((l) => l.slice(5).trimStart())
+        .join("\n");
+      if (!data) continue; // keep-alive comment frames have no data
+      const ev = JSON.parse(data) as StreamEvent;
+      if (ev.type === "started") rememberSessionId(ev.session_id);
+      onEvent(ev);
+    }
+  }
 }
 
 /** Captures the screen via the Tauri `capture_screenshot` command (#13) — only reachable when

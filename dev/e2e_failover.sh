@@ -33,10 +33,11 @@ binary_path = "$ROOT/dev/fake_claude.sh"
 routine_working_dir = "$T"
 TOML
 python3 $ROOT/dev/fake_llm_server.py 9101 & python3 $ROOT/dev/mock_obsidian_server.py --root $T/vault --port 27124 --token t >/dev/null 2>&1 &
-LOKI_CLAUDE_COOLDOWN_SECS=4 LOKI_PORT=8499 LOKI_BIND=127.0.0.1 $ROOT/src-tauri/target/debug/loki-server >$T/server.log 2>&1 &
+LOKI_STATIC_DIR=$ROOT/dist LOKI_CLAUDE_COOLDOWN_SECS=4 LOKI_PORT=8499 LOKI_BIND=127.0.0.1 $ROOT/src-tauri/target/debug/loki-server >$T/server.log 2>&1 &
 sleep 3; grep -q listening $T/server.log || { echo "server failed to start:"; cat $T/server.log; exit 1; }
 PW=$(grep password: $T/server.log | awk '{print $2}')
 TOKEN=$(curl -s -X POST localhost:8499/api/login -H 'Content-Type: application/json' -d "{\"username\":\"user\",\"password\":\"$PW\"}" | python3 -c 'import sys,json;print(json.load(sys.stdin)["token"])')
+if [ "${1:-}" = "--serve" ]; then echo "UI: http://127.0.0.1:8499  user=user password=$PW"; sleep ${2:-1800}; exit 0; fi
 chat() { curl -s -X POST localhost:8499/api/v1/chat -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' -d "{\"session_id\":\"e2e\",\"message\":\"$1\"}"; echo; }
 echo "1) Claude healthy:";           chat "first question"
 touch $FAKE_CLAUDE_STATE/limit
