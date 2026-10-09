@@ -83,6 +83,11 @@ struct V1ChatRequest {
     /// attached without capabilities, so device requests are never routed to it.
     #[serde(default)]
     client: Option<crate::bus::ClientInfo>,
+    /// Keep the turn running if this connection drops (a phone leaving the page); the caller
+    /// cancels explicitly via `POST /api/v1/chat/cancel`. Without it, a dropped stream aborts
+    /// the turn (what `loki-cli` relies on for Stop).
+    #[serde(default)]
+    detach: bool,
 }
 
 #[derive(serde::Serialize)]
@@ -244,6 +249,8 @@ struct V1HistoryResponse {
     turns: Vec<crate::core::ChatTurn>,
     in_routine_mode: bool,
     force_local: bool,
+    /// A turn is running in this session right now (lets a client that lost its stream reattach).
+    busy: bool,
 }
 
 async fn v1_history(State(core): State<Arc<Core>>, Query(params): Query<HashMap<String, String>>) -> impl IntoResponse {
@@ -251,7 +258,8 @@ async fn v1_history(State(core): State<Arc<Core>>, Query(params): Query<HashMap<
     let turns = core.get_history_in_session(&session_id).await;
     let in_routine_mode = core.is_in_routine_mode(&session_id);
     let force_local = core.is_force_local(&session_id);
-    Json(V1HistoryResponse { turns, in_routine_mode, force_local })
+    let busy = core.is_busy(&session_id);
+    Json(V1HistoryResponse { turns, in_routine_mode, force_local, busy })
 }
 
 /// Builds the HTTP API router. `static_dir`, if given, is the built frontend
@@ -277,6 +285,7 @@ pub fn router(core: Arc<Core>, static_dir: Option<PathBuf>) -> Router {
         .route("/api/config/claude", get(get_claude_config).post(save_claude_config))
         .route("/api/v1/chat", post(v1_chat))
         .route("/api/v1/chat/stream", post(v1_chat_stream))
+        .route("/api/v1/chat/cancel", post(v1_chat_cancel))
         .route("/api/v1/sessions/events", get(v1_watch))
         .route("/api/v1/bridge/respond", post(bridge_respond))
         .route("/api/v1/bridge/device", post(bridge_device))
@@ -338,12 +347,18 @@ pub fn router(core: Arc<Core>, static_dir: Option<PathBuf>) -> Router {
 /// Aborts the spawned turn when dropped. The SSE response stream owns one, so a client that
 /// disconnects (closes the tab, or presses Stop, which aborts its fetch) drops the stream,
 /// which aborts the turn: the Claude child is killed and the session's busy flag released.
-struct AbortOnDrop(tokio::task::JoinHandle<()>);
+struct AbortOnDrop(Option<tokio::task::AbortHandle>);
 impl Drop for AbortOnDrop {
     fn drop(&mut self) {
-        self.0.abort();
+        if let Some(h) = self.0.take() {
+            h.abort();
+        }
     }
 }
+
+/// Running streamed turns by session, so `POST /api/v1/chat/cancel` can stop a detached one.
+static RUNNING_TURNS: std::sync::LazyLock<std::sync::Mutex<HashMap<String, tokio::task::AbortHandle>>> =
+    std::sync::LazyLock::new(Default::default);
 
 fn sse_event(ev: &crate::events::ChatEvent) -> axum::response::sse::Event {
     use axum::response::sse::Event;
@@ -375,6 +390,7 @@ async fn v1_chat_stream(
     use crate::events::{ChatEvent, EventSink};
 
     let session_id = req.session_id.clone().unwrap_or_else(|| core.new_session());
+    let req_detach = req.detach;
     let client = normalized_client(req.client.clone());
     let (rx, sub) = core.bus().subscribe(&session_id, client.clone());
     let sink = EventSink { bus: core.bus().clone(), session_id: session_id.clone(), client_id: client.id.clone() };
@@ -382,6 +398,7 @@ async fn v1_chat_stream(
     let task = {
         let core = core.clone();
         let session_id = session_id.clone();
+        let session_id_done = session_id.clone();
         tokio::spawn(async move {
             let result = core.send_message_streaming(&session_id, req.message, true, req.images, Some(sink.clone())).await;
             let terminal = match result {
@@ -396,11 +413,13 @@ async fn v1_chat_stream(
                 Err(e) => ChatEvent::Error { message: e.to_string() },
             };
             sink.send(terminal);
+            RUNNING_TURNS.lock().unwrap().remove(&session_id_done);
         })
     };
+    RUNNING_TURNS.lock().unwrap().insert(session_id.clone(), task.abort_handle());
 
     // The requester's stream ends with its own turn's terminal event; `sub` keeps it attached.
-    let stream = futures_util::stream::unfold((rx, AbortOnDrop(task), sub, false), |(mut rx, guard, sub, finished)| async move {
+    let stream = futures_util::stream::unfold((rx, AbortOnDrop(if req_detach { None } else { Some(task.abort_handle()) }), sub, false), |(mut rx, guard, sub, finished)| async move {
         if finished {
             return None;
         }
@@ -409,6 +428,22 @@ async fn v1_chat_stream(
         Some((Ok(sse_event(&ev)), (rx, guard, sub, terminal)))
     });
     Sse::new(stream).keep_alive(KeepAlive::default())
+}
+
+#[derive(Deserialize)]
+struct CancelRequest {
+    session_id: String,
+}
+
+/// `POST /api/v1/chat/cancel` — stop the running streamed turn of a session (the Stop button).
+async fn v1_chat_cancel(Json(req): Json<CancelRequest>) -> StatusCode {
+    match RUNNING_TURNS.lock().unwrap().remove(&req.session_id) {
+        Some(h) => {
+            h.abort();
+            StatusCode::OK
+        }
+        None => StatusCode::NOT_FOUND,
+    }
 }
 
 #[derive(Deserialize)]

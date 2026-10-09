@@ -68,7 +68,7 @@ export type UsageInfo = {
   unifiedWindows?: Record<string, { utilization?: number; resetsAt?: number }>;
 };
 export type ChatResult = { reply: string; inRoutineMode: boolean; forceLocal: boolean; via: string };
-export type HistoryResult = { turns: Turn[]; inRoutineMode: boolean; forceLocal: boolean };
+export type HistoryResult = { turns: Turn[]; inRoutineMode: boolean; forceLocal: boolean; busy: boolean };
 
 /**
  * One transport now, not two: the desktop app became a thin native shell (2026-08-30) — a
@@ -291,6 +291,7 @@ export async function streamMessage(
       session_id: sessionId ?? undefined,
       message,
       client: await clientInfo(),
+      detach: true, // survive the connection dropping (phone backgrounded); Stop calls cancelTurn
       ...(images.length ? { images } : {}),
     }),
     signal,
@@ -317,6 +318,16 @@ export async function streamMessage(
       onEvent(ev);
     }
   }
+}
+
+/** Stops the running turn of the current conversation (Stop button). */
+export async function cancelTurn(): Promise<void> {
+  if (!sessionId) return;
+  await fetch("/api/v1/chat/cancel", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...authHeaderIfPresent() },
+    body: JSON.stringify({ session_id: sessionId }),
+  }).catch(() => {});
 }
 
 /**
@@ -392,15 +403,15 @@ export async function canCaptureScreen(): Promise<boolean> {
 }
 
 export async function getHistory(): Promise<HistoryResult> {
-  if (!sessionId) return { turns: [], inRoutineMode: false, forceLocal: false };
+  if (!sessionId) return { turns: [], inRoutineMode: false, forceLocal: false, busy: false };
   const token = getStoredApiToken();
-  if (!token) return { turns: [], inRoutineMode: false, forceLocal: false };
+  if (!token) return { turns: [], inRoutineMode: false, forceLocal: false, busy: false };
   const res = await fetch(`/api/v1/history?session_id=${encodeURIComponent(sessionId)}`, {
     headers: { Authorization: `Bearer ${token}` },
   });
   if (!res.ok) throw new Error(await res.text());
   const body = await res.json();
-  return { turns: body.turns, inRoutineMode: body.in_routine_mode, forceLocal: body.force_local };
+  return { turns: body.turns, inRoutineMode: body.in_routine_mode, forceLocal: body.force_local, busy: !!body.busy };
 }
 
 /** A `[llm]`/`[embedding]` backend as read back from config.toml + the encrypted secrets

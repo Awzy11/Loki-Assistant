@@ -11,6 +11,7 @@ import {
   setScreenClearMarker,
   newSession,
   listSessions,
+  cancelTurn,
   renameSession,
   listEngines,
   setEngine,
@@ -73,6 +74,12 @@ function usageChip(usage: UsageInfo | null) {
 }
 
 /** Same breakpoint as the CSS where the conversations sidebar becomes an overlay drawer. */
+class DroppedStream extends Error {
+  constructor() {
+    super("The connection closed before Loki finished replying.");
+  }
+}
+
 function isNarrowScreen(): boolean {
   return typeof window !== "undefined" && window.matchMedia("(max-width: 700px)").matches;
 }
@@ -109,6 +116,7 @@ function App() {
   // A turn another client (phone, sidebar, another window) is running on this conversation.
   const [remoteBusy, setRemoteBusy] = useState(false);
   const abortRef = useRef<AbortController | null>(null);
+  const recoverTimer = useRef<number | undefined>(undefined);
   // Mirror of the live blocks for handlers that run outside the render that created them
   // (stream callbacks, approval-button clicks).
   const liveRef = useRef<Block[]>([]);
@@ -130,7 +138,10 @@ function App() {
 
   function reloadHistory() {
     return getHistory()
-      .then(({ turns, inRoutineMode: restored, forceLocal: restoredForceLocal }) => {
+      .then(({ turns, inRoutineMode: restored, forceLocal: restoredForceLocal, busy }) => {
+        // A turn that outlived our connection is still running server-side: show it as busy;
+        // the mirror below reattaches and `done` reloads the finished reply.
+        if (abortRef.current === null) setRemoteBusy(busy);
         setHistory(turns);
         // Clamp to `turns.length` in case the marker is stale (e.g. left over from a
         // session that got reset) — never hide a turn count larger than what actually exists.
@@ -382,15 +393,35 @@ function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [loggedIn, currentId, sending]);
 
+  // Coming back to the page (or the network returning): resync from the server, since the
+  // phone may have suspended us mid-turn.
+  useEffect(() => {
+    const resync = () => {
+      if (document.visibilityState === "hidden" || abortRef.current !== null) return;
+      reloadHistory();
+      refreshSessions();
+    };
+    document.addEventListener("visibilitychange", resync);
+    window.addEventListener("online", resync);
+    window.addEventListener("pageshow", resync);
+    return () => {
+      document.removeEventListener("visibilitychange", resync);
+      window.removeEventListener("online", resync);
+      window.removeEventListener("pageshow", resync);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   function stop() {
     abortRef.current?.abort();
+    cancelTurn();
   }
 
   // Esc stops a running reply (the textarea is disabled while sending, so listen on window).
   useEffect(() => {
     if (!sending) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") abortRef.current?.abort();
+      if (e.key === "Escape") stop();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
@@ -442,13 +473,17 @@ function App() {
         },
         controller.signal,
       );
-      if (!finished && !controller.signal.aborted) throw new Error("The connection closed before Loki finished replying.");
+      if (!finished && !controller.signal.aborted) throw new DroppedStream();
     } catch (e) {
       if (controller.signal.aborted) {
         // Stop pressed: keep what streamed so far, marked as interrupted.
         blocks = liveRef.current;
         const text = blocks.filter((b) => b.kind === "text").map((b) => (b as { text: string }).text).join("\n\n");
         setHistory((h) => [...h, { role: "assistant", content: text, blocks, stopped: true }]);
+      } else if (e instanceof DroppedStream || e instanceof TypeError) {
+        // The connection dropped (phone left the page, network blip) — not a failed turn. It
+        // keeps running on the server; pick it back up from there.
+        recoverTimer.current = window.setTimeout(reloadHistory, 800);
       } else {
         setError(String(e instanceof Error ? e.message : e));
       }

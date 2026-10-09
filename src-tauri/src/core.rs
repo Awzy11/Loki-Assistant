@@ -1078,6 +1078,10 @@ impl Core {
     /// Whether `session_id` currently has the `/exit` local-only override active — see
     /// `ROUTINE_EXIT_COMMAND`'s doc comment. Surfaced alongside `is_in_routine_mode` so the
     /// frontend can distinguish "never talked to Claude yet" from "deliberately forced local."
+    pub fn is_busy(&self, session_id: &str) -> bool {
+        self.sessions.lock().unwrap().get(session_id).map(|s| s.busy).unwrap_or(false)
+    }
+
     pub fn is_force_local(&self, session_id: &str) -> bool {
         self.sessions.lock().unwrap().get(session_id).map(|s| s.force_local).unwrap_or(false)
     }
