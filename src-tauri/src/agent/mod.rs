@@ -22,6 +22,29 @@ const KNOWLEDGE_STORE_NOTE: &str = "\n\nOlder parts of a long conversation may a
 /// which is always true now that Phase 2 exists, so this is currently a fixed concat rather
 /// than a real template — deliberately not over-built ahead of Phase 3/4/5 actually adding
 /// more describable sources (imported/connected PKMS content).
+/// Removes model-internal artefacts from a final answer: reasoning that leaked ahead of a
+/// `</think>`, and raw `<tool_call>` markup the model wrote as text (it cannot run once the
+/// round limit has withdrawn the tools). An answer that was only tool markup becomes a plain
+/// explanation instead of garbage.
+pub(crate) fn clean_reply(raw: &str) -> String {
+    let mut t = raw.to_string();
+    if let Some(i) = t.rfind("</think>") {
+        t = t[i + "</think>".len()..].to_string();
+    }
+    let had_tool_markup = t.contains("<tool_call>");
+    while let Some(a) = t.find("<tool_call>") {
+        match t[a..].find("</tool_call>") {
+            Some(b) => t.replace_range(a..a + b + "</tool_call>".len(), ""),
+            None => t.truncate(a),
+        }
+    }
+    let t = t.trim().to_string();
+    if t.is_empty() && had_tool_markup {
+        return "I ran out of steps before I could finish that — say \"continue\" and I'll pick up from here.".to_string();
+    }
+    if t.is_empty() { raw.trim().to_string() } else { t }
+}
+
 const SYSTEM_PROMPT_BASE_HEAD: &str = "You are Loki, the owner's personal agent.";
 
 fn system_prompt(local_context: &str) -> String {
@@ -205,6 +228,14 @@ pub async fn run_turn(
 
         let tool_calls = reply.tool_calls.clone().unwrap_or_default();
         if tool_calls.is_empty() || is_last_round {
+            let mut reply = reply;
+            let cleaned = clean_reply(&reply.content);
+            if cleaned != reply.content {
+                // Drop what streamed (reasoning scratch, raw tool-call markup) and show the clean text.
+                emit(sink, ChatEvent::Reset);
+                emit(sink, ChatEvent::TextDelta { text: cleaned.clone() });
+                reply.content = cleaned;
+            }
             let final_text = reply.content.clone();
             history.push(reply.clone());
             context_for_model.push(reply);
@@ -293,4 +324,29 @@ pub async fn run_turn(
     }
 
     unreachable!("loop always returns on the last round")
+}
+
+#[cfg(test)]
+mod clean_reply_tests {
+    use super::clean_reply;
+
+    #[test]
+    fn strips_leaked_reasoning_before_think_close() {
+        assert_eq!(clean_reply("Let me count... four?\n</think>\n\nSo long!"), "So long!");
+    }
+
+    #[test]
+    fn strips_tool_call_markup() {
+        assert_eq!(clean_reply("Checking.\n<tool_call><function=search_tools></function></tool_call>"), "Checking.");
+    }
+
+    #[test]
+    fn markup_only_becomes_an_explanation() {
+        assert!(clean_reply("<tool_call><function=x>").contains("ran out of steps"));
+    }
+
+    #[test]
+    fn plain_text_untouched() {
+        assert_eq!(clean_reply("Paris."), "Paris.");
+    }
 }
