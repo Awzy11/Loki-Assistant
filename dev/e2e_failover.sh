@@ -39,6 +39,10 @@ bridge_binary = "$ROOT/src-tauri/target/debug/loki-bridge-mcp"
 bridge_url = "http://127.0.0.1:8499"
 mode = "${CLAUDE_MODE:-delegated}"
 extra_allowed_tools = ["mcp__fake__get_time"]
+[remote]
+hosts = ["laptop"]
+[skills]
+dirs = ["$T/home/.claude/skills"]
 [mcp]
 import_claude_servers = false
 [[mcp.servers]]
@@ -47,7 +51,7 @@ command = "python3"
 args = ["$ROOT/dev/fake_mcp.py"]
 TOML
 python3 $ROOT/dev/fake_llm_server.py 9101 & python3 $ROOT/dev/mock_obsidian_server.py --root $T/vault --port 27124 --token t >/dev/null 2>&1 &
-start_server() { HOME=$T/home LOKI_STATIC_DIR=$ROOT/dist LOKI_CLAUDE_COOLDOWN_SECS=4 LOKI_PORT=8499 LOKI_BIND=127.0.0.1 $ROOT/src-tauri/target/debug/loki-server >$T/server.log 2>&1 & SERVER_PID=$!; }
+start_server() { LOKI_SSH_BIN=$ROOT/dev/fakebin/ssh HOME=$T/home LOKI_STATIC_DIR=$ROOT/dist LOKI_CLAUDE_COOLDOWN_SECS=4 LOKI_PORT=8499 LOKI_BIND=127.0.0.1 $ROOT/src-tauri/target/debug/loki-server >$T/server.log 2>&1 & SERVER_PID=$!; }
 start_server
 sleep 3; grep -q listening $T/server.log || { echo "server failed to start:"; cat $T/server.log; exit 1; }
 PW=$(grep password: $T/server.log | awk '{print $2}')
@@ -122,6 +126,12 @@ fi
 if [ "${1:-}" = "--multi" ]; then
   touch $FAKE_CLAUDE_STATE/limit  # force the local (Loki-harness) path
   node $ROOT/dev/multi_client.mjs http://127.0.0.1:8499 "$TOKEN"; exit $?
+fi
+if [ "${1:-}" = "--remote" ]; then
+  touch $FAKE_CLAUDE_STATE/limit  # force the local (Loki-harness) path
+  echo "remote_run_command: allow-listed host (approve) then a host NOT on the list:"
+  node $ROOT/dev/sse_client.mjs http://127.0.0.1:8499 "$TOKEN" "remote test please" --allow 2>&1 | grep -E '"type":"(permission_request|tool_result|done)"' | sed -E 's/"input":(\{[^}]*\}).*/"input":\1/; s/.*"reply":"(.{0,200}).*"via".*/DONE: \1/' | cut -c1-230
+  exit 0
 fi
 if [ "${1:-}" = "--cli" ]; then
   touch $FAKE_CLAUDE_STATE/limit  # force the local (Loki-harness) path

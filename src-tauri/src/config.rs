@@ -178,6 +178,32 @@ impl Default for ContextConfig {
     }
 }
 
+/// Where skills live (`[skills]` in config.toml). Default: Claude Code's own `~/.claude/skills`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SkillsConfig {
+    #[serde(default = "default_skill_dirs")]
+    pub dirs: Vec<String>,
+}
+
+fn default_skill_dirs() -> Vec<String> {
+    vec!["~/.claude/skills".to_string()]
+}
+
+impl Default for SkillsConfig {
+    fn default() -> Self {
+        Self { dirs: default_skill_dirs() }
+    }
+}
+
+/// Machines Loki may run commands on over SSH (`[remote]` in config.toml). Each name must be an
+/// SSH alias configured on the server (`~/.ssh/config`), ideally with its own key. Empty = the
+/// `remote_run_command` tool isn't offered at all.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct RemoteConfig {
+    #[serde(default)]
+    pub hosts: Vec<String>,
+}
+
 /// One MCP server Loki connects to as a client. Either `command` (stdio) or `url`
 /// (Streamable HTTP; an mcp-proxy `…/sse` URL is mapped to its `…/mcp` sibling).
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -244,6 +270,10 @@ pub struct Config {
     pub mcp: McpConfig,
     #[serde(default)]
     pub context: ContextConfig,
+    #[serde(default)]
+    pub remote: RemoteConfig,
+    #[serde(default)]
+    pub skills: SkillsConfig,
 }
 
 impl Config {

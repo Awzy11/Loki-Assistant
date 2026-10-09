@@ -58,6 +58,19 @@ class H(BaseHTTPRequestHandler):
             if n == 0: return call2("device_read_file", {"path": "/etc/hostname"})
             if n == 1: return call2("call_tool", {"name": "mcp__fake__echo", "arguments": {"text": "multi"}})
             text = "multi done: " + " | ".join(m.get("content", "")[:40] for m in msgs if m.get("role") == "tool")
+        elif body.get("model") == "good" and body.get("tools") and any(
+            m.get("role") == "user" and "remote test" in (m.get("content") or "") for m in msgs
+        ):
+            n = sum(1 for m in msgs if m.get("role") == "tool")
+            if n == 0:
+                return self._send(200, {"choices": [{"index": 0, "finish_reason": "tool_calls", "message": {
+                    "role": "assistant", "content": "", "tool_calls": [{"id": "r0", "type": "function", "function": {
+                        "name": "remote_run_command", "arguments": json.dumps({"host": "laptop", "command": "hyprctl version"})}}]}}]})
+            if n == 1:
+                return self._send(200, {"choices": [{"index": 0, "finish_reason": "tool_calls", "message": {
+                    "role": "assistant", "content": "", "tool_calls": [{"id": "r1", "type": "function", "function": {
+                        "name": "remote_run_command", "arguments": json.dumps({"host": "evilhost", "command": "id"})}}]}}]})
+            text = "remote done: " + " | ".join(m.get("content", "")[:70] for m in msgs if m.get("role") == "tool")
         elif any(m.get("role") == "tool" for m in msgs):
             text = "tool said: " + [m for m in msgs if m.get("role") == "tool"][-1].get("content", "")
         else:

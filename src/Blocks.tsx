@@ -8,6 +8,10 @@ import { canAlwaysAllow, type Block, type PermissionBlock, type ToolBlock } from
 function summarizeInput(input: unknown): string {
   if (!input || typeof input !== "object") return "";
   const obj = input as Record<string, unknown>;
+  // Remote commands: the host matters as much as the command.
+  if (typeof obj.host === "string" && typeof obj.command === "string") {
+    return `${obj.host} $ ${obj.command}`.replace(/\s+/g, " ").slice(0, 160);
+  }
   const preferred = ["file_path", "path", "filepath", "command", "query", "pattern", "url", "title", "content"];
   for (const key of preferred) {
     if (typeof obj[key] === "string") return String(obj[key]).replace(/\s+/g, " ").slice(0, 120);

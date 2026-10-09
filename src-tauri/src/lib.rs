@@ -23,6 +23,7 @@ pub mod providers;
 pub mod router;
 pub mod secrets;
 pub mod server;
+pub mod skills;
 pub mod tool_policy;
 pub mod session_store;
 

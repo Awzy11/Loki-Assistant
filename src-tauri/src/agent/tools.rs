@@ -28,6 +28,7 @@ pub struct ToolCtx<'a> {
     pub session_id: &'a str,
     /// Standing instructions + memory, for `read_guidance` / `read_memory`.
     pub context: &'a crate::local_context::LocalContext,
+    pub skills: &'a crate::skills::Skills,
 }
 
 /// Fire-and-forget re-ingest of one vault note into the knowledge store, used after Loki
@@ -50,6 +51,12 @@ pub trait Tool: Send + Sync {
     /// for `escalate_to_claude`'s behavior — see `ToolRegistry::tier_of`'s doc comment
     /// and `agent::run_turn`'s special-case handling of that one tool name.
     fn tier(&self) -> Tier;
+    /// Rejects arguments that can never succeed (e.g. a host that isn't allow-listed) BEFORE the
+    /// user is asked to approve the call — nobody should be prompted for something that will be
+    /// refused anyway. Default: accept.
+    fn validate(&self, _args: &Value) -> Result<(), String> {
+        Ok(())
+    }
     /// True for the `fs_*` tools (#13) — `Core`/`agent::run_turn` never calls `execute` on
     /// these; the device Loki is talking through (the desktop app) executes them locally and
     /// hands the result back via `/api/v1/chat/tool-result`, since the files these touch live
@@ -97,6 +104,19 @@ impl ToolRegistry {
         r.mcp = Some(hub);
         r.policy = policy;
         r
+    }
+
+    /// Adds `remote_run_command` for the allow-listed SSH hosts (no-op when `hosts` is empty).
+    pub fn with_remote(mut self, hosts: Vec<String>) -> Self {
+        if !hosts.is_empty() {
+            self.register(Box::new(RemoteRun { hosts }));
+        }
+        self
+    }
+
+    /// Pre-approval argument check; see `Tool::validate`. Unknown tools pass (they fail later).
+    pub fn validate(&self, name: &str, args: &Value) -> Result<(), String> {
+        self.tools.get(name).map(|t| t.validate(args)).unwrap_or(Ok(()))
     }
 
     /// Unwraps the `call_tool` meta-tool into the tool it actually invokes, so gating, the
@@ -174,6 +194,7 @@ impl ToolRegistry {
         r.register(Box::new(DeleteFile));
         r.register(Box::new(ReadGuidance));
         r.register(Box::new(ReadMemory));
+        r.register(Box::new(ReadSkill));
         for tool in DeviceTool::all() {
             r.register(Box::new(tool));
         }
@@ -573,5 +594,148 @@ impl Tool for ReadMemory {
     }
     async fn execute(&self, args: &Value, ctx: &ToolCtx<'_>) -> anyhow::Result<String> {
         ctx.context.read_memory(args.get("file").and_then(|v| v.as_str()).unwrap_or_default()).map_err(|e| anyhow::anyhow!(e))
+    }
+}
+
+/// Runs a shell command on another machine the owner owns, over SSH (e.g. his laptop). Only hosts
+/// in `[remote] hosts` are accepted; every call asks the owner first (Tier 2) and shows the host and
+/// the exact command. Uses the server's `~/.ssh/config` alias for the host (own key, batch mode).
+struct RemoteRun {
+    hosts: Vec<String>,
+}
+
+const REMOTE_MAX_OUTPUT_CHARS: usize = 30_000;
+
+/// Runs `ssh <host> <command>`; `ssh_bin` is overridable for tests.
+pub async fn run_remote(ssh_bin: &str, hosts: &[String], host: &str, command: &str, timeout_secs: u64) -> Result<String, String> {
+    if !hosts.iter().any(|h| h == host) {
+        return Err(format!("'{host}' is not an allowed remote host (allowed: {})", hosts.join(", ")));
+    }
+    if command.trim().is_empty() {
+        return Err("command is empty".to_string());
+    }
+    let mut cmd = tokio::process::Command::new(ssh_bin);
+    cmd.args(["-o", "BatchMode=yes", "-o", "ConnectTimeout=10", host, command])
+        .stdin(std::process::Stdio::null())
+        .kill_on_drop(true);
+    let out = tokio::time::timeout(std::time::Duration::from_secs(timeout_secs.clamp(1, 300)), cmd.output())
+        .await
+        .map_err(|_| format!("timed out after {timeout_secs}s and was stopped"))?
+        .map_err(|e| format!("couldn't run ssh: {e}"))?;
+    let mut text = String::from_utf8_lossy(&out.stdout).to_string();
+    let err = String::from_utf8_lossy(&out.stderr);
+    if !err.trim().is_empty() {
+        text.push_str(&format!("\n[stderr]\n{err}"));
+    }
+    if text.chars().count() > REMOTE_MAX_OUTPUT_CHARS {
+        text = text.chars().take(REMOTE_MAX_OUTPUT_CHARS).collect::<String>() + "\n… [output truncated]";
+    }
+    if out.status.success() {
+        Ok(text)
+    } else {
+        Err(format!("exit status {}\n{text}", out.status.code().map_or("signal".to_string(), |c| c.to_string())))
+    }
+}
+
+#[async_trait]
+impl Tool for RemoteRun {
+    fn def(&self) -> ToolDef {
+        ToolDef::function(
+            "remote_run_command",
+            &format!(
+                "Run a shell command on another machine the owner owns, over SSH. Allowed hosts: {}. the owner approves every command (he sees the host and the exact command), so say briefly what it does and keep commands small and specific. Use it to inspect or change that machine (e.g. his Omarchy laptop: read the omarchy skill first with read_skill).",
+                self.hosts.join(", ")
+            ),
+            json!({"type":"object","properties":{
+                "host":{"type":"string","description":"One of the allowed hosts"},
+                "command":{"type":"string","description":"Shell command to run there"},
+                "timeout_secs":{"type":"integer","description":"default 60, max 300"}},"required":["host","command"]}),
+        )
+    }
+    fn tier(&self) -> Tier {
+        Tier::ConfirmRequired
+    }
+    fn validate(&self, args: &Value) -> Result<(), String> {
+        let host = args.get("host").and_then(|v| v.as_str()).unwrap_or_default();
+        if !self.hosts.iter().any(|h| h == host) {
+            return Err(format!("'{host}' is not an allowed remote host (allowed: {})", self.hosts.join(", ")));
+        }
+        if args.get("command").and_then(|v| v.as_str()).unwrap_or_default().trim().is_empty() {
+            return Err("command is empty".to_string());
+        }
+        Ok(())
+    }
+    async fn execute(&self, args: &Value, _ctx: &ToolCtx<'_>) -> anyhow::Result<String> {
+        let host = args.get("host").and_then(|v| v.as_str()).unwrap_or_default();
+        let command = args.get("command").and_then(|v| v.as_str()).unwrap_or_default();
+        let timeout = args.get("timeout_secs").and_then(|v| v.as_u64()).unwrap_or(60);
+        let ssh = std::env::var("LOKI_SSH_BIN").unwrap_or_else(|_| "ssh".to_string());
+        run_remote(&ssh, &self.hosts, host, command, timeout).await.map_err(|e| anyhow::anyhow!(e))
+    }
+}
+
+#[cfg(test)]
+mod remote_tests {
+    use super::*;
+
+    fn fake_ssh(script: &str) -> String {
+        let p = std::env::temp_dir().join(format!("loki-fake-ssh-{}-{}", std::process::id(), script.len()));
+        std::fs::write(&p, format!("#!/bin/sh\n{script}\n")).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        p.display().to_string()
+    }
+
+    #[tokio::test]
+    async fn only_allowlisted_hosts_run_and_the_command_reaches_ssh_intact() {
+        // Echoes the last two args (host, command) so we can see exactly what ssh was given.
+        let ssh = fake_ssh(r#"for a; do last2="$prev $a"; prev="$a"; done; echo "ssh-got:$last2""#);
+        let hosts = vec!["laptop".to_string()];
+        let ok = run_remote(&ssh, &hosts, "laptop", "uname -a; echo 'q'", 5).await.unwrap();
+        assert!(ok.contains("ssh-got:laptop uname -a; echo 'q'"), "{ok}");
+        let denied = run_remote(&ssh, &hosts, "evilhost", "id", 5).await.unwrap_err();
+        assert!(denied.contains("not an allowed remote host"));
+        // A host that looks like an option can never get through the allow-list.
+        assert!(run_remote(&ssh, &hosts, "-oProxyCommand=x", "id", 5).await.is_err());
+        assert!(run_remote(&ssh, &hosts, "laptop", "  ", 5).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn failures_and_timeouts_are_reported() {
+        let hosts = vec!["h".to_string()];
+        let fail = fake_ssh("echo boom >&2; exit 3");
+        let e = run_remote(&fail, &hosts, "h", "x", 5).await.unwrap_err();
+        assert!(e.contains("exit status 3") && e.contains("boom"), "{e}");
+        let slow = fake_ssh("sleep 30");
+        let started = std::time::Instant::now();
+        assert!(run_remote(&slow, &hosts, "h", "x", 1).await.unwrap_err().contains("timed out"));
+        assert!(started.elapsed() < std::time::Duration::from_secs(10));
+    }
+}
+
+/// Loads a skill (expert how-to notes) listed in the system prompt's Skills index.
+struct ReadSkill;
+
+#[async_trait]
+impl Tool for ReadSkill {
+    fn def(&self) -> ToolDef {
+        ToolDef::function(
+            "read_skill",
+            "Load a skill named in the Skills index in your system prompt (e.g. 'omarchy' for configuring the owner's Hyprland/Omarchy desktop). Call it BEFORE doing that kind of task. With only `name` you get the skill's main text and a list of its reference files; pass `file` to load one of them.",
+            json!({"type":"object","properties":{
+                "name":{"type":"string","description":"Skill name from the index"},
+                "file":{"type":"string","description":"Optional reference file listed by the skill, e.g. 'hyprland.md'"}},"required":["name"]}),
+        )
+    }
+    fn tier(&self) -> Tier {
+        Tier::Ambient
+    }
+    async fn execute(&self, args: &Value, ctx: &ToolCtx<'_>) -> anyhow::Result<String> {
+        let name = args.get("name").and_then(|v| v.as_str()).unwrap_or_default();
+        let file = args.get("file").and_then(|v| v.as_str());
+        ctx.skills.read(name, file).map_err(|e| anyhow::anyhow!(e))
     }
 }

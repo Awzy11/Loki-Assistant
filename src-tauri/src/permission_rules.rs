@@ -27,6 +27,11 @@ pub fn rule_key(tool: &str, input: &Value) -> String {
     let short = tool.rsplit("__").next().unwrap_or(tool);
     let detail = match short {
         "Bash" | "device_run_command" => str_field(input, &["command"]).map(|c| c.trim().to_string()),
+        // A rule covers one exact command on one host, never "anything on that machine".
+        "remote_run_command" => match (str_field(input, &["host"]), str_field(input, &["command"])) {
+            (Some(h), Some(c)) => Some(format!("{h}: {}", c.trim())),
+            _ => None,
+        },
         "Read" | "Write" | "Edit" | "MultiEdit" | "NotebookEdit" | "device_write_file" | "device_edit_file" => {
             str_field(input, &["file_path", "notebook_path", "path"]).map(str::to_string)
         }
@@ -119,6 +124,15 @@ mod tests {
         assert_eq!(rule_key("device_write_file", &json!({"path": "/a/b.txt", "content": "x"})), "device_write_file:/a/b.txt");
         assert_eq!(rule_key("WebFetch", &json!({"url": "https://example.com/a?b=1"})), "WebFetch:example.com");
         assert_eq!(rule_key("mcp__mealie__create_mealplan", &json!({"x": 1})), "mcp__mealie__create_mealplan");
+    }
+
+    #[test]
+    fn remote_rules_are_per_host_and_exact_command() {
+        let r = PermissionRules::in_memory();
+        r.add("remote_run_command", &json!({"host": "laptop", "command": "uptime"})).unwrap();
+        assert!(r.is_allowed("remote_run_command", &json!({"host": "laptop", "command": "uptime"})));
+        assert!(!r.is_allowed("remote_run_command", &json!({"host": "otherhost", "command": "uptime"})));
+        assert!(!r.is_allowed("remote_run_command", &json!({"host": "laptop", "command": "uptime; reboot"})));
     }
 
     #[test]

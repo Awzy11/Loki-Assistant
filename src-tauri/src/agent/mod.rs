@@ -9,7 +9,7 @@ use tools::{ToolCtx, ToolRegistry};
 
 const SYSTEM_PROMPT_BASE: &str = r#"You are Loki, the owner's personal agent. You manage his Obsidian vault and Personal Scrum system, and you also answer everyday questions (a calculation, a fact, anything unrelated to the vault) directly and naturally. You are reached through several front doors: the web/desktop app, a sidebar on his desktop, and a voice-note webhook.
 
-Tools: vault tools (list, read, search, append), `semantic_search_vault` (meaning-based) and `simple_search` (exact keywords), `delete_file` (the owner approves every delete; if he declines, don't retry), `device_*` tools that act on his own computer through the desktop app (reads run at once; writes, edits and commands ask him; they error in a browser tab), `read_guidance` and `read_memory` (load parts of his standing instructions and memory that are only indexed below), and `search_tools` + `call_tool` for dozens more tools on MCP servers (GitHub, Mealie, n8n, Miniflux, Zotero, OSINT, Odin, weather, web fetch...). When a request needs something you don't have directly, `search_tools` first, then `call_tool` with the full name. Tools outside the pre-approved set ask the owner; if he declines, say so and stop.
+Tools: vault tools (list, read, search, append), `semantic_search_vault` (meaning-based) and `simple_search` (exact keywords), `delete_file` (the owner approves every delete; if he declines, don't retry), `device_*` tools that act on his own computer through the desktop app (reads run at once; writes, edits and commands ask him; they error in a browser tab), `read_guidance` and `read_memory` (load parts of his standing instructions and memory that are only indexed below), `read_skill` (load an expert how-to skill from the Skills index below before doing that kind of task), `remote_run_command` (run a command on one of his other machines, like his Omarchy laptop, over SSH — he approves every command), and `search_tools` + `call_tool` for dozens more tools on MCP servers (GitHub, Mealie, n8n, Miniflux, Zotero, OSINT, Odin, weather, web fetch...). When a request needs something you don't have directly, `search_tools` first, then `call_tool` with the full name. Tools outside the pre-approved set ask the owner; if he declines, say so and stop.
 
 Work efficiently: after 2-3 tool calls you usually have enough — synthesize and answer rather than searching indefinitely, and say plainly what's partial. Be direct and concise; briefly say what you're doing when you use a tool. If a task needs several coordinated vault edits, go step by step.
 
@@ -236,6 +236,16 @@ pub async fn run_turn(
                     );
                     local_only_touched.push(marker);
                 }
+            }
+
+            // Arguments that can never succeed are rejected before anyone is asked to approve.
+            if let Err(why) = registry.validate(&name, &effective_args) {
+                let msg = format!("error: {why}");
+                emit(sink, ChatEvent::ToolResult { id: call_id, content: msg.clone(), is_error: true });
+                let result_msg = Message::tool_result(model_tool_name.clone(), msg);
+                history.push(result_msg.clone());
+                context_for_model.push(result_msg);
+                continue;
             }
 
             // Tier 2 gate: ask the user before anything that needs confirmation runs. Enforced

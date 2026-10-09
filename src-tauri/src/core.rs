@@ -125,6 +125,7 @@ pub struct Core {
     /// `local_context::build`'s doc comment for what this is and why it exists. Computed once
     /// at startup, same "restart to pick up a change" convention as the rest of `Config`.
     local_context: crate::local_context::LocalContext,
+    skills: crate::skills::Skills,
     /// Ordered backup chat models after `llm` — see `Config::fallbacks`.
     fallbacks: Vec<Arc<dyn LlmProvider>>,
     /// Set when Claude Code reports a usage limit/overload; skips Claude until it expires.
@@ -280,10 +281,13 @@ impl Core {
             mcp.clone(),
             crate::tool_policy::ToolPolicy::new(&config.claude.extra_allowed_tools),
             config.mcp.pinned_tools.clone(),
-        );
+        )
+        .with_remote(config.remote.hosts.clone());
         let routine_working_dir = config.claude.routine_working_dir.clone();
         let claude = ClaudeClient::new(config.claude).with_mcp_servers(mcp.claude_servers());
-        let local_context = crate::local_context::build(routine_working_dir.as_deref(), &config.context);
+        let mut local_context = crate::local_context::build(routine_working_dir.as_deref(), &config.context);
+        let skills = crate::skills::Skills::load(&config.skills.dirs);
+        local_context.prompt_block.push_str(&skills.prompt_block());
         Self {
             llm,
             knowledge,
@@ -293,6 +297,7 @@ impl Core {
             mcp,
             sessions: Arc::new(StdMutex::new(HashMap::new())),
             local_context,
+            skills,
             fallbacks,
             claude_cfg,
             claude_sessions: Arc::new(Default::default()),
@@ -803,6 +808,7 @@ impl Core {
             bridge: &self.bridge,
             session_id,
             context: &self.local_context,
+            skills: &self.skills,
         };
         let summary_ref = (!summary.is_empty()).then_some(summary.as_str());
         let user_turn_index = router::convo_len(&history).saturating_sub(1);

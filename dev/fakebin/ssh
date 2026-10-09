@@ -1,0 +1,4 @@
+#!/bin/sh
+# Test stand-in for ssh: reports the host and command it was asked to run.
+for a; do last2="$prev $a"; prev="$a"; done
+echo "FAKE-SSH ran on:$last2"
