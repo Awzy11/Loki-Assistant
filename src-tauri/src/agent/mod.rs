@@ -123,6 +123,14 @@ pub async fn run_turn(
     }
 
     let mut context_for_model = build_context_window(llm, ctx, session_id, &history, summary).await;
+    // Small local models weight the end of the context most, so approved lessons are also
+    // restated right before the user's latest message (not stored in the transcript).
+    let reminder = crate::lessons::reminder_block();
+    if !reminder.is_empty() {
+        if let Some(pos) = context_for_model.iter().rposition(|m| m.role == "user") {
+            context_for_model.insert(pos, Message::system(reminder));
+        }
+    }
 
     // Names of every Tier::LocalOnly tool called so far this turn (across all rounds, not
     // just the current one) — see `permissions.rs` / `ToolRegistry::tier_of`. Once non-empty,

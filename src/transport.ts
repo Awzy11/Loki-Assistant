@@ -12,7 +12,25 @@ export type Turn = {
   blocks?: Block[];
   /** The user pressed Stop before the reply finished. */
   stopped?: boolean;
+  /** Local time sent/received, `YYYY-MM-DD HH:MM:SS TZ` (see `formatStamp`). */
+  at?: string;
+  /** Thumbs rating on an assistant message. */
+  feedback?: "up" | "down";
+  /** Latest Claude audit of an assistant message. */
+  audit?: Audit;
 };
+
+export type AuditFinding = { kind: string; detail: string; severity: string };
+export type Audit = {
+  verdict: "good" | "minor" | "bad";
+  summary: string;
+  findings: AuditFinding[];
+  better_answer?: string | null;
+  suggested_lessons: string[];
+  auto?: boolean;
+  at: number;
+};
+export type Lesson = { id: string; text: string; status: "pending" | "approved" | "rejected"; created: number; source?: string | null };
 
 export type ToolBlock = {
   kind: "tool";
@@ -544,4 +562,75 @@ export async function setEngine(engine: string, scope: "session" | "default"): P
     body: JSON.stringify({ engine, session_id: scope === "session" ? sessionId : undefined }),
   });
   if (!res.ok) throw new Error(await res.text());
+}
+
+
+// ---- feedback, audits, lessons, troubleshooting ----
+
+async function postJson(path: string, body: unknown): Promise<Response> {
+  const res = await fetch(path, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...authHeaderIfPresent() },
+    body: JSON.stringify(body),
+  });
+  if (!res.ok) throw new Error(await res.text());
+  return res;
+}
+
+export async function rateTurn(index: number, rating: "up" | "down" | "none"): Promise<void> {
+  if (!sessionId) return;
+  await postJson("/api/v1/feedback", { session_id: sessionId, index, rating });
+}
+
+/** Asks Claude to audit one assistant message (can take a minute). */
+export async function auditTurn(index: number): Promise<Audit> {
+  if (!sessionId) throw new Error("No conversation yet.");
+  return (await postJson("/api/v1/audit", { session_id: sessionId, index })).json();
+}
+
+export async function getLessons(): Promise<{ lessons: Lesson[]; settings: { auto: "off" | "downvotes" | "all_local" } }> {
+  const res = await fetch("/api/v1/lessons", { headers: authHeaderIfPresent() });
+  if (!res.ok) throw new Error(await res.text());
+  return res.json();
+}
+
+export async function updateLesson(id: string, action: "approve" | "reject" | "delete" | "edit", text?: string): Promise<void> {
+  await postJson("/api/v1/lessons/update", { id, action, text });
+}
+
+export async function setAuditAuto(auto: "off" | "downvotes" | "all_local"): Promise<void> {
+  await postJson("/api/v1/audit/settings", { auto });
+}
+
+export type TroubleshootJob = { id: string; status: "running" | "done" | "error"; result: string };
+
+export async function startTroubleshoot(note: string, ui: unknown): Promise<string> {
+  if (!sessionId) throw new Error("Start a conversation first.");
+  return (await (await postJson("/api/v1/troubleshoot", { session_id: sessionId, note, ui })).json()).id;
+}
+
+export async function troubleshootStatus(id: string): Promise<TroubleshootJob> {
+  const res = await fetch(`/api/v1/troubleshoot/${id}`, { headers: authHeaderIfPresent() });
+  if (!res.ok) throw new Error(await res.text());
+  return res.json();
+}
+
+/** "2026-10-09 15:43:50 EDT" → "3:43 PM" (today) or "Oct 9, 3:43 PM". Unparseable → as given. */
+export function formatStamp(at?: string): string {
+  if (!at) return "";
+  const m = at.match(/^(\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2})/);
+  if (!m) return at;
+  const d = new Date(+m[1], +m[2] - 1, +m[3], +m[4], +m[5]);
+  const time = d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+  const now = new Date();
+  if (d.toDateString() === now.toDateString()) return time;
+  const date = d.toLocaleDateString([], { month: "short", day: "numeric", ...(d.getFullYear() !== now.getFullYear() ? { year: "numeric" } : {}) });
+  return `${date}, ${time}`;
+}
+
+/** Local "now" in the server's log format, for turns created in this page session. */
+export function nowStamp(): string {
+  const d = new Date();
+  const p = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
 }

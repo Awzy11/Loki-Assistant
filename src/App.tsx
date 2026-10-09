@@ -21,6 +21,8 @@ import {
   getClientId,
   runDeviceTool,
   addPermissionRule,
+  formatStamp,
+  nowStamp,
   type Block,
   type EngineList,
   type SessionSummary,
@@ -29,6 +31,9 @@ import {
   type UsageInfo,
 } from "./transport";
 import Settings from "./Settings";
+import Lessons from "./Lessons";
+import Troubleshoot from "./Troubleshoot";
+import TurnActions from "./TurnActions";
 import Login from "./Login";
 import "./App.css";
 
@@ -86,7 +91,8 @@ function isNarrowScreen(): boolean {
 
 function App() {
   const [loggedIn, setLoggedIn] = useState(() => !!getStoredApiToken());
-  const [view, setView] = useState<"chat" | "settings">("chat");
+  const [view, setView] = useState<"chat" | "settings" | "lessons">("chat");
+  const [showTroubleshoot, setShowTroubleshoot] = useState(false);
   const [history, setHistory] = useState<Turn[]>([]);
   // Turns before this index are hidden from view, not deleted — see transport.ts's
   // `getScreenClearMarker`/`setScreenClearMarker` doc comment. Purely a "don't overwhelm me
@@ -237,6 +243,27 @@ function App() {
   }
 
   const visibleHistory = history.slice(clearedCount);
+
+  function patchTurn(globalIndex: number, patch: Partial<Turn>) {
+    setHistory((h) => h.map((t, i) => (i === globalIndex ? { ...t, ...patch } : t)));
+  }
+
+  /** Regenerate: ask the same question again (optionally on another model). The earlier answer
+   * stays in the conversation — the transcript is append-only. */
+  async function redo(globalIndex: number, engineId: string | null) {
+    const q = [...history.slice(0, globalIndex)].reverse().find((t) => t.role === "user");
+    if (!q || sending || remoteBusy) return;
+    if (engineId) {
+      try {
+        await setEngine(engineId, "session");
+        refreshEngines();
+      } catch (e) {
+        setError(String(e));
+        return;
+      }
+    }
+    send(q.content.replace(/\n\n📎 screenshot attached$/, ""));
+  }
 
   async function captureForNextMessage() {
     setCapturing(true);
@@ -415,20 +442,28 @@ function App() {
   function stop() {
     abortRef.current?.abort();
     cancelTurn();
+    if (!abortRef.current) {
+      // A turn another device started: no stream of ours to close, so reset the view ourselves.
+      setRemoteBusy(false);
+      setLive(null);
+      liveRef.current = [];
+      setLiveStatus(null);
+      window.setTimeout(reloadHistory, 600);
+    }
   }
 
   // Esc stops a running reply (the textarea is disabled while sending, so listen on window).
   useEffect(() => {
-    if (!sending) return;
+    if (!sending && !remoteBusy) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") stop();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [sending]);
+  }, [sending, remoteBusy]);
 
-  async function send() {
-    const message = input.trim();
+  async function send(override?: string) {
+    const message = (override ?? input).trim();
     if (!message || sending || remoteBusy) return;
     if (message.toLowerCase() === "/clear") {
       setInput("");
@@ -436,10 +471,10 @@ function App() {
       return;
     }
     const images = pendingScreenshot ? [pendingScreenshot] : [];
-    setInput("");
+    if (override === undefined) setInput("");
     setPendingScreenshot(null);
     setError(null);
-    setHistory((h) => [...h, { role: "user", content: images.length ? `${message}\n\n📎 screenshot attached` : message }]);
+    setHistory((h) => [...h, { role: "user", content: images.length ? `${message}\n\n📎 screenshot attached` : message, at: nowStamp() }]);
     setSending(true);
     setLiveBlocks([]);
     setLiveStatus(null);
@@ -461,7 +496,7 @@ function App() {
             const final = hasText ? blocks : [...blocks, { kind: "text" as const, text: ev.reply }];
             setHistory((h) => [
               ...h,
-              { role: "assistant", content: ev.reply, via: ev.via, note: ev.note ?? undefined, blocks: final },
+              { role: "assistant", content: ev.reply, via: ev.via, note: ev.note ?? undefined, blocks: final, at: nowStamp() },
             ]);
             setInRoutineMode(ev.in_routine_mode);
             setForceLocal(ev.force_local);
@@ -479,7 +514,7 @@ function App() {
         // Stop pressed: keep what streamed so far, marked as interrupted.
         blocks = liveRef.current;
         const text = blocks.filter((b) => b.kind === "text").map((b) => (b as { text: string }).text).join("\n\n");
-        setHistory((h) => [...h, { role: "assistant", content: text, blocks, stopped: true }]);
+        setHistory((h) => [...h, { role: "assistant", content: text, blocks, stopped: true, at: nowStamp() }]);
       } else if (e instanceof DroppedStream || e instanceof TypeError) {
         // The connection dropped (phone left the page, network blip) — not a failed turn. It
         // keeps running on the server; pick it back up from there.
@@ -563,6 +598,12 @@ function App() {
             >
               Settings
             </button>
+            <button type="button" className={view === "lessons" ? "loki-nav-active" : ""} onClick={() => setView("lessons")}>
+              Lessons
+            </button>
+            <button type="button" onClick={() => setShowTroubleshoot(true)} title="Have Claude look at this chat, its logs and this screen">
+              Troubleshoot
+            </button>
           </nav>
         </div>
         <span className="loki-subtitle">
@@ -571,7 +612,10 @@ function App() {
         </span>
       </header>
 
-      {view === "settings" ? (
+      {showTroubleshoot && <Troubleshoot onClose={() => setShowTroubleshoot(false)} />}
+      {view === "lessons" ? (
+        <Lessons />
+      ) : view === "settings" ? (
         <Settings />
       ) : (
         <>
@@ -614,9 +658,25 @@ function App() {
               {turn.role === "user" ? "You" : "Loki"}
               {turn.role === "assistant" && viaBadge(turn.via)}
               {turn.stopped && <span className="loki-stopped-tag">stopped</span>}
+              {turn.at && (
+                <time className="loki-turn-time" title={turn.at}>
+                  {formatStamp(turn.at)}
+                </time>
+              )}
             </div>
             {turn.note && <div className="loki-turn-note">{turn.note}</div>}
             {turn.blocks ? <BlockList blocks={turn.blocks} /> : <Markdown text={turn.content} />}
+            {turn.role === "assistant" && turn.content && (
+              <TurnActions
+                turn={turn}
+                index={clearedCount + i}
+                isLast={clearedCount + i === history.length - 1}
+                busy={sending || remoteBusy}
+                engineList={engineList}
+                onChange={(patch) => patchTurn(clearedCount + i, patch)}
+                onRedo={(eng) => redo(clearedCount + i, eng)}
+              />
+            )}
           </div>
         ))}
         {(sending || remoteBusy) && (
@@ -626,6 +686,11 @@ function App() {
             {live && live.length > 0 && <BlockList blocks={live} onAnswer={answerPermission} />}
             <div className="loki-thinking">
               <span className="loki-spinner" /> {sending ? `working… ${elapsedSec}s` : "working on another device…"}
+              {!sending && (
+                <button type="button" className="loki-stop loki-stop-inline" onClick={stop} title="Stop this reply">
+                  ■ Stop
+                </button>
+              )}
             </div>
           </div>
         )}

@@ -156,3 +156,16 @@ pub fn prompt_block() -> String {
     }
     out
 }
+
+/// Short restatement placed just before the latest user message.
+pub fn reminder_block() -> String {
+    let approved: Vec<Lesson> = list().into_iter().filter(|l| l.status == "approved").collect();
+    if approved.is_empty() {
+        return String::new();
+    }
+    let mut out = String::from("Before you answer, follow these rules learned from reviews of your earlier answers:\n");
+    for l in approved.iter().take(8) {
+        out.push_str(&format!("- {}\n", l.text));
+    }
+    out
+}
