@@ -334,12 +334,14 @@ impl ClaudeClient {
         args.push("acceptEdits".to_string());
         let mut allowed: Vec<String> = TIER01_ALLOWED_TOOLS.iter().map(|t| t.to_string()).collect();
         allowed.extend(self.config.extra_allowed_tools.iter().cloned());
-        // Loki owns this process's permissions: don't inherit allow/deny rules from the host's
-        // interactive `~/.claude/settings.json` (e.g. an auto-allowed Bash or delete tool,
-        // which would silently bypass the approval gate). MCP servers, CLAUDE.md and the
-        // project's own settings still load.
+        // Loki owns this process's permissions: load NO settings files. Any of user, project
+        // or local settings can carry allow rules (the vault working directory's
+        // `.claude/settings.local.json` auto-allows delete and several Bash patterns) that
+        // would silently bypass the approval gate — verified: `project,local` still honors
+        // them, an empty list does not. MCP servers (`~/.claude.json`), CLAUDE.md and
+        // `~/.claude/commands` still load.
         args.push("--setting-sources".to_string());
-        args.push("project,local".to_string());
+        args.push(String::new());
 
         // Bridge: approvals + device tools through `loki-bridge-mcp`, only when configured and
         // this turn has a client to ask (a streaming turn).
