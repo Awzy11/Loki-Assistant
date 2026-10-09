@@ -116,6 +116,22 @@ export function newSession(): string {
   return id;
 }
 
+/** Points the client at an existing conversation (the session picker). The caller reloads
+ * history afterwards. */
+export function switchSession(id: string) {
+  rememberSessionId(id);
+}
+
+export type SessionSummary = { session_id: string; title: string; updated: number; turns: number };
+
+export async function listSessions(): Promise<SessionSummary[]> {
+  const token = getStoredApiToken();
+  if (!token) return [];
+  const res = await fetch("/api/v1/sessions", { headers: { Authorization: `Bearer ${token}` } });
+  if (!res.ok) throw new Error(await res.text());
+  return (await res.json()).sessions;
+}
+
 const SCREEN_CLEAR_MARKER_PREFIX = "loki_screen_cleared_count_";
 
 /**

@@ -10,11 +10,14 @@ import {
   getScreenClearMarker,
   setScreenClearMarker,
   newSession,
+  listSessions,
+  switchSession,
   respondBridge,
   runDeviceTool,
   isAlwaysAllowed,
   addAlwaysAllow,
   type Block,
+  type SessionSummary,
   type StreamEvent,
   type Turn,
   type UsageInfo,
@@ -78,6 +81,17 @@ function App() {
   const [live, setLive] = useState<Block[] | null>(null);
   const [liveStatus, setLiveStatus] = useState<string | null>(null);
   const [usage, setUsage] = useState<UsageInfo | null>(null);
+  const [sessions, setSessions] = useState<SessionSummary[]>([]);
+  const [currentId, setCurrentId] = useState<string | null>(getCurrentSessionId());
+  const [sidebarOpen, setSidebarOpen] = useState(() => {
+    try {
+      const saved = localStorage.getItem("loki_sidebar_open");
+      if (saved !== null) return saved === "1";
+    } catch {
+      // fall through to the width-based default
+    }
+    return window.innerWidth >= 900;
+  });
   const abortRef = useRef<AbortController | null>(null);
   // Mirror of the live blocks for handlers that run outside the render that created them
   // (stream callbacks, approval-button clicks).
@@ -98,8 +112,8 @@ function App() {
   const bottomRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
 
-  useEffect(() => {
-    getHistory()
+  function reloadHistory() {
+    return getHistory()
       .then(({ turns, inRoutineMode: restored, forceLocal: restoredForceLocal }) => {
         setHistory(turns);
         // Clamp to `turns.length` in case the marker is stale (e.g. left over from a
@@ -109,8 +123,38 @@ function App() {
         setForceLocal(restoredForceLocal);
       })
       .catch(() => {});
+  }
+
+  function refreshSessions() {
+    listSessions().then(setSessions).catch(() => {});
+  }
+
+  useEffect(() => {
+    reloadHistory();
+    refreshSessions();
     canCaptureScreen().then(setScreenCaptureAvailable);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  function toggleSidebar() {
+    setSidebarOpen((open) => {
+      try {
+        localStorage.setItem("loki_sidebar_open", open ? "0" : "1");
+      } catch {
+        // Best-effort persistence.
+      }
+      return !open;
+    });
+  }
+
+  function openSession(id: string) {
+    if (sending || id === currentId) return;
+    switchSession(id);
+    setCurrentId(id);
+    setError(null);
+    setHistory([]);
+    reloadHistory();
+  }
 
   function clearScreen() {
     setClearedCount(history.length);
@@ -126,7 +170,7 @@ function App() {
   // screen" button above. Mirrors the sidebar plugin's `/clear`: the old session's vault log
   // is left untouched, a new one starts on the next message sent.
   function clearConversation() {
-    newSession();
+    setCurrentId(newSession());
     setHistory([]);
     setClearedCount(0);
     setError(null);
@@ -285,6 +329,8 @@ function App() {
             ]);
             setInRoutineMode(ev.in_routine_mode);
             setForceLocal(ev.force_local);
+            setCurrentId(ev.session_id);
+            refreshSessions();
           } else {
             blocks = applyEvent(blocks, ev);
             setLiveBlocks(blocks);
@@ -316,10 +362,37 @@ function App() {
   }
 
   return (
+    <div className="loki-app">
+      {sidebarOpen && (
+        <aside className="loki-sidebar">
+          <button type="button" className="loki-new-chat" onClick={() => !sending && clearConversation()} disabled={sending}>
+            + New chat
+          </button>
+          <div className="loki-session-list">
+            {sessions.length === 0 && <div className="loki-session-empty">No saved conversations yet.</div>}
+            {sessions.map((sess) => (
+              <button
+                type="button"
+                key={sess.session_id}
+                className={`loki-session ${sess.session_id === currentId ? "loki-session-active" : ""}`}
+                onClick={() => openSession(sess.session_id)}
+                disabled={sending}
+                title={sess.title}
+              >
+                <span className="loki-session-title">{sess.title}</span>
+                <span className="loki-session-meta">{sess.updated ? relativeTime(sess.updated) : ""}</span>
+              </button>
+            ))}
+          </div>
+        </aside>
+      )}
     <main className="loki-shell">
       <header className="loki-header">
         <div className="loki-header-row">
           <div className="loki-brand">
+            <button type="button" className="loki-sidebar-toggle" onClick={toggleSidebar} title="Conversations" aria-label="Toggle conversations">
+              ☰
+            </button>
             <img src="/loki.svg" alt="" className="loki-logo" width={24} height={24} />
             <h1>Loki</h1>
           </div>
@@ -468,7 +541,17 @@ function App() {
         </>
       )}
     </main>
+    </div>
   );
+}
+
+/** "5m ago" / "3h ago" / "2d ago" for the session list. */
+function relativeTime(unixSeconds: number): string {
+  const secs = Math.max(0, Math.floor(Date.now() / 1000) - unixSeconds);
+  if (secs < 90) return "just now";
+  if (secs < 3600) return `${Math.round(secs / 60)}m ago`;
+  if (secs < 86400) return `${Math.round(secs / 3600)}h ago`;
+  return `${Math.round(secs / 86400)}d ago`;
 }
 
 export default App;

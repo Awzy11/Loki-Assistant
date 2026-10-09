@@ -2,7 +2,12 @@
 # Stand-in for the `claude` CLI in stream-json mode. Logs each prompt to $FAKE_CLAUDE_LOG.
 # While $FAKE_CLAUDE_STATE/limit exists it reports a usage limit as an error `result`.
 # If the prompt contains "use a tool" it also emits a tool_use / tool_result pair.
-prompt=""; while [ $# -gt 0 ]; do [ "$1" = "-p" ] && { prompt="$2"; shift; }; shift; done
+prompt=""; flags=""
+while [ $# -gt 0 ]; do
+  case "$1" in -p) prompt="$2"; shift;; --resume|--session-id) flags="$flags $1 $2"; shift;; esac
+  shift
+done
+printf 'FLAGS:%s\n' "$flags" >> "${FAKE_CLAUDE_LOG:-/dev/null}"
 printf '%s\n---END-PROMPT---\n' "$prompt" >> "${FAKE_CLAUDE_LOG:-/dev/null}"
 # Behaviors key off the last line only: a handoff block may quote earlier user messages.
 prompt=$(printf '%s' "$prompt" | tail -n1)

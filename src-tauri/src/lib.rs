@@ -18,6 +18,7 @@ pub mod providers;
 pub mod router;
 pub mod secrets;
 pub mod server;
+pub mod session_store;
 
 /// #13 (device-context snapshot) — the one deliberate, narrow exception to the thin-client
 /// refactor's "no local IPC" rule (see `run`'s doc comment below). Shells out to `grim`

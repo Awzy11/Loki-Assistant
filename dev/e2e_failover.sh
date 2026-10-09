@@ -16,7 +16,7 @@ cat > $XDG_CONFIG_HOME/loki/config.toml <<TOML
 vendor = "openai_compatible"
 base_url = "http://127.0.0.1:9101/v1"
 api_key = "x"
-model = "bad"
+model = "${PRIMARY_MODEL:-bad}"
 [[fallbacks]]
 vendor = "openai_compatible"
 base_url = "http://127.0.0.1:9101/v1"
@@ -38,13 +38,33 @@ bridge_binary = "$ROOT/src-tauri/target/debug/loki-bridge-mcp"
 bridge_url = "http://127.0.0.1:8499"
 TOML
 python3 $ROOT/dev/fake_llm_server.py 9101 & python3 $ROOT/dev/mock_obsidian_server.py --root $T/vault --port 27124 --token t >/dev/null 2>&1 &
-LOKI_STATIC_DIR=$ROOT/dist LOKI_CLAUDE_COOLDOWN_SECS=4 LOKI_PORT=8499 LOKI_BIND=127.0.0.1 $ROOT/src-tauri/target/debug/loki-server >$T/server.log 2>&1 &
+start_server() { LOKI_STATIC_DIR=$ROOT/dist LOKI_CLAUDE_COOLDOWN_SECS=4 LOKI_PORT=8499 LOKI_BIND=127.0.0.1 $ROOT/src-tauri/target/debug/loki-server >$T/server.log 2>&1 & SERVER_PID=$!; }
+start_server
 sleep 3; grep -q listening $T/server.log || { echo "server failed to start:"; cat $T/server.log; exit 1; }
 PW=$(grep password: $T/server.log | awk '{print $2}')
 TOKEN=$(curl -s -X POST localhost:8499/api/login -H 'Content-Type: application/json' -d "{\"username\":\"user\",\"password\":\"$PW\"}" | python3 -c 'import sys,json;print(json.load(sys.stdin)["token"])')
 if [ "${1:-}" = "--client" ]; then shift; node $ROOT/dev/sse_client.mjs http://127.0.0.1:8499 "$TOKEN" "$@"; rc=$?; grep -E "claude failed over|loki-debug\] (blocked|permission)" $T/server.log | cut -c1-600; exit $rc; fi
 if [ "${1:-}" = "--serve" ]; then echo "UI: http://127.0.0.1:8499  user=user password=$PW"; sleep ${2:-1800}; exit 0; fi
-chat() { curl -s -X POST localhost:8499/api/v1/chat -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' -d "{\"session_id\":\"e2e\",\"message\":\"$1\"}"; echo; }
+SID=${SID:-e2e}
+chat() { curl -s -X POST localhost:8499/api/v1/chat -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' -d "{\"session_id\":\"$SID\",\"message\":\"$1\"}"; echo; }
+if [ "${1:-}" = "--sessions" ]; then
+  SID=sess-e2e; short() { python3 -c 'import sys,json;d=json.loads(sys.stdin.read());print("   via=%s reply=%s"%(d["via"],d["reply"]))'; }
+  echo "1) normal turn -> claude";                 chat "hello one" | short
+  echo "2) sensitive turn -> must stay local";     chat "my ssn is 123-45-6789" | short
+  echo "3) clean turn -> claude";                  chat "hello three" | short
+  if grep -q "123-45-6789" $FAKE_CLAUDE_LOG; then echo "   FAIL: sensitive text reached claude"; else echo "   PASS: sensitive text never reached claude"; fi
+  grep -q "private exchange" $FAKE_CLAUDE_LOG && echo "   PASS: handoff carried a placeholder for the private exchange"
+  S1=$(grep -o -- '--session-id [0-9a-f-]*' $FAKE_CLAUDE_LOG | head -1 | awk '{print $2}')
+  echo "4) restart server; same session -> expect --resume $S1"
+  kill $SERVER_PID; sleep 1; start_server; sleep 3
+  chat "hello four" | short
+  tail -n 30 $FAKE_CLAUDE_LOG | grep FLAGS | tail -1
+  if tail -n 30 $FAKE_CLAUDE_LOG | grep FLAGS | tail -1 | grep -q -- "--resume $S1"; then echo "   PASS: claude session restored across restart"; else echo "   FAIL: claude session not restored"; fi
+  echo "   history after restart:"; curl -s "localhost:8499/api/v1/history?session_id=sess-e2e" -H "Authorization: Bearer $TOKEN" | python3 -c 'import sys,json;d=json.load(sys.stdin);print("   ",len(d["turns"]),"turns")'
+  echo "   vault log dir:"; ls "$T/vault/98 - Loki Conversations/" 2>&1 | sed 's/^/   /'
+  echo "5) session list:"; curl -s localhost:8499/api/v1/sessions -H "Authorization: Bearer $TOKEN"; echo
+  exit 0
+fi
 echo "1) Claude healthy:";           chat "first question"
 touch $FAKE_CLAUDE_STATE/limit
 echo "2) Claude at limit -> expect fallback 'good' with note:"; chat "second question"

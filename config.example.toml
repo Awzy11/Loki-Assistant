@@ -29,6 +29,15 @@ model = "local-model-1.5:9b"
 # Embedding backend — usually still Ollama even when [llm] is a cloud vendor, since Anthropic
 # has no embeddings API and a real embedding model (not a chat model) is what you want here.
 # Omit this whole section to reuse [llm] for embeddings too.
+# Backup chat models, tried in order when the models above fail (quota, 429, unreachable) —
+# e.g. Claude hits its limit, [llm] is down, Gemini answers instead. Repeat the table for more.
+# Cloud entries are skipped for turns kept local for privacy. api_key here is plaintext (the
+# Settings UI's encrypted store only covers [llm]/[embedding]).
+# [[fallbacks]]
+# vendor = "gemini"
+# api_key = "..."
+# model = "gemini-2.5-pro"
+
 [embedding]
 vendor = "ollama"
 host = "gpu-box"
@@ -76,3 +85,14 @@ api_key = "REPLACE_ME"
 # cert (same reason this session's own Playwright testing used the Tailscale IP directly).
 # [desktop]
 # server_url = "http://100.64.0.12:8420"
+
+# Optional, inside [claude]: lets approvals and device tools reach the Loki UI during Claude turns.
+#   bridge_binary = "/home/user/Desktop/Loki/src-tauri/target/release/loki-bridge-mcp"
+#   bridge_url    = "http://127.0.0.1:8420"   # where that helper reaches loki-server (same machine)
+# Without bridge_binary, Claude turns keep the old behavior: anything outside the allowlist is denied.
+
+# Desktop app only (~/.config/loki/config.toml on the machine running the app):
+# [desktop]
+# server_url    = "http://100.64.0.12:8420"
+# device_write  = true    # allow device_write_file / device_edit_file (each still asks you)
+# device_shell  = false   # allow device_run_command (OFF by default; each still asks you)

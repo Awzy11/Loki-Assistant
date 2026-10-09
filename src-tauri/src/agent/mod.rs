@@ -82,7 +82,12 @@ const RECENT_MESSAGE_WINDOW: usize = 12;
 /// older — a system-message block of the top semantic matches for whatever the user just
 /// asked, scoped to this conversation's `session_id`. Get-something-working-first version:
 /// no cross-session recall, no re-ranking beyond the store's own distance ordering.
-async fn build_context_window(ctx: &ToolCtx<'_>, session_id: &str, history: &[Message]) -> Vec<Message> {
+async fn build_context_window(
+    ctx: &ToolCtx<'_>,
+    session_id: &str,
+    history: &[Message],
+    summary: Option<&str>,
+) -> Vec<Message> {
     if history.len() <= 1 + RECENT_MESSAGE_WINDOW {
         return history.to_vec();
     }
@@ -95,6 +100,9 @@ async fn build_context_window(ctx: &ToolCtx<'_>, session_id: &str, history: &[Me
     let query_text = recent.iter().rev().find(|m| m.role == "user").map(|m| m.content.clone()).unwrap_or_default();
 
     let mut context = vec![system];
+    if let Some(summary) = summary {
+        context.push(Message::system(format!("Summary of this conversation so far (older turns):\n{summary}")));
+    }
     if !query_text.is_empty() && !older.is_empty() {
         let filter = QueryFilter { source_type: None, session_id: Some(session_id.to_string()) };
         match ctx.knowledge.query(&query_text, 5, filter).await {
@@ -131,6 +139,7 @@ pub async fn run_turn(
     session_id: &str,
     mut history: Vec<Message>,
     local_context: &str,
+    summary: Option<&str>,
     sink: Option<&EventSink>,
 ) -> anyhow::Result<(Vec<Message>, String)> {
     let tools = registry.definitions();
@@ -140,7 +149,7 @@ pub async fn run_turn(
         history.insert(0, Message::system(system_prompt(local_context)));
     }
 
-    let mut context_for_model = build_context_window(ctx, session_id, &history).await;
+    let mut context_for_model = build_context_window(ctx, session_id, &history, summary).await;
 
     // Names of every Tier::LocalOnly tool called so far this turn (across all rounds, not
     // just the current one) — see `permissions.rs` / `ToolRegistry::tier_of`. Once non-empty,

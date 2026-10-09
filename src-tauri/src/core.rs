@@ -10,6 +10,7 @@ use crate::knowledge::{IngestDoc, KnowledgeStore, QueryFilter, SearchResult, Sql
 use crate::obsidian::ObsidianClient;
 use crate::providers::{LlmProvider, Message};
 use crate::router::{self, Cooldown};
+use crate::session_store::{self, Persisted};
 use rand::Rng;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex as StdMutex};
@@ -19,6 +20,7 @@ use std::sync::{Arc, Mutex as StdMutex};
 /// is still in flight — happened for real 2026-08-07). Different sessions never contend with
 /// each other: the outer `Core::sessions` lock is only ever held for the brief synchronous
 /// bookkeeping around a call, never across the actual (slow) `agent::run_turn`.
+#[derive(Default)]
 struct SessionState {
     history: Vec<Message>,
     busy: bool,
@@ -54,6 +56,41 @@ struct SessionState {
     /// handoff block (`router::build_catchup`) on its next turn, so switching backends never
     /// needs a manual context transfer.
     claude_synced: usize,
+    /// Rolling summary of transcript turns `[0, summarized_upto)` — see `session_store`.
+    summary: String,
+    summarized_upto: usize,
+    summarizing: bool,
+    title: Option<String>,
+    /// Transcript turn indices that stayed local for privacy; never forwarded to Claude or
+    /// summarized. See `router::build_catchup`.
+    private_turns: Vec<usize>,
+}
+
+/// Snapshots a session's durable state to disk (and fills in its title on first use).
+fn persist_state(sessions: &StdMutex<HashMap<String, SessionState>>, session_id: &str) {
+    let snapshot = {
+        let mut guard = sessions.lock().unwrap();
+        let Some(state) = guard.get_mut(session_id) else { return };
+        if state.title.is_none() {
+            state.title = state
+                .history
+                .iter()
+                .find(|m| m.role == "user" && router::is_turn(m))
+                .map(|m| session_store::title_from(conversation_log::strip_preamble(&m.content)));
+        }
+        Persisted {
+            claude_session: state.routine_claude_session.clone(),
+            claude_synced: state.claude_synced,
+            force_local: state.force_local,
+            summary: state.summary.clone(),
+            summarized_upto: state.summarized_upto,
+            title: state.title.clone(),
+            updated: session_store::now_unix(),
+            turns: router::convo_len(&state.history),
+            private_turns: state.private_turns.clone(),
+        }
+    };
+    session_store::save(session_id, &snapshot);
 }
 
 /// Shared application logic, transport-agnostic. Tauri's IPC commands, the web server, and
@@ -77,7 +114,7 @@ pub struct Core {
     obsidian: Arc<ObsidianClient>,
     claude: ClaudeClient,
     tools: ToolRegistry,
-    sessions: StdMutex<HashMap<String, SessionState>>,
+    sessions: Arc<StdMutex<HashMap<String, SessionState>>>,
     /// Identity/memory block appended to the local-model system prompt — see
     /// `local_context::build`'s doc comment for what this is and why it exists. Computed once
     /// at startup, same "restart to pick up a change" convention as the rest of `Config`.
@@ -215,7 +252,7 @@ impl Core {
             obsidian,
             claude,
             tools: ToolRegistry::default_registry(),
-            sessions: StdMutex::new(HashMap::new()),
+            sessions: Arc::new(StdMutex::new(HashMap::new())),
             local_context,
             fallbacks,
             claude_cooldown: Cooldown::default(),
@@ -252,18 +289,44 @@ impl Core {
         if self.sessions.lock().unwrap().contains_key(session_id) {
             return;
         }
-        let Some(path) = conversation_log::find_log_path_for_session(&self.obsidian, session_id).await else { return };
-        let Ok(history) = conversation_log::load_history_from_log(&self.obsidian, &path).await else { return };
-
+        let persisted = session_store::load(session_id);
+        // If we have saved state for this session its log must exist, so a miss is most likely
+        // a transient vault/REST hiccup (e.g. right after a restart): retry briefly rather than
+        // continuing with an empty history.
+        let attempts = if persisted.is_some() { 3 } else { 1 };
+        let mut found = None;
+        for attempt in 0..attempts {
+            if attempt > 0 {
+                tokio::time::sleep(std::time::Duration::from_millis(400)).await;
+            }
+            found = match conversation_log::find_log_path_for_session(&self.obsidian, session_id).await {
+                Some(path) => conversation_log::load_history_from_log(&self.obsidian, &path).await.ok().map(|h| (h, Some(path))),
+                None => None,
+            };
+            if found.is_some() {
+                break;
+            }
+        }
+        // Nothing on disk or in the vault: a brand-new conversation.
+        if found.is_none() && persisted.is_none() {
+            return;
+        }
+        let (history, path) = found.unwrap_or_default();
+        let p = persisted.unwrap_or_default();
         let mut sessions = self.sessions.lock().unwrap();
         sessions.entry(session_id.to_string()).or_insert_with(|| SessionState {
             history,
-            busy: false,
-            routine_claude_session: None,
-            force_local: false,
-            conversation_log_path: Some(path),
-            routine_name: None,
-            claude_synced: 0,
+            conversation_log_path: path,
+            // Restores the Claude CLI session across restarts (`--resume`); if the CLI no
+            // longer has it, the turn falls back to a fresh session plus a full handoff.
+            routine_claude_session: p.claude_session,
+            claude_synced: p.claude_synced,
+            force_local: p.force_local,
+            summary: p.summary,
+            summarized_upto: p.summarized_upto,
+            title: p.title,
+            private_turns: p.private_turns,
+            ..Default::default()
         });
     }
 
@@ -331,17 +394,9 @@ impl Core {
         // for as long as the turn runs; unregistered on drop, including on cancellation.
         let _sink_registration = sink.map(|s| self.bridge.register_sink(session_id, s.clone()));
         self.ensure_session_seeded(session_id).await;
-        let (history, active_routine_session, force_local, claude_synced) = {
+        let (history, active_routine_session, force_local, claude_synced, summary, summarized_upto, private_turns) = {
             let mut sessions = self.sessions.lock().unwrap();
-            let state = sessions.entry(session_id.to_string()).or_insert_with(|| SessionState {
-                history: Vec::new(),
-                busy: false,
-                routine_claude_session: None,
-                force_local: false,
-                conversation_log_path: None,
-                routine_name: None,
-                claude_synced: 0,
-            });
+            let state = sessions.entry(session_id.to_string()).or_default();
             if state.busy {
                 return Err(SendMessageError::Busy);
             }
@@ -351,7 +406,15 @@ impl Core {
             } else {
                 Message::user_with_images(message.clone(), images)
             });
-            (state.history.clone(), state.routine_claude_session.clone(), state.force_local, state.claude_synced)
+            (
+                state.history.clone(),
+                state.routine_claude_session.clone(),
+                state.force_local,
+                state.claude_synced,
+                state.summary.clone(),
+                state.summarized_upto,
+                state.private_turns.clone(),
+            )
         };
         let _release = SessionBusyGuard { sessions: &self.sessions, session_id: session_id.to_string() };
 
@@ -388,25 +451,48 @@ impl Core {
                 if let Some(left) = self.claude_cooldown.remaining() {
                     claude_skipped = Some(format!("Claude Code is out of usage right now (retrying in {} min)", left.as_secs() / 60 + 1));
                 } else {
-                    let (claude_session_id, is_new_session) = match active_routine_session {
+                    let (mut claude_session_id, mut is_new_session) = match active_routine_session {
                         Some(id) => (id, false),
                         None => (new_claude_session_uuid(), true),
                     };
-                    // Handoff: send Claude whatever it hasn't seen — turns other backends
-                    // answered, or the whole transcript if its CLI session was lost. `history`
-                    // ends with the new user message, which is sent as-is, not in the digest.
-                    let seen = if is_new_session { 0 } else { claude_synced };
-                    let catchup = router::build_catchup(&history, seen, router::convo_len(&history).saturating_sub(1));
-                    let outgoing = match &catchup {
-                        Some(block) => format!("{block}{message}"),
-                        None => message.clone(),
+                    // Only a streaming turn has a client to prompt or run device tools.
+                    let token = if sink.is_some() { crate::auth::load_or_create_token().ok() } else { None };
+                    let bridge_session = token.as_deref().map(|t| crate::claude::BridgeSession { session_id, token: t });
+                    let mut retried = false;
+                    let result = loop {
+                        // Handoff: send Claude whatever it hasn't seen — turns other backends
+                        // answered, or the whole transcript if its CLI session was lost.
+                        // `history` ends with the new user message, which is sent as-is, not in
+                        // the digest. Private (stayed-local) turns are replaced by a placeholder.
+                        let seen = if is_new_session { 0 } else { claude_synced };
+                        let catchup = router::build_catchup(
+                            &history,
+                            seen,
+                            router::convo_len(&history).saturating_sub(1),
+                            Some((&summary, summarized_upto)),
+                            &private_turns,
+                        );
+                        let outgoing = match &catchup {
+                            Some(block) => format!("{block}{message}"),
+                            None => message.clone(),
+                        };
+                        let r = self
+                            .claude
+                            .run_routine_turn(&claude_session_id, &outgoing, is_new_session, sink, bridge_session.as_ref())
+                            .await;
+                        // A persisted session id the CLI no longer knows: start fresh, once.
+                        if let Err(e) = &r {
+                            if !is_new_session && !retried && e.to_string().contains("No conversation found") {
+                                retried = true;
+                                claude_session_id = new_claude_session_uuid();
+                                is_new_session = true;
+                                emit(sink, ChatEvent::Reset);
+                                continue;
+                            }
+                        }
+                        break r;
                     };
-                    match {
-                        // Only a streaming turn has a client to prompt or run device tools.
-                        let token = if sink.is_some() { crate::auth::load_or_create_token().ok() } else { None };
-                        let bridge_session = token.as_deref().map(|t| crate::claude::BridgeSession { session_id, token: t });
-                        self.claude.run_routine_turn(&claude_session_id, &outgoing, is_new_session, sink, bridge_session.as_ref()).await
-                    } {
+                    match result {
                         Ok(reply) if !router::reply_is_limit_notice(&reply) => {
                             // Purely a label for the vault conversation log's `routine:`
                             // frontmatter (`SessionState::routine_name`) — only checked on the
@@ -466,13 +552,15 @@ impl Core {
             bridge: &self.bridge,
             session_id,
         };
+        let summary_ref = (!summary.is_empty()).then_some(summary.as_str());
+        let user_turn_index = router::convo_len(&history).saturating_sub(1);
         let outcome = router::first_success(&chain, |provider| {
             let history = history.clone();
             let ctx = &ctx;
             let tools = &self.tools;
             let local_context = &self.local_context;
             async move {
-                let r = agent::run_turn(provider.as_ref(), tools, ctx, session_id, history, local_context, sink).await;
+                let r = agent::run_turn(provider.as_ref(), tools, ctx, session_id, history, local_context, summary_ref, sink).await;
                 if r.is_err() {
                     emit(sink, ChatEvent::Reset);
                 }
@@ -486,6 +574,12 @@ impl Core {
             let mut sessions = self.sessions.lock().unwrap();
             if let Some(state) = sessions.get_mut(session_id) {
                 state.history = updated_history;
+                if local_only {
+                    // This exchange stayed local for privacy: remember so it is never handed
+                    // to Claude or folded into a summary later.
+                    state.private_turns.push(user_turn_index);
+                    state.private_turns.push(router::convo_len(&state.history).saturating_sub(1));
+                }
             }
         }
 
@@ -577,6 +671,8 @@ impl Core {
                 }
             }
         };
+        persist_state(&self.sessions, session_id);
+        self.maybe_summarize(session_id);
         conversation_log::log_conversation_turn(
             self.obsidian.clone(),
             self.knowledge.clone(),
@@ -587,6 +683,85 @@ impl Core {
             conversation_log::strip_preamble(user_message).to_string(),
             reply.to_string(),
         );
+    }
+
+    /// Conversations for the session picker: those with persisted state (title, last activity),
+    /// newest first, then older vault-only logs from before session state was persisted
+    /// (listed by date; opening one loads its transcript and starts persisting it).
+    pub async fn list_sessions(&self) -> Vec<session_store::SessionSummary> {
+        let mut out = session_store::list();
+        let known: std::collections::HashSet<String> = out.iter().map(|s| s.session_id.clone()).collect();
+        if let Ok(mut files) = self.obsidian.list_files(Some(conversation_log::CONVERSATION_LOG_DIR)).await {
+            files.sort();
+            files.reverse();
+            for f in files {
+                // File names are `YYYY-MM-DD - <session_id>.md`.
+                let Some(stem) = f.strip_suffix(".md") else { continue };
+                let Some((date, id)) = stem.split_once(" - ") else { continue };
+                if known.contains(id) {
+                    continue;
+                }
+                out.push(session_store::SessionSummary {
+                    session_id: id.to_string(),
+                    title: format!("{date} · earlier conversation"),
+                    updated: 0,
+                    turns: 0,
+                });
+            }
+        }
+        out.truncate(200);
+        out
+    }
+
+    /// Folds old turns into the session's rolling summary in the background once enough have
+    /// piled up past the last summary. Uses the first *local* model available — a summary can
+    /// contain anything said in the conversation — and skips silently if every configured
+    /// model is cloud. Private turns are left out of the input.
+    fn maybe_summarize(&self, session_id: &str) {
+        let Some(provider) = std::iter::once(&self.llm).chain(self.fallbacks.iter()).find(|p| !p.is_cloud()).cloned() else {
+            return;
+        };
+        let (existing, turns, target, private) = {
+            let mut sessions = self.sessions.lock().unwrap();
+            let Some(state) = sessions.get_mut(session_id) else { return };
+            let total = router::convo_len(&state.history);
+            if state.summarizing || total.saturating_sub(state.summarized_upto) <= session_store::SUMMARY_TRIGGER {
+                return;
+            }
+            let target = total - session_store::SUMMARY_KEEP_RECENT;
+            let turns: Vec<(usize, Message)> = state
+                .history
+                .iter()
+                .filter(|m| router::is_turn(m))
+                .cloned()
+                .enumerate()
+                .skip(state.summarized_upto)
+                .take(target - state.summarized_upto)
+                .collect();
+            state.summarizing = true;
+            (state.summary.clone(), turns, target, state.private_turns.clone())
+        };
+        let sessions = self.sessions.clone();
+        let session_id = session_id.to_string();
+        tokio::spawn(async move {
+            let result = session_store::summarize(&provider, &existing, &turns, &private).await;
+            {
+                let mut guard = sessions.lock().unwrap();
+                if let Some(state) = guard.get_mut(&session_id) {
+                    state.summarizing = false;
+                    match &result {
+                        Ok(text) => {
+                            state.summary = text.clone();
+                            state.summarized_upto = target;
+                        }
+                        Err(e) => eprintln!("[loki-debug] summarizing '{session_id}' failed (will retry later): {e}"),
+                    }
+                }
+            }
+            if result.is_ok() {
+                persist_state(&sessions, &session_id);
+            }
+        });
     }
 
     /// Whether `session_id` has an active Claude Code session — true from its first clean

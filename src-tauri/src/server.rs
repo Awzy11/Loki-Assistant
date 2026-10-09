@@ -279,6 +279,7 @@ pub fn router(core: Arc<Core>, static_dir: Option<PathBuf>) -> Router {
         .route("/api/v1/query", post(v1_query))
         .route("/api/v1/ingest", post(v1_ingest))
         .route("/api/v1/history", get(v1_history))
+        .route("/api/v1/sessions", get(v1_sessions))
         .route_layer(middleware::from_fn(crate::auth::require_bearer_token))
         .with_state(core.clone());
 
@@ -428,4 +429,9 @@ struct BridgePermissionRequest {
 async fn bridge_permission(State(core): State<Arc<Core>>, Json(req): Json<BridgePermissionRequest>) -> Json<serde_json::Value> {
     let allow = core.bridge().request_permission(&req.session_id, &req.tool_name, &req.input).await;
     Json(crate::bridge::permission_decision(allow, &req.input))
+}
+
+/// `GET /api/v1/sessions` — conversations for the session picker, newest first.
+async fn v1_sessions(State(core): State<Arc<Core>>) -> Json<serde_json::Value> {
+    Json(serde_json::json!({ "sessions": core.list_sessions().await }))
 }

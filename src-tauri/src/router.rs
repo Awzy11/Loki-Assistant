@@ -60,28 +60,49 @@ pub fn reply_is_limit_notice(reply: &str) -> bool {
 const MAX_TURN_CHARS: usize = 2_000;
 const MAX_CATCHUP_CHARS: usize = 20_000;
 
-/// Length of `history` counting everything except system messages. This is the unit
-/// `SessionState::claude_synced` and `build_catchup` use: `agent::run_turn` inserts a system
-/// prompt at index 0 (and budget notes mid-history), so raw indices shift between turns while
-/// the non-system sequence only ever grows.
-pub fn convo_len(history: &[Message]) -> usize {
-    history.iter().filter(|m| m.role != "system").count()
+/// A transcript turn: a user/assistant message with text. Tool traffic, empty assistant
+/// tool-call messages and system messages are not turns. This is the unit
+/// `SessionState::claude_synced`, `summarized_upto` and `build_catchup` count in: it is stable
+/// across a restart (history reloaded from the vault log has only these) and across backends
+/// (`agent::run_turn` inserts system/tool messages that shift raw indices).
+pub fn is_turn(m: &Message) -> bool {
+    (m.role == "user" || m.role == "assistant") && !m.content.trim().is_empty()
 }
 
-/// Renders the non-system messages in `[from, to)` (see `convo_len`; user/assistant turns with
-/// text only — tool traffic is dropped too) as a handoff block. Keeps the *most recent* turns when over budget,
-/// since those matter most, and says how many were omitted. `None` when there is nothing to
-/// hand off.
-pub fn build_catchup(history: &[Message], from: usize, to: usize) -> Option<String> {
-    let convo: Vec<&Message> = history.iter().filter(|m| m.role != "system").collect();
+pub fn convo_len(history: &[Message]) -> usize {
+    history.iter().filter(|m| is_turn(m)).count()
+}
+
+/// Renders turns `[from, to)` (see `is_turn`) as a handoff block. If `summary` is
+/// `Some((text, upto))` and `from < upto`, turns before `upto` are replaced by that summary and
+/// only the rest are listed verbatim. Keeps the *most recent* turns when over budget and says
+/// how many were omitted. Turns whose index is in `private` are replaced by a placeholder.
+/// `None` when there is nothing to hand off.
+pub fn build_catchup(
+    history: &[Message],
+    from: usize,
+    to: usize,
+    summary: Option<(&str, usize)>,
+    private: &[usize],
+) -> Option<String> {
+    let convo: Vec<&Message> = history.iter().filter(|m| is_turn(m)).collect();
     let to = to.min(convo.len());
-    if from >= to {
+    let (summary_text, from) = match summary {
+        Some((text, upto)) if !text.trim().is_empty() && from < upto => (Some(text.trim()), upto.min(to)),
+        _ => (None, from),
+    };
+    if from >= to && summary_text.is_none() {
         return None;
     }
-    let lines: Vec<String> = convo[from..to]
+    let first = from.min(to);
+    let lines: Vec<String> = convo[first..to]
         .iter()
-        .filter(|m| (m.role == "user" || m.role == "assistant") && !m.content.trim().is_empty())
-        .map(|m| {
+        .enumerate()
+        .map(|(i, m)| {
+            // Turns that stayed local for privacy are never forwarded to Claude.
+            if private.contains(&(first + i)) {
+                return "(a private exchange that stayed on this machine is not shown)".to_string();
+            }
             let who = if m.role == "user" { "the owner" } else { "Assistant" };
             let mut text = m.content.trim().to_string();
             if text.chars().count() > MAX_TURN_CHARS {
@@ -90,9 +111,6 @@ pub fn build_catchup(history: &[Message], from: usize, to: usize) -> Option<Stri
             format!("{who}: {text}")
         })
         .collect();
-    if lines.is_empty() {
-        return None;
-    }
 
     let mut kept: Vec<&String> = Vec::new();
     let mut used = 0usize;
@@ -107,11 +125,14 @@ pub fn build_catchup(history: &[Message], from: usize, to: usize) -> Option<Stri
     let omitted = lines.len() - kept.len();
 
     let mut out = String::from(
-        "[Loki context handoff — these turns of this same conversation happened while this Claude \
-         session was not in use (another assistant answered, or the session was restarted). Treat \
-         them as prior conversation. Do not summarize or comment on this block; just answer the \
-         message after it.]\n",
+        "[Loki context handoff — this is context from this same conversation that this Claude \
+         session has not seen (another assistant answered, or the session was restarted). Treat it \
+         as prior conversation. Do not summarize or comment on this block; just answer the message \
+         after it.]\n",
     );
+    if let Some(text) = summary_text {
+        out.push_str(&format!("Summary of the earlier conversation:\n{text}\n\nRecent turns:\n"));
+    }
     if omitted > 0 {
         out.push_str(&format!("({omitted} earlier turn(s) omitted for length)\n"));
     }
@@ -218,15 +239,20 @@ mod tests {
             Message::tool_result("simple_search", "junk"),
             Message::user("q2"),
         ];
-        // Non-system sequence: q1 a1 tool q2 (len 4). Claude saw q1 (cursor 1); the new
-        // message q2 is excluded via `to`.
-        assert_eq!(convo_len(&h), 4);
-        let c = build_catchup(&h, 1, 3).unwrap();
+        // Turns: q1 a1 q2 (tool traffic and system aren't turns). Claude saw q1 (cursor 1);
+        // the new message q2 is excluded via `to`.
+        assert_eq!(convo_len(&h), 3);
+        let c = build_catchup(&h, 1, 2, None, &[]).unwrap();
         assert!(c.contains("Assistant: a1"));
         assert!(!c.contains("junk"));
         assert!(!c.contains("q1"));
         assert!(!c.contains("q2"));
-        assert!(build_catchup(&h, 3, 3).is_none());
+        assert!(build_catchup(&h, 2, 2, None, &[]).is_none());
+
+        // An empty assistant tool-call message must not count as a turn (restart-stability).
+        let mut with_empty = h.clone();
+        with_empty.insert(3, Message::assistant(""));
+        assert_eq!(convo_len(&with_empty), 3);
     }
 
     #[test]
@@ -235,11 +261,42 @@ mod tests {
         for i in 0..40 {
             h.push(Message::user(format!("turn-{i} {}", "y".repeat(1500))));
         }
-        let c = build_catchup(&h, 0, h.len()).unwrap();
+        let c = build_catchup(&h, 0, h.len(), None, &[]).unwrap();
         assert!(c.contains("turn-39"));
         assert!(!c.contains("turn-0 "));
         assert!(c.contains("earlier turn(s) omitted"));
         assert!(c.len() < MAX_CATCHUP_CHARS + 2_000);
+    }
+
+    #[test]
+    fn catchup_uses_summary_for_summarized_turns() {
+        let mut h = vec![Message::system("sys")];
+        for i in 0..6 {
+            h.push(if i % 2 == 0 { Message::user(format!("u{i}")) } else { Message::assistant(format!("a{i}")) });
+        }
+        // Summary covers turns 0..4; Claude has seen none of them.
+        let c = build_catchup(&h, 0, 6, Some(("they planned a trip", 4)), &[]).unwrap();
+        assert!(c.contains("they planned a trip"));
+        assert!(!c.contains("u0") && !c.contains("a3"));
+        assert!(c.contains("u4") && c.contains("a5"));
+        // Claude already saw past the summarized range -> summary not repeated.
+        let c = build_catchup(&h, 4, 6, Some(("they planned a trip", 4)), &[]).unwrap();
+        assert!(!c.contains("they planned a trip"));
+        assert!(c.contains("u4"));
+    }
+
+    #[test]
+    fn catchup_never_forwards_private_turns() {
+        let h = vec![
+            Message::user("my ssn is 123-45-6789"),
+            Message::assistant("noted, staying local"),
+            Message::user("what's the weather"),
+            Message::assistant("sunny"),
+            Message::user("new question"),
+        ];
+        let c = build_catchup(&h, 0, 4, None, &[0, 1]).unwrap();
+        assert!(!c.contains("123-45-6789") && !c.contains("staying local"));
+        assert!(c.contains("private exchange") && c.contains("sunny"));
     }
 
     struct Mock {
