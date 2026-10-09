@@ -273,6 +273,9 @@ pub fn router(core: Arc<Core>, static_dir: Option<PathBuf>) -> Router {
         .route("/api/config/claude", get(get_claude_config).post(save_claude_config))
         .route("/api/v1/chat", post(v1_chat))
         .route("/api/v1/chat/stream", post(v1_chat_stream))
+        .route("/api/v1/bridge/respond", post(bridge_respond))
+        .route("/api/v1/bridge/device", post(bridge_device))
+        .route("/api/v1/bridge/permission", post(bridge_permission))
         .route("/api/v1/query", post(v1_query))
         .route("/api/v1/ingest", post(v1_ingest))
         .route("/api/v1/history", get(v1_history))
@@ -378,4 +381,51 @@ async fn v1_chat_stream(
         Some((Ok(sse), (rx, guard, terminal)))
     });
     Sse::new(stream).keep_alive(KeepAlive::default())
+}
+
+#[derive(Deserialize)]
+struct BridgeRespondRequest {
+    id: String,
+    value: serde_json::Value,
+}
+
+/// The client's answer to a `permission_request` / `device_request` event.
+async fn bridge_respond(State(core): State<Arc<Core>>, Json(req): Json<BridgeRespondRequest>) -> StatusCode {
+    if core.bridge().respond(&req.id, req.value) {
+        StatusCode::OK
+    } else {
+        StatusCode::NOT_FOUND // unknown/expired request — the turn already moved on
+    }
+}
+
+#[derive(Deserialize)]
+struct BridgeDeviceRequest {
+    session_id: String,
+    name: String,
+    #[serde(default)]
+    input: serde_json::Value,
+}
+
+/// Called by `loki-bridge-mcp` (the helper the Claude CLI is spawned with) when Claude uses a
+/// `device_*` tool. Asks the session's client to run it, prompting first for writes/commands.
+async fn bridge_device(State(core): State<Arc<Core>>, Json(req): Json<BridgeDeviceRequest>) -> Json<serde_json::Value> {
+    match core.bridge().device_call(&req.session_id, &req.name, &req.input, true).await {
+        Ok(content) => Json(serde_json::json!({ "content": content, "is_error": false })),
+        Err(e) => Json(serde_json::json!({ "content": e, "is_error": true })),
+    }
+}
+
+#[derive(Deserialize)]
+struct BridgePermissionRequest {
+    session_id: String,
+    tool_name: String,
+    #[serde(default)]
+    input: serde_json::Value,
+}
+
+/// Backs Claude Code's `--permission-prompt-tool`: any tool outside the headless allowlist
+/// lands here, the user is asked, and the reply is the allow/deny JSON the CLI expects.
+async fn bridge_permission(State(core): State<Arc<Core>>, Json(req): Json<BridgePermissionRequest>) -> Json<serde_json::Value> {
+    let allow = core.bridge().request_permission(&req.session_id, &req.tool_name, &req.input).await;
+    Json(crate::bridge::permission_decision(allow, &req.input))
 }

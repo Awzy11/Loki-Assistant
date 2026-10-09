@@ -21,6 +21,12 @@ pub enum ChatEvent {
     Status { message: String },
     /// Claude subscription usage as reported by the CLI's `rate_limit_event` (raw window info).
     Usage { info: Value },
+    /// The turn wants the user's approval for `tool(input)`. The client answers via
+    /// `POST /api/v1/bridge/respond` with `{id, value: {allow: bool}}`.
+    PermissionRequest { id: String, tool: String, input: Value },
+    /// The turn needs the client's machine to run a `device_*` tool. The client answers via
+    /// `POST /api/v1/bridge/respond` with `{id, value: {content, is_error}}`.
+    DeviceRequest { id: String, name: String, input: Value },
     /// Terminal event: the turn finished. Carries the same fields as `/api/v1/chat`'s body.
     Done {
         session_id: String,

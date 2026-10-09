@@ -623,3 +623,32 @@ body {
 /* Assistant turns span the column so tool cards and tables have room; user bubbles stay compact. */
 .loki-turn-assistant { max-width: 100%; align-self: stretch; }
 .loki-thinking { font-style: normal; opacity: 1; }
+
+/* ---- approval cards ---- */
+.loki-perm {
+  border: 1px solid #5a4a22;
+  background: #221e12;
+  border-radius: 8px;
+  margin: 0.4rem 0;
+  padding: 0.5rem 0.7rem;
+  font-size: 0.82rem;
+}
+.loki-perm-allowed { border-color: #2c4a35; background: #17211b; }
+.loki-perm-denied { border-color: #5a2c2c; background: #241717; }
+.loki-perm-head { display: flex; align-items: center; gap: 0.5rem; }
+.loki-perm-icon { width: 1rem; text-align: center; }
+.loki-perm-pending .loki-perm-icon { color: #d9a441; }
+.loki-perm-allowed .loki-perm-icon { color: #5fbf7a; }
+.loki-perm-denied .loki-perm-icon { color: #e0605c; }
+.loki-perm-state { margin-left: auto; color: #a3a3ad; font-size: 0.72rem; }
+.loki-perm-summary { display: block; margin: 0.3rem 0 0.2rem 1.5rem; white-space: pre-wrap; word-break: break-all; }
+.loki-perm-details { margin: 0.2rem 0 0 1.5rem; color: #7a7a86; font-size: 0.72rem; }
+.loki-perm-details pre { margin: 0.3rem 0 0; padding: 0.4rem; background: #14151a; border-radius: 6px; max-height: 12rem; overflow: auto; white-space: pre-wrap; }
+.loki-perm-actions { display: flex; gap: 0.5rem; margin-top: 0.6rem; }
+.loki-perm-actions button {
+  padding: 0.35rem 0.9rem; border-radius: 6px; border: 1px solid #45454f;
+  background: #26262e; color: #e6e6ea; font-size: 0.8rem; cursor: pointer;
+}
+.loki-perm-actions button:hover { background: #30303a; }
+.loki-perm-actions .loki-perm-yes { background: #2b4a8f; border-color: #4a6fd6; }
+.loki-perm-actions .loki-perm-no { color: #f0a8a4; border-color: #6a3434; }

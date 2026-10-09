@@ -1,3 +1,4 @@
+use crate::bridge::{self, Bridge};
 use crate::claude::ClaudeClient;
 use crate::knowledge::{import::vault as vault_import, KnowledgeStore, QueryFilter};
 use crate::obsidian::ObsidianClient;
@@ -20,6 +21,9 @@ pub struct ToolCtx<'a> {
     pub obsidian: &'a ObsidianClient,
     pub knowledge: Arc<dyn KnowledgeStore>,
     pub claude: &'a ClaudeClient,
+    /// For tools that need the client (device tools) and for the Tier-2 confirmation gate.
+    pub bridge: &'a Bridge,
+    pub session_id: &'a str,
 }
 
 /// Fire-and-forget re-ingest of one vault note into the knowledge store, used after Loki
@@ -102,6 +106,10 @@ impl ToolRegistry {
         r.register(Box::new(SimpleSearch));
         r.register(Box::new(SemanticSearchVault));
         r.register(Box::new(EscalateToClaude));
+        r.register(Box::new(DeleteFile));
+        for tool in DeviceTool::all() {
+            r.register(Box::new(tool));
+        }
         r
     }
 }
@@ -297,5 +305,104 @@ impl Tool for EscalateToClaude {
     async fn execute(&self, args: &Value, ctx: &ToolCtx<'_>) -> anyhow::Result<String> {
         let prompt = args.get("prompt").and_then(|v| v.as_str()).unwrap_or_default();
         ctx.claude.ask(prompt).await
+    }
+}
+
+/// Tier 2: deletes a vault note. Registered now that there is a confirmation gate —
+/// `agent::run_turn` asks the user before any `ConfirmRequired` tool executes.
+struct DeleteFile;
+#[async_trait]
+impl Tool for DeleteFile {
+    fn def(&self) -> ToolDef {
+        ToolDef::function(
+            "delete_file",
+            "Delete a file from the vault. Irreversible; the user is asked to confirm each time.",
+            json!({
+                "type": "object",
+                "properties": { "path": { "type": "string", "description": "File path relative to vault root" } },
+                "required": ["path"]
+            }),
+        )
+    }
+    fn tier(&self) -> Tier {
+        Tier::ConfirmRequired
+    }
+    async fn execute(&self, args: &Value, ctx: &ToolCtx<'_>) -> anyhow::Result<String> {
+        let path = args.get("path").and_then(|v| v.as_str()).unwrap_or_default();
+        ctx.obsidian.delete_file(path).await?;
+        Ok(format!("deleted {path}"))
+    }
+}
+
+/// A tool that runs on the machine the client app is on (files and shell on the desktop), not
+/// on `loki-server`'s host. Execution is a round trip through the bridge: the server emits a
+/// `device_request` event and the desktop app answers. Writes/commands are `ConfirmRequired`;
+/// `agent::run_turn` prompts the user before calling `execute`, so `execute` itself asks the
+/// bridge with `confirm = false`.
+struct DeviceTool {
+    name: &'static str,
+    description: &'static str,
+    schema: Value,
+    tier: Tier,
+}
+
+impl DeviceTool {
+    fn all() -> Vec<DeviceTool> {
+        vec![
+            DeviceTool {
+                name: "device_read_file",
+                description: "Read a text file on the owner's computer (the device running the Loki desktop app). Returns numbered lines.",
+                schema: json!({"type":"object","properties":{
+                    "path":{"type":"string","description":"Absolute path, or relative to the home directory"},
+                    "offset":{"type":"integer","description":"1-based first line to return"},
+                    "limit":{"type":"integer","description":"Max lines to return (default 2000)"}},"required":["path"]}),
+                tier: Tier::Ambient,
+            },
+            DeviceTool {
+                name: "device_list_dir",
+                description: "List a directory on the owner's computer. Directories end with '/'.",
+                schema: json!({"type":"object","properties":{"path":{"type":"string"}},"required":["path"]}),
+                tier: Tier::Ambient,
+            },
+            DeviceTool {
+                name: "device_write_file",
+                description: "Create or overwrite a file on the owner's computer. He is asked to approve each write.",
+                schema: json!({"type":"object","properties":{"path":{"type":"string"},"content":{"type":"string"}},"required":["path","content"]}),
+                tier: Tier::ConfirmRequired,
+            },
+            DeviceTool {
+                name: "device_edit_file",
+                description: "Replace text in an existing file on the owner's computer. old_string must match exactly once unless replace_all is true. He is asked to approve each edit.",
+                schema: json!({"type":"object","properties":{
+                    "path":{"type":"string"},"old_string":{"type":"string"},"new_string":{"type":"string"},
+                    "replace_all":{"type":"boolean"}},"required":["path","old_string","new_string"]}),
+                tier: Tier::ConfirmRequired,
+            },
+            DeviceTool {
+                name: "device_run_command",
+                description: "Run a shell command on the owner's computer and return its output. He is asked to approve each command.",
+                schema: json!({"type":"object","properties":{
+                    "command":{"type":"string"},"cwd":{"type":"string"},
+                    "timeout_secs":{"type":"integer","description":"default 60, max 300"}},"required":["command"]}),
+                tier: Tier::ConfirmRequired,
+            },
+        ]
+    }
+}
+
+#[async_trait]
+impl Tool for DeviceTool {
+    fn def(&self) -> ToolDef {
+        ToolDef::function(self.name, self.description, self.schema.clone())
+    }
+    fn tier(&self) -> Tier {
+        self.tier
+    }
+    fn is_client_executed(&self) -> bool {
+        true
+    }
+    async fn execute(&self, args: &Value, ctx: &ToolCtx<'_>) -> anyhow::Result<String> {
+        debug_assert!(bridge::DEVICE_TOOLS.contains(&self.name));
+        ctx.bridge.device_call(ctx.session_id, self.name, args, false).await.map_err(|e| anyhow::anyhow!(e))
     }
 }

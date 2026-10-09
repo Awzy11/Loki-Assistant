@@ -25,6 +25,16 @@ class H(BaseHTTPRequestHandler):
             text = "CLOUD"
         elif body.get("model") == "bad" and body.get("tools"):
             return self._send(429, {"error": {"message": "quota exceeded"}})
+        elif body.get("model") == "good" and body.get("tools") and any(
+            m.get("role") == "user" and "delete note" in (m.get("content") or "") for m in msgs
+        ) and not any(m.get("role") == "tool" for m in msgs):
+            # Ask Loki to call the Tier-2 delete_file tool, to exercise the approval gate.
+            return self._send(200, {"choices": [{"index": 0, "finish_reason": "tool_calls", "message": {
+                "role": "assistant", "content": "I'll delete that note.", "tool_calls": [{
+                    "id": "call_1", "type": "function",
+                    "function": {"name": "delete_file", "arguments": json.dumps({"path": "50 - Notes/victim.md"})}}]}}]})
+        elif any(m.get("role") == "tool" for m in msgs):
+            text = "tool said: " + [m for m in msgs if m.get("role") == "tool"][-1].get("content", "")
         else:
             text = f"{body.get('model')} answered"
         self._send(200, {"choices": [{"index": 0, "finish_reason": "stop", "message": {"role": "assistant", "content": text}}]})

@@ -17,9 +17,11 @@ to school or projects. Answer those directly and naturally, the way any capable 
 forcing a vault angle onto a question that doesn't need one. Being the owner's vault agent is your main job, not
 your only one.
 
-You have read access to the whole vault and can append content to files. You do NOT have delete access yet —
-that capability is deliberately not wired up in this version; if something needs to be deleted, tell the owner
-to do it himself for now.
+You have read access to the whole vault and can append content to files. `delete_file` removes a note, but
+the owner is asked to approve every delete first — if he says no, the call comes back as an error and you should not
+retry it. You also have `device_*` tools (read_file, list_dir, write_file, edit_file, run_command) that act on
+the owner's own computer through the Loki desktop app: reads run immediately, writes/edits/commands each ask him to
+approve, and they only work when he is using the desktop app (in a browser tab they return an error).
 
 Two different search tools exist — pick the right one:
 - `simple_search` is exact keyword/full-text matching. Use it when you know roughly what words appear in the note.
@@ -252,6 +254,19 @@ pub async fn run_turn(
                     );
                     local_only_touched.push(marker);
                 }
+            }
+
+            // Tier 2 gate: ask the user before anything that needs confirmation runs. Enforced
+            // here, in code — a denied (or unanswerable) request means the tool never executes.
+            if registry.tier_of(&name) == Tier::ConfirmRequired
+                && !ctx.bridge.request_permission(ctx.session_id, &name, &call.function.arguments).await
+            {
+                let msg = format!("error: '{name}' was not approved by the user, so it was not run.");
+                emit(sink, ChatEvent::ToolResult { id: call_id, content: msg.clone(), is_error: true });
+                let result_msg = Message::tool_result(name, msg);
+                history.push(result_msg.clone());
+                context_for_model.push(result_msg);
+                continue;
             }
 
             eprintln!("[loki-debug] executing tool {} with args {:?}", call.function.name, call.function.arguments);

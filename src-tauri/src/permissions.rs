@@ -17,9 +17,9 @@ pub enum Tier {
     Ambient,
     /// Tier 1 — low-consequence or easily reversible writes.
     FreeWrite,
-    /// Tier 2 — external effects or hard-to-reverse actions. Not used by any Loki tool yet —
-    /// there's no confirmation-gating UI (see README "Known gaps").
-    #[allow(dead_code)]
+    /// Tier 2 — external effects or hard-to-reverse actions. `agent::run_turn` asks the user
+    /// (via `bridge::Bridge::request_permission`) before any tool at this tier executes;
+    /// no client, a timeout or a "no" means it never runs.
     ConfirmRequired,
     /// Tier 3 — sensitive data that must never reach a cloud model. Enforced in
     /// `agent::run_turn`: `escalate_to_claude` refuses outright if any tool tagged
@@ -51,5 +51,9 @@ mod tests {
         assert_eq!(registry.tier_of("simple_search"), Tier::Ambient);
         assert_eq!(registry.tier_of("semantic_search_vault"), Tier::Ambient);
         assert_eq!(registry.tier_of("append_content"), Tier::FreeWrite);
+        assert_eq!(registry.tier_of("delete_file"), Tier::ConfirmRequired);
+        assert_eq!(registry.tier_of("device_read_file"), Tier::Ambient);
+        assert_eq!(registry.tier_of("device_write_file"), Tier::ConfirmRequired);
+        assert_eq!(registry.tier_of("device_run_command"), Tier::ConfirmRequired);
     }
 }

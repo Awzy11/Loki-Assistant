@@ -1,10 +1,12 @@
 pub mod agent;
 pub mod auth;
+pub mod bridge;
 pub mod claude;
 pub mod config;
 pub mod config_api;
 pub mod content_classifier;
 pub mod conversation_log;
+pub mod device;
 pub mod core;
 pub mod events;
 pub mod knowledge;
@@ -39,6 +41,18 @@ fn capture_screenshot() -> Result<String, String> {
     Ok(base64::engine::general_purpose::STANDARD.encode(&output.stdout))
 }
 
+/// Runs one `device_*` tool (file read/list/write/edit, shell) on this machine on behalf of the
+/// page, which relays requests from `loki-server`. The single device entry point — see
+/// `device.rs` for the policy it enforces (protected paths, `[desktop]` switches). Async so a
+/// slow shell command doesn't block the webview's IPC thread.
+#[tauri::command]
+async fn device_call(name: String, input: serde_json::Value) -> Result<String, String> {
+    let cfg = config::load_desktop();
+    tauri::async_runtime::spawn_blocking(move || device::call(&name, &input, &cfg))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
 /// Loki's desktop app is a thin native shell (2026-08-30) — no embedded `Core`, no local
 /// knowledge store, no local Ollama/Obsidian credentials on this machine at all. It just opens
 /// a window pointed at a real `loki-server` instance's URL (`config::DesktopConfig`). The
@@ -69,7 +83,7 @@ pub fn run() {
 
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
-        .invoke_handler(tauri::generate_handler![capture_screenshot])
+        .invoke_handler(tauri::generate_handler![capture_screenshot, device_call])
         .setup(move |app| {
             tauri::WebviewWindowBuilder::new(app, "main", tauri::WebviewUrl::External(url))
                 .title("Loki")

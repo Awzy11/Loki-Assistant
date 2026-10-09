@@ -133,6 +133,18 @@ class Handler(BaseHTTPRequestHandler):
             f.write(body)
         return self._send_text(200, "ok")
 
+    def do_DELETE(self):
+        if not self._authorized():
+            return self._send_json(401, {"error": "unauthorized"})
+        path = urllib.parse.unquote(urllib.parse.urlparse(self.path).path)
+        if not path.startswith("/vault/"):
+            return self._send_json(404, {"error": "not found"})
+        abs_path = os.path.join(ROOT, path[len("/vault/"):])
+        if not os.path.isfile(abs_path):
+            return self._send_json(404, {"error": "no such file"})
+        os.remove(abs_path)
+        return self._send_text(200, "ok")
+
 
 def main():
     global ROOT, TOKEN

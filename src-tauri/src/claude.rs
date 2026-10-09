@@ -160,6 +160,25 @@ const TIER01_ALLOWED_TOOLS: &[&str] = &[
     "mcp__fetch__fetch",
 ];
 
+/// MCP server name `loki-bridge-mcp` is registered under for a turn.
+const BRIDGE_SERVER: &str = "loki-bridge";
+
+/// Claude Code's built-in file/shell tools. Headless on `loki-server`'s host they would touch
+/// the server's disk; with the bridge on, Claude uses the `device_*` tools instead.
+const DISALLOWED_BUILTINS: &[&str] = &["Bash", "Read", "Write", "Edit", "MultiEdit", "Glob", "Grep", "NotebookEdit"];
+
+const BRIDGE_SYSTEM_PROMPT: &str = "You are running inside Loki, the owner's personal agent app. You do not have Claude \
+Code's built-in file or shell tools. To act on the owner's computer use the device_* tools: device_read_file, \
+device_list_dir, device_write_file, device_edit_file, device_run_command. Reads run immediately; writes, edits and \
+commands each ask the owner to approve in the Loki UI, so say briefly what you are about to do. The vault is reached \
+through the Obsidian tools as usual.";
+
+/// Identifies the Loki session a Claude turn belongs to, for the bridge helper.
+pub struct BridgeSession<'a> {
+    pub session_id: &'a str,
+    pub token: &'a str,
+}
+
 /// Bridges Loki to the owner's own Claude Code subscription via the CLI, non-interactively.
 /// Authenticates with whatever login session already exists on this machine (the owner's own
 /// Claude Pro/Max account, via `claude /login`) — no API key involved, billed under the
@@ -274,6 +293,7 @@ impl ClaudeClient {
         message: &str,
         is_new_session: bool,
         sink: Option<&EventSink>,
+        bridge: Option<&BridgeSession<'_>>,
     ) -> anyhow::Result<String> {
         let working_dir = self.config.routine_working_dir.as_deref().ok_or_else(|| {
             anyhow::anyhow!(
@@ -302,8 +322,30 @@ impl ClaudeClient {
         args.push(claude_session_id.to_string());
         args.push("--permission-mode".to_string());
         args.push("acceptEdits".to_string());
+        let mut allowed: Vec<String> = TIER01_ALLOWED_TOOLS.iter().map(|t| t.to_string()).collect();
+
+        // Bridge: approvals + device tools through `loki-bridge-mcp`, only when configured and
+        // this turn has a client to ask (a streaming turn).
+        if let (Some(binary), Some(b)) = (self.config.bridge_binary.as_deref(), bridge) {
+            let mcp = serde_json::json!({ "mcpServers": { BRIDGE_SERVER: {
+                "command": binary,
+                "env": { "LOKI_URL": self.config.bridge_url, "LOKI_TOKEN": b.token, "LOKI_SESSION_ID": b.session_id }
+            }}});
+            args.push("--mcp-config".to_string());
+            args.push(mcp.to_string());
+            args.push("--permission-prompt-tool".to_string());
+            args.push(format!("mcp__{BRIDGE_SERVER}__approve"));
+            // `device_*` handle their own approval prompts server-side, so they can be
+            // pre-allowed here without bypassing the gate. The CLI's own file/shell tools would
+            // act on the server's disk, not the owner's computer, so they are removed outright.
+            allowed.extend(crate::bridge::DEVICE_TOOLS.iter().map(|t| format!("mcp__{BRIDGE_SERVER}__{t}")));
+            args.push("--disallowedTools".to_string());
+            args.push(DISALLOWED_BUILTINS.join(" "));
+            args.push("--append-system-prompt".to_string());
+            args.push(BRIDGE_SYSTEM_PROMPT.to_string());
+        }
         args.push("--allowedTools".to_string());
-        args.push(TIER01_ALLOWED_TOOLS.join(" "));
+        args.push(allowed.join(" "));
 
         let mut cmd = Command::new(&self.config.binary_path);
         cmd.args(&args)
@@ -394,7 +436,7 @@ impl StreamState {
                             ChatEvent::ToolResult {
                                 id: block["tool_use_id"].as_str().unwrap_or_default().to_string(),
                                 content: tool_result_text(&block["content"]),
-                                is_error: block["is_error"].as_bool().unwrap_or(false),
+                                is_error: block["is_error"].as_bool().unwrap_or(false) || tool_result_text(&block["content"]).starts_with("error:"),
                             },
                         );
                     }

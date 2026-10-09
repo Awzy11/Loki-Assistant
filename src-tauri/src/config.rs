@@ -74,6 +74,15 @@ pub struct ClaudeConfig {
     /// `ClaudeClient::run_routine_turn`, which errors clearly if this is `None`.
     #[serde(default)]
     pub routine_working_dir: Option<String>,
+    /// Path to the built `loki-bridge-mcp` binary. When set, every Claude turn is spawned with
+    /// it as an MCP server so Tier-2 tool calls prompt the user in the Loki UI (instead of
+    /// being silently blocked) and Claude gets `device_*` tools for the desktop. Unset keeps
+    /// the old behavior: anything outside the allowlist is denied.
+    #[serde(default)]
+    pub bridge_binary: Option<String>,
+    /// Where that helper reaches `loki-server` (the helper runs on the same machine).
+    #[serde(default = "default_bridge_url")]
+    pub bridge_url: String,
 }
 
 impl Default for ClaudeConfig {
@@ -82,8 +91,14 @@ impl Default for ClaudeConfig {
             binary_path: default_claude_binary(),
             timeout_secs: default_claude_timeout_secs(),
             routine_working_dir: None,
+            bridge_binary: None,
+            bridge_url: default_bridge_url(),
         }
     }
+}
+
+fn default_bridge_url() -> String {
+    "http://127.0.0.1:8420".to_string()
 }
 
 fn default_claude_binary() -> String {
@@ -140,12 +155,24 @@ pub struct DesktopConfig {
     /// common case of running the desktop app on the same machine as `loki-server` itself.
     #[serde(default = "default_desktop_server_url")]
     pub server_url: String,
+    /// Allow the device tools to create/overwrite/edit files on this machine (each still needs
+    /// the user's approval in the UI). On by default.
+    #[serde(default = "default_true")]
+    pub device_write: bool,
+    /// Allow the device tools to run shell commands on this machine. OFF by default — turn it
+    /// on deliberately, here, in a file the server cannot change.
+    #[serde(default)]
+    pub device_shell: bool,
 }
 
 impl Default for DesktopConfig {
     fn default() -> Self {
-        Self { server_url: default_desktop_server_url() }
+        Self { server_url: default_desktop_server_url(), device_write: true, device_shell: false }
     }
+}
+
+fn default_true() -> bool {
+    true
 }
 
 fn default_desktop_server_url() -> String {

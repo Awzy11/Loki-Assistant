@@ -10,6 +10,10 @@ import {
   getScreenClearMarker,
   setScreenClearMarker,
   newSession,
+  respondBridge,
+  runDeviceTool,
+  isAlwaysAllowed,
+  addAlwaysAllow,
   type Block,
   type StreamEvent,
   type Turn,
@@ -75,6 +79,13 @@ function App() {
   const [liveStatus, setLiveStatus] = useState<string | null>(null);
   const [usage, setUsage] = useState<UsageInfo | null>(null);
   const abortRef = useRef<AbortController | null>(null);
+  // Mirror of the live blocks for handlers that run outside the render that created them
+  // (stream callbacks, approval-button clicks).
+  const liveRef = useRef<Block[]>([]);
+  function setLiveBlocks(next: Block[]) {
+    liveRef.current = next;
+    setLive(next);
+  }
   const [error, setError] = useState<string | null>(null);
   const [inRoutineMode, setInRoutineMode] = useState(false);
   const [forceLocal, setForceLocal] = useState(false);
@@ -181,6 +192,11 @@ function App() {
         return [];
       case "tool_start":
         return [...blocks, { kind: "tool", id: ev.id, name: ev.name, input: ev.input }];
+      case "permission_request":
+        return [
+          ...blocks,
+          { kind: "permission", id: ev.id, tool: ev.tool, input: ev.input, status: "pending" as const },
+        ];
       case "tool_result":
         return blocks.map((b) =>
           b.kind === "tool" && b.id === ev.id ? { ...b, result: ev.content, isError: ev.is_error } : b,
@@ -188,6 +204,19 @@ function App() {
       default:
         return blocks;
     }
+  }
+
+  /** The user's answer to a pending approval card. */
+  function answerPermission(id: string, allow: boolean, always: boolean) {
+    const block = liveRef.current.find((b) => b.kind === "permission" && b.id === id);
+    if (!block || block.kind !== "permission") return;
+    if (allow && always) addAlwaysAllow(block.tool, block.input);
+    setLiveBlocks(
+      liveRef.current.map((b) =>
+        b.kind === "permission" && b.id === id ? { ...b, status: allow ? ("allowed" as const) : ("denied" as const) } : b,
+      ),
+    );
+    respondBridge(id, { allow }).catch((e) => setError(String(e)));
   }
 
   function stop() {
@@ -218,7 +247,7 @@ function App() {
     setError(null);
     setHistory((h) => [...h, { role: "user", content: images.length ? `${message}\n\n📎 screenshot attached` : message }]);
     setSending(true);
-    setLive([]);
+    setLiveBlocks([]);
     setLiveStatus(null);
     const controller = new AbortController();
     abortRef.current = controller;
@@ -229,9 +258,23 @@ function App() {
         message,
         images,
         (ev) => {
+          blocks = liveRef.current; // approvals answered by click update this ref between events
           if (ev.type === "status") setLiveStatus(ev.message);
           else if (ev.type === "usage") setUsage(ev.info);
           else if (ev.type === "error") throw new Error(ev.message);
+          else if (ev.type === "device_request") {
+            // Run it on this machine (desktop app) and hand the result back to the server.
+            runDeviceTool(ev.name, ev.input)
+              .then((r) => respondBridge(ev.id, r))
+              .catch((e) => setError(String(e)));
+          } else if (ev.type === "permission_request" && isAlwaysAllowed(ev.tool, ev.input)) {
+            blocks = [
+              ...blocks,
+              { kind: "permission", id: ev.id, tool: ev.tool, input: ev.input, status: "allowed", auto: true },
+            ];
+            setLiveBlocks(blocks);
+            respondBridge(ev.id, { allow: true }).catch((e) => setError(String(e)));
+          }
           else if (ev.type === "done") {
             finished = true;
             const hasText = blocks.some((b) => b.kind === "text" && b.text.trim());
@@ -244,7 +287,7 @@ function App() {
             setForceLocal(ev.force_local);
           } else {
             blocks = applyEvent(blocks, ev);
-            setLive(blocks);
+            setLiveBlocks(blocks);
           }
         },
         controller.signal,
@@ -253,6 +296,7 @@ function App() {
     } catch (e) {
       if (controller.signal.aborted) {
         // Stop pressed: keep what streamed so far, marked as interrupted.
+        blocks = liveRef.current;
         const text = blocks.filter((b) => b.kind === "text").map((b) => (b as { text: string }).text).join("\n\n");
         setHistory((h) => [...h, { role: "assistant", content: text, blocks, stopped: true }]);
       } else {
@@ -261,6 +305,7 @@ function App() {
     } finally {
       setSending(false);
       setLive(null);
+      liveRef.current = [];
       setLiveStatus(null);
       abortRef.current = null;
     }
@@ -353,7 +398,7 @@ function App() {
           <div className="loki-turn loki-turn-assistant loki-live">
             <div className="loki-turn-role">Loki</div>
             {liveStatus && <div className="loki-turn-note">{liveStatus}</div>}
-            {live && live.length > 0 && <BlockList blocks={live} />}
+            {live && live.length > 0 && <BlockList blocks={live} onAnswer={answerPermission} />}
             <div className="loki-thinking">
               <span className="loki-spinner" /> working… {elapsedSec}s
             </div>

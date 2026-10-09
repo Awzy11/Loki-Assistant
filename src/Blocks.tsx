@@ -1,7 +1,7 @@
 import { useState } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
-import type { Block, ToolBlock } from "./transport";
+import { canAlwaysAllow, type Block, type PermissionBlock, type ToolBlock } from "./transport";
 
 /** One-line description of a tool call's arguments for the collapsed card header: the first
  * string-valued argument that looks like what the tool is acting on. */
@@ -59,6 +59,47 @@ export function ToolCard({ tool }: { tool: ToolBlock }) {
   );
 }
 
+export function PermissionCard({
+  block,
+  onAnswer,
+}: {
+  block: PermissionBlock;
+  onAnswer?: (id: string, allow: boolean, always: boolean) => void;
+}) {
+  const summary = summarizeInput(block.input);
+  return (
+    <div className={`loki-perm loki-perm-${block.status}`}>
+      <div className="loki-perm-head">
+        <span className="loki-perm-icon">{block.status === "pending" ? "⚠" : block.status === "allowed" ? "✓" : "✗"}</span>
+        <span className="loki-tool-name">{prettyToolName(block.tool)}</span>
+        <span className="loki-perm-state">
+          {block.status === "pending" ? "needs your approval" : block.status === "allowed" ? (block.auto ? "allowed (always rule)" : "allowed") : "denied"}
+        </span>
+      </div>
+      {summary && <div className="loki-tool-summary loki-perm-summary">{summary}</div>}
+      <details className="loki-perm-details">
+        <summary>details</summary>
+        <pre>{JSON.stringify(block.input, null, 2)}</pre>
+      </details>
+      {block.status === "pending" && onAnswer && (
+        <div className="loki-perm-actions">
+          <button type="button" className="loki-perm-yes" onClick={() => onAnswer(block.id, true, false)}>
+            Yes
+          </button>
+          {canAlwaysAllow(block.tool) && (
+            <button type="button" onClick={() => onAnswer(block.id, true, true)} title="Stop asking for this kind of action">
+              Yes, always
+            </button>
+          )}
+          <button type="button" className="loki-perm-no" onClick={() => onAnswer(block.id, false, false)}>
+            No
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
+
 export function Markdown({ text }: { text: string }) {
   return (
     <div className="loki-turn-content">
@@ -67,11 +108,23 @@ export function Markdown({ text }: { text: string }) {
   );
 }
 
-export function BlockList({ blocks }: { blocks: Block[] }) {
+export function BlockList({
+  blocks,
+  onAnswer,
+}: {
+  blocks: Block[];
+  onAnswer?: (id: string, allow: boolean, always: boolean) => void;
+}) {
   return (
     <>
       {blocks.map((b, i) =>
-        b.kind === "text" ? <Markdown key={i} text={b.text} /> : <ToolCard key={b.id || i} tool={b} />,
+        b.kind === "text" ? (
+          <Markdown key={i} text={b.text} />
+        ) : b.kind === "permission" ? (
+          <PermissionCard key={b.id} block={b} onAnswer={onAnswer} />
+        ) : (
+          <ToolCard key={b.id || i} tool={b} />
+        ),
       )}
     </>
   );

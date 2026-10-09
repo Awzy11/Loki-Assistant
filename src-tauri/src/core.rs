@@ -1,5 +1,6 @@
 use crate::agent;
 use crate::agent::tools::{ToolCtx, ToolRegistry};
+use crate::bridge::Bridge;
 use crate::claude::ClaudeClient;
 use crate::config::{self, Config};
 use crate::content_classifier;
@@ -85,6 +86,8 @@ pub struct Core {
     fallbacks: Vec<Arc<dyn LlmProvider>>,
     /// Set when Claude Code reports a usage limit/overload; skips Claude until it expires.
     claude_cooldown: Cooldown,
+    /// Request/response channel to whoever is watching a streaming turn — see `bridge.rs`.
+    bridge: Arc<Bridge>,
 }
 
 /// How long to stop trying Claude after it reports a limit. The CLI's own reset time is
@@ -216,6 +219,7 @@ impl Core {
             local_context,
             fallbacks,
             claude_cooldown: Cooldown::default(),
+            bridge: Arc::new(Bridge::default()),
         }
     }
 
@@ -271,6 +275,10 @@ impl Core {
     /// the unauthenticated legacy path anymore — it had stopped being a real "no token
     /// plumbing exists yet" tradeoff and become unnecessary open attack surface (full chat +
     /// real vault reads/writes, unauthenticated, reachable by anything on the LAN/Tailscale).
+    pub fn bridge(&self) -> &Arc<Bridge> {
+        &self.bridge
+    }
+
     pub fn new_session(&self) -> String {
         new_session_id()
     }
@@ -319,6 +327,9 @@ impl Core {
         sink: Option<EventSink>,
     ) -> Result<SentTurn, SendMessageError> {
         let sink = sink.as_ref();
+        // Lets bridge requests for this session (device tools, approvals) reach this stream
+        // for as long as the turn runs; unregistered on drop, including on cancellation.
+        let _sink_registration = sink.map(|s| self.bridge.register_sink(session_id, s.clone()));
         self.ensure_session_seeded(session_id).await;
         let (history, active_routine_session, force_local, claude_synced) = {
             let mut sessions = self.sessions.lock().unwrap();
@@ -390,7 +401,12 @@ impl Core {
                         Some(block) => format!("{block}{message}"),
                         None => message.clone(),
                     };
-                    match self.claude.run_routine_turn(&claude_session_id, &outgoing, is_new_session, sink).await {
+                    match {
+                        // Only a streaming turn has a client to prompt or run device tools.
+                        let token = if sink.is_some() { crate::auth::load_or_create_token().ok() } else { None };
+                        let bridge_session = token.as_deref().map(|t| crate::claude::BridgeSession { session_id, token: t });
+                        self.claude.run_routine_turn(&claude_session_id, &outgoing, is_new_session, sink, bridge_session.as_ref()).await
+                    } {
                         Ok(reply) if !router::reply_is_limit_notice(&reply) => {
                             // Purely a label for the vault conversation log's `routine:`
                             // frontmatter (`SessionState::routine_name`) — only checked on the
@@ -419,7 +435,8 @@ impl Core {
                         Err(e) if router::is_limit_error(&e.to_string()) => {
                             emit(sink, ChatEvent::Reset);
                             self.claude_cooldown.trip(claude_cooldown_duration());
-                            claude_skipped = Some("Claude Code is unavailable (usage limit or overload)".to_string());
+                            let first_line: String = e.to_string().lines().next().unwrap_or("").chars().take(140).collect();
+                            claude_skipped = Some(format!("Claude Code is unavailable ({first_line})"));
                             eprintln!("[loki-debug] claude failed over: {e}");
                         }
                         Err(e) => return Err(e.into()),
@@ -442,7 +459,13 @@ impl Core {
         let mut chain: Vec<Arc<dyn LlmProvider>> = vec![self.llm.clone()];
         chain.extend(self.fallbacks.iter().filter(|p| !(local_only && p.is_cloud())).cloned());
 
-        let ctx = ToolCtx { obsidian: &self.obsidian, knowledge: self.knowledge.clone(), claude: &self.claude };
+        let ctx = ToolCtx {
+            obsidian: &self.obsidian,
+            knowledge: self.knowledge.clone(),
+            claude: &self.claude,
+            bridge: &self.bridge,
+            session_id,
+        };
         let outcome = router::first_success(&chain, |provider| {
             let history = history.clone();
             let ctx = &ctx;
