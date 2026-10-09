@@ -183,6 +183,40 @@ the Loki UI, so say briefly what you are about to do and keep calls few. To act 
 device_* tools instead: device_read_file, device_list_dir, device_write_file, device_edit_file, device_run_command \
 (reads run immediately; writes, edits and commands ask him). The vault is reached through the Obsidian tools as usual.";
 
+/// The user-scope MCP servers from `~/.claude.json` (what `claude mcp add -s user` writes).
+fn user_mcp_servers() -> serde_json::Map<String, Value> {
+    let Some(path) = dirs::home_dir().map(|h| h.join(".claude.json")) else { return Default::default() };
+    std::fs::read_to_string(path)
+        .ok()
+        .and_then(|raw| serde_json::from_str::<Value>(&raw).ok())
+        .and_then(|v| v["mcpServers"].as_object().cloned())
+        .unwrap_or_default()
+}
+
+/// A per-turn MCP config file readable only by this user, deleted when the turn ends.
+struct TempMcpConfig {
+    path: std::path::PathBuf,
+}
+
+impl TempMcpConfig {
+    fn write(value: &Value) -> anyhow::Result<Self> {
+        use std::io::Write;
+        use std::os::unix::fs::OpenOptionsExt;
+        let dir = std::env::var_os("XDG_RUNTIME_DIR").map(std::path::PathBuf::from).unwrap_or_else(std::env::temp_dir);
+        let nonce: u64 = rand::random();
+        let path = dir.join(format!("loki-mcp-{}-{nonce:x}.json", std::process::id()));
+        let mut f = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&path)?;
+        f.write_all(value.to_string().as_bytes())?;
+        Ok(Self { path })
+    }
+}
+
+impl Drop for TempMcpConfig {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.path);
+    }
+}
+
 /// Identifies the Loki session a Claude turn belongs to, for the bridge helper.
 pub struct BridgeSession<'a> {
     pub session_id: &'a str,
@@ -343,15 +377,31 @@ impl ClaudeClient {
         args.push("--setting-sources".to_string());
         args.push(String::new());
 
-        // Bridge: approvals + device tools through `loki-bridge-mcp`, only when configured and
-        // this turn has a client to ask (a streaming turn).
+        // MCP servers: with no settings sources loaded the CLI no longer picks up the user-scope
+        // servers in `~/.claude.json`, so Loki passes them explicitly — the server list is part
+        // of what Loki owns. The bridge helper (approvals + device tools) is added when
+        // configured and this turn has a client to ask (a streaming turn). Written to a 0600
+        // temp file rather than argv so tokens in server env never show up in `ps`.
+        let mut mcp_servers = user_mcp_servers();
+        let bridge_on = matches!((self.config.bridge_binary.as_deref(), bridge), (Some(_), Some(_)));
         if let (Some(binary), Some(b)) = (self.config.bridge_binary.as_deref(), bridge) {
-            let mcp = serde_json::json!({ "mcpServers": { BRIDGE_SERVER: {
-                "command": binary,
-                "env": { "LOKI_URL": self.config.bridge_url, "LOKI_TOKEN": b.token, "LOKI_SESSION_ID": b.session_id }
-            }}});
+            mcp_servers.insert(
+                BRIDGE_SERVER.to_string(),
+                serde_json::json!({
+                    "command": binary,
+                    "env": { "LOKI_URL": self.config.bridge_url, "LOKI_TOKEN": b.token, "LOKI_SESSION_ID": b.session_id }
+                }),
+            );
+        }
+        let _mcp_file = if mcp_servers.is_empty() {
+            None
+        } else {
+            let file = TempMcpConfig::write(&serde_json::json!({ "mcpServers": mcp_servers }))?;
             args.push("--mcp-config".to_string());
-            args.push(mcp.to_string());
+            args.push(file.path.display().to_string());
+            Some(file)
+        };
+        if bridge_on {
             args.push("--permission-prompt-tool".to_string());
             args.push(format!("mcp__{BRIDGE_SERVER}__approve"));
             // `device_*` handle their own approval prompts server-side, so they can be

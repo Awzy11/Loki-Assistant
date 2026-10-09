@@ -130,6 +130,15 @@ pub struct Core {
 /// How long to stop trying Claude after it reports a limit. The CLI's own reset time is
 /// prose we don't parse; retrying every 15 minutes costs one cheap failed spawn at worst.
 /// `LOKI_CLAUDE_COOLDOWN_SECS` overrides it (used by `dev/e2e_failover.sh`).
+/// Login problems are fixed by logging in, so retry soon; limits wait out the window.
+fn claude_cooldown_for(error: &str) -> std::time::Duration {
+    let e = error.to_lowercase();
+    if ["authenticate", "oauth", "not logged in", "/login"].iter().any(|n| e.contains(n)) {
+        return std::time::Duration::from_secs(60);
+    }
+    claude_cooldown_duration()
+}
+
 fn claude_cooldown_duration() -> std::time::Duration {
     let secs = std::env::var("LOKI_CLAUDE_COOLDOWN_SECS").ok().and_then(|v| v.parse().ok()).unwrap_or(15 * 60);
     std::time::Duration::from_secs(secs)
@@ -523,7 +532,7 @@ impl Core {
                         }
                         Err(e) if router::is_limit_error(&e.to_string()) => {
                             emit(sink, ChatEvent::Reset);
-                            self.claude_cooldown.trip(claude_cooldown_duration());
+                            self.claude_cooldown.trip(claude_cooldown_for(&e.to_string()));
                             let first_line: String = e.to_string().lines().next().unwrap_or("").chars().take(140).collect();
                             claude_skipped = Some(format!("Claude Code is unavailable ({first_line})"));
                             eprintln!("[loki-debug] claude failed over: {e}");
