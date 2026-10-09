@@ -193,6 +193,22 @@ impl McpHub {
         Ok(n)
     }
 
+    /// The same server set in the shape `claude --mcp-config` takes, so the delegated Claude
+    /// path uses exactly the servers (and the shared HTTP endpoints) Loki's own hub does,
+    /// instead of re-reading `~/.claude.json` and starting a second copy of each.
+    pub fn claude_servers(&self) -> serde_json::Map<String, Value> {
+        self.specs
+            .iter()
+            .map(|s| {
+                let v = match &s.transport {
+                    Transport::Stdio { command, args, env } => serde_json::json!({ "command": command, "args": args, "env": env }),
+                    Transport::Http { url } => serde_json::json!({ "type": "http", "url": url }),
+                };
+                (s.name.clone(), v)
+            })
+            .collect()
+    }
+
     pub fn tools(&self) -> Vec<McpTool> {
         self.tools.read().unwrap().clone()
     }
@@ -314,6 +330,21 @@ mod tests {
         assert!(matches!(&server_specs(&cfg, Some(&j))[0].transport, Transport::Stdio { command, .. } if command == "new"));
         let off = McpConfig { import_claude_servers: false, ..Default::default() };
         assert!(server_specs(&off, Some(&j)).is_empty());
+    }
+
+    #[test]
+    fn claude_servers_mirror_the_hub_specs() {
+        let hub = McpHub::new(vec![
+            ServerSpec { name: "github".into(), transport: Transport::Http { url: "http://127.0.0.1:8103/mcp".into() } },
+            ServerSpec {
+                name: "obsidian".into(),
+                transport: Transport::Stdio { command: "uvx".into(), args: vec!["mcp-obsidian".into()], env: [("K".to_string(), "v".to_string())].into() },
+            },
+        ]);
+        let m = hub.claude_servers();
+        assert_eq!(m["github"], json!({"type": "http", "url": "http://127.0.0.1:8103/mcp"}));
+        assert_eq!(m["obsidian"]["command"], "uvx");
+        assert_eq!(m["obsidian"]["env"]["K"], "v");
     }
 
     #[test]

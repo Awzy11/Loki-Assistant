@@ -282,7 +282,7 @@ impl Core {
             config.mcp.pinned_tools.clone(),
         );
         let routine_working_dir = config.claude.routine_working_dir.clone();
-        let claude = ClaudeClient::new(config.claude);
+        let claude = ClaudeClient::new(config.claude).with_mcp_servers(mcp.claude_servers());
         let local_context = crate::local_context::build(routine_working_dir.as_deref(), &config.context);
         Self {
             llm,

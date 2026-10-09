@@ -29,16 +29,6 @@ the Loki UI, so say briefly what you are about to do and keep calls few. To act 
 device_* tools instead: device_read_file, device_list_dir, device_write_file, device_edit_file, device_run_command \
 (reads run immediately; writes, edits and commands ask him). The vault is reached through the Obsidian tools as usual.";
 
-/// The user-scope MCP servers from `~/.claude.json` (what `claude mcp add -s user` writes).
-fn user_mcp_servers() -> serde_json::Map<String, Value> {
-    let Some(path) = dirs::home_dir().map(|h| h.join(".claude.json")) else { return Default::default() };
-    std::fs::read_to_string(path)
-        .ok()
-        .and_then(|raw| serde_json::from_str::<Value>(&raw).ok())
-        .and_then(|v| v["mcpServers"].as_object().cloned())
-        .unwrap_or_default()
-}
-
 /// A temp file readable only by this user, deleted on drop. Used for per-turn MCP configs and
 /// system prompts so secrets and long prompts stay out of argv (`ps`, argument-length limits).
 pub(crate) struct PrivateTemp {
@@ -86,11 +76,18 @@ pub struct BridgeSession<'a> {
 ///   decides which one a given message uses.
 pub struct ClaudeClient {
     config: ClaudeConfig,
+    /// MCP servers handed to every delegated turn — Loki's own server set (see `McpHub::claude_servers`).
+    mcp_servers: serde_json::Map<String, Value>,
 }
 
 impl ClaudeClient {
     pub fn new(config: ClaudeConfig) -> Self {
-        Self { config }
+        Self { config, mcp_servers: Default::default() }
+    }
+
+    pub fn with_mcp_servers(mut self, servers: serde_json::Map<String, Value>) -> Self {
+        self.mcp_servers = servers;
+        self
     }
 
     /// Spawns `claude` with `args`, optionally in `cwd`, and returns trimmed stdout. Shared
@@ -229,7 +226,7 @@ impl ClaudeClient {
         // of what Loki owns. The bridge helper (approvals + device tools) is added when
         // configured and this turn has a client to ask (a streaming turn). Written to a 0600
         // temp file rather than argv so tokens in server env never show up in `ps`.
-        let mut mcp_servers = user_mcp_servers();
+        let mut mcp_servers = self.mcp_servers.clone();
         let bridge_on = matches!((self.config.bridge_binary.as_deref(), bridge), (Some(_), Some(_)));
         if let (Some(binary), Some(b)) = (self.config.bridge_binary.as_deref(), bridge) {
             mcp_servers.insert(
