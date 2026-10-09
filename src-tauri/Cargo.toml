@@ -60,3 +60,7 @@ path = "src/bin/mcp_server.rs"
 [[bin]]
 name = "loki-bridge-mcp"
 path = "src/bin/bridge_mcp.rs"
+
+[[bin]]
+name = "loki-device"
+path = "src/bin/device.rs"

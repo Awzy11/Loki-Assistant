@@ -29,7 +29,8 @@ export type PermissionBlock = {
   id: string;
   tool: string;
   input: unknown;
-  status: "pending" | "allowed" | "denied";
+  /** `resolved`: answered on another device. */
+  status: "pending" | "allowed" | "denied" | "resolved";
   /** Answered automatically from an "always allow" rule. */
   auto?: boolean;
 };
@@ -37,6 +38,9 @@ export type Block = TextBlock | ToolBlock | PermissionBlock;
 
 /** Mirrors `ChatEvent` in src-tauri/src/events.rs (serde tag = "type"). */
 export type StreamEvent =
+  | { type: "hello"; session_id: string; attached: number }
+  | { type: "user_message"; text: string; client_id: string }
+  | { type: "resolved"; id: string }
   | { type: "started"; session_id: string }
   | { type: "text_delta"; text: string }
   | { type: "reset" }
@@ -80,6 +84,34 @@ export type HistoryResult = { turns: Turn[]; inRoutineMode: boolean; forceLocal:
  * silently orphan a conversation mid-routine. Chat *history* also survives a `loki-server`
  * restart now (`Core::ensure_session_seeded` reads it back from the vault conversation log).
  */
+
+const CLIENT_ID_KEY = "loki_client_id";
+
+/** A stable id for this browser/app install, so a mirror can skip the echo of its own messages. */
+export function getClientId(): string {
+  try {
+    let id = localStorage.getItem(CLIENT_ID_KEY);
+    if (!id) {
+      id = `c-${Math.random().toString(16).slice(2, 10)}${Date.now().toString(16)}`;
+      localStorage.setItem(CLIENT_ID_KEY, id);
+    }
+    return id;
+  } catch {
+    return "c-ephemeral";
+  }
+}
+
+let clientCaps: string[] | null = null;
+
+/** What this client says about itself on every request (see the server's `bus::ClientInfo`).
+ * `device_fs` is declared only inside the desktop app, the one client that can run the
+ * `device_*` tools; a browser tab or phone declares nothing, so the server never routes file
+ * or shell requests to it. */
+export async function clientInfo(): Promise<{ id: string; kind: string; capabilities: string[] }> {
+  if (clientCaps === null) clientCaps = (await canCaptureScreen()) ? ["device_fs"] : [];
+  const kind = clientCaps.includes("device_fs") ? "desktop" : /Android/i.test(navigator.userAgent) ? "android" : "web";
+  return { id: getClientId(), kind, capabilities: clientCaps };
+}
 
 const SESSION_STORAGE_KEY = "loki_session_id";
 const TOKEN_STORAGE_KEY = "loki_api_token";
@@ -244,7 +276,12 @@ export async function streamMessage(
   const res = await fetch("/api/v1/chat/stream", {
     method: "POST",
     headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
-    body: JSON.stringify({ session_id: sessionId ?? undefined, message, ...(images.length ? { images } : {}) }),
+    body: JSON.stringify({
+      session_id: sessionId ?? undefined,
+      message,
+      client: await clientInfo(),
+      ...(images.length ? { images } : {}),
+    }),
     signal,
   });
   if (!res.ok || !res.body) throw new Error(await res.text());
@@ -268,6 +305,50 @@ export async function streamMessage(
       if (ev.type === "started") rememberSessionId(ev.session_id);
       onEvent(ev);
     }
+  }
+}
+
+/**
+ * Attaches to the current conversation without sending anything and reports every event of every
+ * turn, including ones started by other clients (the phone, the sidebar, another window), plus
+ * approval and device requests. Reconnects with a short delay until `signal` aborts.
+ */
+export async function watchSession(
+  sid: string,
+  onEvent: (ev: StreamEvent) => void,
+  signal: AbortSignal,
+): Promise<void> {
+  const token = getStoredApiToken();
+  if (!token) return;
+  while (!signal.aborted) {
+    try {
+      const me = await clientInfo();
+      const q = new URLSearchParams({ session_id: sid, client_id: me.id, kind: me.kind, caps: me.capabilities.join(",") });
+      const res = await fetch(`/api/v1/sessions/events?${q}`, { headers: { Authorization: `Bearer ${token}` }, signal });
+      if (!res.ok || !res.body) throw new Error(`watch failed: HTTP ${res.status}`);
+      const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
+      let buf = "";
+      for (;;) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buf += value;
+        let sep: number;
+        while ((sep = buf.indexOf("\n\n")) >= 0) {
+          const frame = buf.slice(0, sep);
+          buf = buf.slice(sep + 2);
+          const data = frame
+            .split("\n")
+            .filter((l) => l.startsWith("data:"))
+            .map((l) => l.slice(5).trimStart())
+            .join("\n");
+          if (data) onEvent(JSON.parse(data) as StreamEvent);
+        }
+      }
+    } catch {
+      // network drop or server restart: fall through to the retry delay
+    }
+    if (signal.aborted) return;
+    await new Promise((r) => setTimeout(r, 2000));
   }
 }
 

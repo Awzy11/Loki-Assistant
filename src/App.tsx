@@ -15,6 +15,8 @@ import {
   setEngine,
   switchSession,
   respondBridge,
+  watchSession,
+  getClientId,
   runDeviceTool,
   addPermissionRule,
   type Block,
@@ -96,6 +98,8 @@ function App() {
     }
     return window.innerWidth >= 900;
   });
+  // A turn another client (phone, sidebar, another window) is running on this conversation.
+  const [remoteBusy, setRemoteBusy] = useState(false);
   const abortRef = useRef<AbortController | null>(null);
   // Mirror of the live blocks for handlers that run outside the render that created them
   // (stream callbacks, approval-button clicks).
@@ -254,6 +258,11 @@ function App() {
       }
       case "reset":
         return [];
+      case "resolved":
+        // Answered on another device: stop asking here.
+        return blocks.map((b) =>
+          b.kind === "permission" && b.id === ev.id && b.status === "pending" ? { ...b, status: "resolved" as const } : b,
+        );
       case "tool_start":
         return [...blocks, { kind: "tool", id: ev.id, name: ev.name, input: ev.input }];
       case "permission_request":
@@ -283,6 +292,73 @@ function App() {
     respondBridge(id, { allow }).catch((e) => setError(String(e)));
   }
 
+  /** Events common to our own turn and a turn another client is running here. */
+  function handleLiveEvent(ev: StreamEvent) {
+    const blocks = liveRef.current;
+    switch (ev.type) {
+      case "status":
+        setLiveStatus(ev.message);
+        return;
+      case "usage":
+        setUsage(ev.info);
+        return;
+      case "device_request":
+        // Run it on this machine (desktop app) and hand the result back to the server. Only
+        // clients that declared `device_fs` are ever sent one.
+        runDeviceTool(ev.name, ev.input)
+          .then((r) => respondBridge(ev.id, r))
+          .catch((e) => setError(String(e)));
+        return;
+      case "permission_auto":
+        // Answered on the server by a saved always-allow rule; show it happened.
+        setLiveBlocks([
+          ...blocks,
+          { kind: "permission", id: `auto-${blocks.length}`, tool: ev.tool, input: ev.input, status: "allowed", auto: true },
+        ]);
+        return;
+      default: {
+        const next = applyEvent(blocks, ev);
+        if (next !== blocks) setLiveBlocks(next);
+      }
+    }
+  }
+
+  // Mirror: while we aren't sending, stay attached to this conversation so a turn started from
+  // another client shows up live here, and its approval prompts can be answered from here.
+  useEffect(() => {
+    if (!loggedIn || !currentId || sending) return;
+    const ctl = new AbortController();
+    const me = getClientId();
+    watchSession(
+      currentId,
+      (ev) => {
+        if (ev.type === "hello" || ev.type === "started") return;
+        if (ev.type === "user_message") {
+          if (ev.client_id === me) return;
+          setHistory((h) => [...h, { role: "user", content: ev.text }]);
+          setLiveBlocks([]);
+          setRemoteBusy(true);
+        } else if (ev.type === "done" || ev.type === "error") {
+          setRemoteBusy(false);
+          setLive(null);
+          liveRef.current = [];
+          setLiveStatus(null);
+          if (ev.type === "error") setError(ev.message);
+          else {
+            reloadHistory();
+            refreshSessions();
+          }
+        } else {
+          if (liveRef.current.length === 0 && live === null) setLiveBlocks([]);
+          handleLiveEvent(ev);
+        }
+      },
+      ctl.signal,
+    ).catch(() => {});
+    return () => ctl.abort();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [loggedIn, currentId, sending]);
+
   function stop() {
     abortRef.current?.abort();
   }
@@ -299,7 +375,7 @@ function App() {
 
   async function send() {
     const message = input.trim();
-    if (!message || sending) return;
+    if (!message || sending || remoteBusy) return;
     if (message.toLowerCase() === "/clear") {
       setInput("");
       clearConversation();
@@ -323,22 +399,9 @@ function App() {
         images,
         (ev) => {
           blocks = liveRef.current; // approvals answered by click update this ref between events
-          if (ev.type === "status") setLiveStatus(ev.message);
-          else if (ev.type === "usage") setUsage(ev.info);
-          else if (ev.type === "error") throw new Error(ev.message);
-          else if (ev.type === "device_request") {
-            // Run it on this machine (desktop app) and hand the result back to the server.
-            runDeviceTool(ev.name, ev.input)
-              .then((r) => respondBridge(ev.id, r))
-              .catch((e) => setError(String(e)));
-          } else if (ev.type === "permission_auto") {
-            // Answered on the server by a saved always-allow rule; show it happened.
-            blocks = [
-              ...blocks,
-              { kind: "permission", id: `auto-${blocks.length}`, tool: ev.tool, input: ev.input, status: "allowed", auto: true },
-            ];
-            setLiveBlocks(blocks);
-          } else if (ev.type === "done") {
+          if (ev.type === "error") throw new Error(ev.message);
+          else if (ev.type === "user_message") return; // our own echo
+          else if (ev.type === "done") {
             finished = true;
             const hasText = blocks.some((b) => b.kind === "text" && b.text.trim());
             const final = hasText ? blocks : [...blocks, { kind: "text" as const, text: ev.reply }];
@@ -351,8 +414,7 @@ function App() {
             setCurrentId(ev.session_id);
             refreshSessions();
           } else {
-            blocks = applyEvent(blocks, ev);
-            setLiveBlocks(blocks);
+            handleLiveEvent(ev);
           }
         },
         controller.signal,
@@ -433,7 +495,7 @@ function App() {
           </nav>
         </div>
         <span className="loki-subtitle">
-          Claude Code by default, local-first for anything sensitive
+          Auto: Claude when it helps, a local model for anything sensitive
           {usageChip(usage)}
         </span>
       </header>
@@ -486,13 +548,13 @@ function App() {
             {turn.blocks ? <BlockList blocks={turn.blocks} /> : <Markdown text={turn.content} />}
           </div>
         ))}
-        {sending && (
+        {(sending || remoteBusy) && (
           <div className="loki-turn loki-turn-assistant loki-live">
             <div className="loki-turn-role">Loki</div>
             {liveStatus && <div className="loki-turn-note">{liveStatus}</div>}
             {live && live.length > 0 && <BlockList blocks={live} onAnswer={answerPermission} />}
             <div className="loki-thinking">
-              <span className="loki-spinner" /> working… {elapsedSec}s
+              <span className="loki-spinner" /> {sending ? `working… ${elapsedSec}s` : "working on another device…"}
             </div>
           </div>
         )}
@@ -576,7 +638,7 @@ function App() {
               ? "Local-only — type /exit to go back to Claude, or /clear for a new conversation... (Shift+Enter for a new line)"
               : "Message Loki, or type /exit to force local-only, /clear to start over... (Shift+Enter for a new line)"
           }
-          disabled={sending}
+          disabled={sending || remoteBusy}
         />
         {sending ? (
           <button type="button" className="loki-stop" onClick={stop} title="Stop this reply (Esc)">

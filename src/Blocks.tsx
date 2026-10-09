@@ -70,10 +70,18 @@ export function PermissionCard({
   return (
     <div className={`loki-perm loki-perm-${block.status}`}>
       <div className="loki-perm-head">
-        <span className="loki-perm-icon">{block.status === "pending" ? "⚠" : block.status === "allowed" ? "✓" : "✗"}</span>
+        <span className="loki-perm-icon">{block.status === "pending" ? "⚠" : block.status === "allowed" ? "✓" : block.status === "resolved" ? "↪" : "✗"}</span>
         <span className="loki-tool-name">{prettyToolName(block.tool)}</span>
         <span className="loki-perm-state">
-          {block.status === "pending" ? "needs your approval" : block.status === "allowed" ? (block.auto ? "allowed (always rule)" : "allowed") : "denied"}
+          {block.status === "pending"
+            ? "needs your approval"
+            : block.status === "allowed"
+              ? block.auto
+                ? "allowed (always rule)"
+                : "allowed"
+              : block.status === "resolved"
+                ? "answered on another device"
+                : "denied"}
         </span>
       </div>
       {summary && <div className="loki-tool-summary loki-perm-summary">{summary}</div>}

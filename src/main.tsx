@@ -7,3 +7,11 @@ ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
     <App />
   </React.StrictMode>,
 );
+
+// Installable app: register the (app-shell-only) service worker where the browser allows it
+// (HTTPS or localhost). Failure is harmless — the app works the same without it.
+if ("serviceWorker" in navigator) {
+  window.addEventListener("load", () => {
+    navigator.serviceWorker.register("/sw.js").catch(() => {});
+  });
+}

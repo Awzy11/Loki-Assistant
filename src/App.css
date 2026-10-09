@@ -16,12 +16,14 @@ body {
 .loki-app {
   display: flex;
   height: 100vh;
+  height: 100dvh;
 }
 
 .loki-shell {
   display: flex;
   flex-direction: column;
   height: 100vh;
+  height: 100dvh;
   flex: 1;
   min-width: 0;
   max-width: 860px;
@@ -477,6 +479,7 @@ body {
   align-items: center;
   justify-content: center;
   height: 100vh;
+  height: 100dvh;
 }
 
 .loki-login-form {
@@ -671,6 +674,7 @@ body {
   border-right: 1px solid #26262e;
   background: #17181e;
   height: 100vh;
+  height: 100dvh;
 }
 .loki-new-chat {
   padding: 0.5rem;
@@ -720,3 +724,14 @@ body {
 .loki-engine-row select { background: #1c1d24; color: #e6e6ea; border: 1px solid #33333d; border-radius: 6px; padding: 0.25rem 0.4rem; font-size: 0.78rem; max-width: 22rem; }
 .loki-engine-row button { background: transparent; border: 1px solid #33333d; color: #a3a3ad; border-radius: 6px; padding: 0.2rem 0.5rem; font-size: 0.72rem; cursor: pointer; }
 .loki-engine-row button:hover:not(:disabled) { border-color: #4a6fd6; color: #e6e6ea; }
+
+/* Phones: respect the notch / gesture bar, and keep the composer reachable. */
+@supports (padding: max(0px)) {
+  .loki-shell { padding-left: max(1rem, env(safe-area-inset-left)); padding-right: max(1rem, env(safe-area-inset-right)); }
+  .loki-input-row { padding-bottom: max(0.5rem, env(safe-area-inset-bottom)); }
+}
+@media (max-width: 700px) {
+  .loki-turn { max-width: 94%; }
+  .loki-engine-row select { max-width: 100%; flex: 1; }
+  .loki-header h1 { font-size: 1.1rem; }
+}
