@@ -107,9 +107,9 @@ impl ToolRegistry {
     }
 
     /// Adds `remote_run_command` for the allow-listed SSH hosts (no-op when `hosts` is empty).
-    pub fn with_remote(mut self, hosts: Vec<String>) -> Self {
+    pub fn with_remote(mut self, hosts: Vec<String>, preludes: std::collections::HashMap<String, String>) -> Self {
         if !hosts.is_empty() {
-            self.register(Box::new(RemoteRun { hosts }));
+            self.register(Box::new(RemoteRun { hosts, preludes }));
         }
         self
     }
@@ -602,26 +602,47 @@ impl Tool for ReadMemory {
 /// the exact command. Uses the server's `~/.ssh/config` alias for the host (own key, batch mode).
 struct RemoteRun {
     hosts: Vec<String>,
+    preludes: std::collections::HashMap<String, String>,
 }
 
 const REMOTE_MAX_OUTPUT_CHARS: usize = 30_000;
 
-/// Runs `ssh <host> <command>`; `ssh_bin` is overridable for tests.
-pub async fn run_remote(ssh_bin: &str, hosts: &[String], host: &str, command: &str, timeout_secs: u64) -> Result<String, String> {
+/// Runs `command` on `host` over SSH. The script (`prelude` + `command`) is sent on stdin to
+/// `bash -s`, so there is no shell-quoting between us and the remote machine and the login shell
+/// doesn't matter. `ssh_bin` is overridable for tests.
+pub async fn run_remote(
+    ssh_bin: &str,
+    hosts: &[String],
+    host: &str,
+    command: &str,
+    prelude: &str,
+    timeout_secs: u64,
+) -> Result<String, String> {
+    use tokio::io::AsyncWriteExt;
     if !hosts.iter().any(|h| h == host) {
         return Err(format!("'{host}' is not an allowed remote host (allowed: {})", hosts.join(", ")));
     }
     if command.trim().is_empty() {
         return Err("command is empty".to_string());
     }
+    let script = if prelude.trim().is_empty() { format!("{command}\n") } else { format!("{}\n{command}\n", prelude.trim()) };
     let mut cmd = tokio::process::Command::new(ssh_bin);
-    cmd.args(["-o", "BatchMode=yes", "-o", "ConnectTimeout=10", host, command])
-        .stdin(std::process::Stdio::null())
+    cmd.args(["-o", "BatchMode=yes", "-o", "ConnectTimeout=10", host, "bash", "-s"])
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
         .kill_on_drop(true);
-    let out = tokio::time::timeout(std::time::Duration::from_secs(timeout_secs.clamp(1, 300)), cmd.output())
+    let mut child = cmd.spawn().map_err(|e| format!("couldn't run ssh: {e}"))?;
+    let mut stdin = child.stdin.take().expect("piped");
+    let writer = tokio::spawn(async move {
+        let _ = stdin.write_all(script.as_bytes()).await;
+        let _ = stdin.shutdown().await;
+    });
+    let out = tokio::time::timeout(std::time::Duration::from_secs(timeout_secs.clamp(1, 300)), child.wait_with_output())
         .await
         .map_err(|_| format!("timed out after {timeout_secs}s and was stopped"))?
         .map_err(|e| format!("couldn't run ssh: {e}"))?;
+    let _ = writer.await;
     let mut text = String::from_utf8_lossy(&out.stdout).to_string();
     let err = String::from_utf8_lossy(&out.stderr);
     if !err.trim().is_empty() {
@@ -643,7 +664,7 @@ impl Tool for RemoteRun {
         ToolDef::function(
             "remote_run_command",
             &format!(
-                "Run a shell command on another machine the owner owns, over SSH. Allowed hosts: {}. the owner approves every command (he sees the host and the exact command), so say briefly what it does and keep commands small and specific. Use it to inspect or change that machine (e.g. his Omarchy laptop: read the omarchy skill first with read_skill).",
+                "Run a shell command on another machine the owner owns, over SSH. Allowed hosts: {}. the owner approves every command (he sees the host and the exact command), so say briefly what it does and keep commands small and specific. Use it to inspect or change that machine (e.g. his Omarchy laptop: read the omarchy skill first with read_skill). On his laptop the running desktop session is set up for you, so hyprctl and omarchy-* commands work. Prefer one targeted command over several exploratory ones.",
                 self.hosts.join(", ")
             ),
             json!({"type":"object","properties":{
@@ -670,7 +691,8 @@ impl Tool for RemoteRun {
         let command = args.get("command").and_then(|v| v.as_str()).unwrap_or_default();
         let timeout = args.get("timeout_secs").and_then(|v| v.as_u64()).unwrap_or(60);
         let ssh = std::env::var("LOKI_SSH_BIN").unwrap_or_else(|_| "ssh".to_string());
-        run_remote(&ssh, &self.hosts, host, command, timeout).await.map_err(|e| anyhow::anyhow!(e))
+        let prelude = self.preludes.get(host).map(String::as_str).unwrap_or("");
+        run_remote(&ssh, &self.hosts, host, command, prelude, timeout).await.map_err(|e| anyhow::anyhow!(e))
     }
 }
 
@@ -690,28 +712,31 @@ mod remote_tests {
     }
 
     #[tokio::test]
-    async fn only_allowlisted_hosts_run_and_the_command_reaches_ssh_intact() {
-        // Echoes the last two args (host, command) so we can see exactly what ssh was given.
-        let ssh = fake_ssh(r#"for a; do last2="$prev $a"; prev="$a"; done; echo "ssh-got:$last2""#);
+    async fn only_allowlisted_hosts_run_and_the_script_reaches_bash_intact() {
+        // Reports the host/args it got and the script it was fed on stdin.
+        let ssh = fake_ssh(r#"echo "args:$*"; echo "stdin:"; cat"#);
         let hosts = vec!["laptop".to_string()];
-        let ok = run_remote(&ssh, &hosts, "laptop", "uname -a; echo 'q'", 5).await.unwrap();
-        assert!(ok.contains("ssh-got:laptop uname -a; echo 'q'"), "{ok}");
-        let denied = run_remote(&ssh, &hosts, "evilhost", "id", 5).await.unwrap_err();
+        let ok = run_remote(&ssh, &hosts, "laptop", "uname -a; echo 'q'", "export X=1", 5).await.unwrap();
+        assert!(ok.contains("laptop bash -s"), "{ok}");
+        assert!(ok.contains("export X=1\nuname -a; echo 'q'"), "prelude then command, unquoted: {ok}");
+        let no_prelude = run_remote(&ssh, &hosts, "laptop", "id", "", 5).await.unwrap();
+        assert!(no_prelude.contains("stdin:\nid\n"), "{no_prelude}");
+        let denied = run_remote(&ssh, &hosts, "evilhost", "id", "", 5).await.unwrap_err();
         assert!(denied.contains("not an allowed remote host"));
         // A host that looks like an option can never get through the allow-list.
-        assert!(run_remote(&ssh, &hosts, "-oProxyCommand=x", "id", 5).await.is_err());
-        assert!(run_remote(&ssh, &hosts, "laptop", "  ", 5).await.is_err());
+        assert!(run_remote(&ssh, &hosts, "-oProxyCommand=x", "id", "", 5).await.is_err());
+        assert!(run_remote(&ssh, &hosts, "laptop", "  ", "", 5).await.is_err());
     }
 
     #[tokio::test]
     async fn failures_and_timeouts_are_reported() {
         let hosts = vec!["h".to_string()];
-        let fail = fake_ssh("echo boom >&2; exit 3");
-        let e = run_remote(&fail, &hosts, "h", "x", 5).await.unwrap_err();
+        let fail = fake_ssh("cat >/dev/null; echo boom >&2; exit 3");
+        let e = run_remote(&fail, &hosts, "h", "x", "", 5).await.unwrap_err();
         assert!(e.contains("exit status 3") && e.contains("boom"), "{e}");
         let slow = fake_ssh("sleep 30");
         let started = std::time::Instant::now();
-        assert!(run_remote(&slow, &hosts, "h", "x", 1).await.unwrap_err().contains("timed out"));
+        assert!(run_remote(&slow, &hosts, "h", "x", "", 1).await.unwrap_err().contains("timed out"));
         assert!(started.elapsed() < std::time::Duration::from_secs(10));
     }
 }

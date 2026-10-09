@@ -202,6 +202,12 @@ impl Default for SkillsConfig {
 pub struct RemoteConfig {
     #[serde(default)]
     pub hosts: Vec<String>,
+    /// Shell snippet run before every command on a host (`[remote.preludes] laptop = '''…'''`).
+    /// An SSH session doesn't inherit a desktop session's environment, so for a laptop this
+    /// discovers the running Hyprland/Wayland/D-Bus session and puts `omarchy-*` on the PATH.
+    /// Set by the owner in config, never by the model, and not shown in approval prompts.
+    #[serde(default)]
+    pub preludes: std::collections::HashMap<String, String>,
 }
 
 /// One MCP server Loki connects to as a client. Either `command` (stdio) or `url`

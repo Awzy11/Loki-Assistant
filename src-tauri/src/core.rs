@@ -282,7 +282,7 @@ impl Core {
             crate::tool_policy::ToolPolicy::new(&config.claude.extra_allowed_tools),
             config.mcp.pinned_tools.clone(),
         )
-        .with_remote(config.remote.hosts.clone());
+        .with_remote(config.remote.hosts.clone(), config.remote.preludes.clone());
         let routine_working_dir = config.claude.routine_working_dir.clone();
         let claude = ClaudeClient::new(config.claude).with_mcp_servers(mcp.claude_servers());
         let mut local_context = crate::local_context::build(routine_working_dir.as_deref(), &config.context);
