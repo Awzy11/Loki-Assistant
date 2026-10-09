@@ -128,7 +128,10 @@ pub async fn run_turn(
     let reminder = crate::lessons::reminder_block();
     if !reminder.is_empty() {
         if let Some(pos) = context_for_model.iter().rposition(|m| m.role == "user") {
-            context_for_model.insert(pos, Message::system(reminder));
+            // Appended to the user turn (this request's copy only): chat templates often ignore
+            // system messages after the first, and small models weight the final lines most.
+            let m = &mut context_for_model[pos];
+            m.content = format!("{}\n\n[{}]", m.content, reminder.trim());
         }
     }
 
