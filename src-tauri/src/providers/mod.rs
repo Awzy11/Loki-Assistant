@@ -1,3 +1,4 @@
+pub mod agy_cli;
 pub mod anthropic;
 pub mod claude_cli;
 pub mod factory;
@@ -6,6 +7,7 @@ pub mod ollama;
 pub mod openai_compatible;
 pub mod types;
 
+pub use agy_cli::AgyCliProvider;
 pub use anthropic::AnthropicClient;
 pub use claude_cli::ClaudeCliProvider;
 pub use gemini::GeminiClient;

@@ -195,6 +195,33 @@ impl Default for SkillsConfig {
     }
 }
 
+/// Agy (Google Antigravity CLI) as a manual plus-up engine (`[agy]` in config.toml).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AgyConfig {
+    /// Defaults to `~/.local/bin/agy`.
+    #[serde(default)]
+    pub binary_path: Option<String>,
+    /// Models offered in the engine picker as `agy:<model>` (`agy models` lists what's available).
+    #[serde(default = "default_agy_models")]
+    pub models: Vec<String>,
+    #[serde(default = "default_agy_timeout")]
+    pub timeout_secs: u64,
+}
+
+fn default_agy_models() -> Vec<String> {
+    ["gemini-3.1-pro-high", "gemini-3.8-flash-high", "claude-sonnet-4-6", "claude-opus-4-6-thinking"].iter().map(|s| s.to_string()).collect()
+}
+
+fn default_agy_timeout() -> u64 {
+    180
+}
+
+impl Default for AgyConfig {
+    fn default() -> Self {
+        Self { binary_path: None, models: default_agy_models(), timeout_secs: default_agy_timeout() }
+    }
+}
+
 /// Machines Loki may run commands on over SSH (`[remote]` in config.toml). Each name must be an
 /// SSH alias configured on the server (`~/.ssh/config`), ideally with its own key. Empty = the
 /// `remote_run_command` tool isn't offered at all.
@@ -280,6 +307,8 @@ pub struct Config {
     pub remote: RemoteConfig,
     #[serde(default)]
     pub skills: SkillsConfig,
+    #[serde(default)]
+    pub agy: AgyConfig,
 }
 
 impl Config {

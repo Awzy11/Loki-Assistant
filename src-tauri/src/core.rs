@@ -132,6 +132,7 @@ pub struct Core {
     claude_cooldown: Cooldown,
     /// Claude CLI settings for building inference providers on demand (see `providers::claude_cli`).
     claude_cfg: crate::config::ClaudeConfig,
+    agy_cfg: crate::config::AgyConfig,
     /// CLI sessions used as cache vehicles by the inference provider (see `providers::claude_cli`).
     claude_sessions: Arc<crate::providers::claude_cli::ClaudeSessions>,
     /// Display labels for `llm` and each fallback, in order (engine picker).
@@ -270,6 +271,7 @@ impl Core {
         let obsidian = Arc::new(ObsidianClient::new(config.obsidian));
         let fallbacks = config.fallbacks.iter().map(crate::providers::factory::build).collect();
         let claude_cfg = config.claude.clone();
+        let agy_cfg = config.agy.clone();
         let configured_label = engines::backend_label(&config.llm);
         let fallback_labels = config.fallbacks.iter().map(engines::backend_label).collect();
         let ollama_endpoint = std::iter::once(&config.llm).chain(config.fallbacks.iter()).find_map(|b| match b {
@@ -300,6 +302,7 @@ impl Core {
             skills,
             fallbacks,
             claude_cfg,
+            agy_cfg,
             claude_sessions: Arc::new(Default::default()),
             configured_label,
             fallback_labels,
@@ -424,6 +427,9 @@ impl Core {
         for m in &self.claude_cfg.inference_models {
             list.push(Engine { id: format!("claude:{m}"), label: format!("Claude {m} (Loki's loop)"), kind: "claude", cloud: true });
         }
+        for m in &self.agy_cfg.models {
+            list.push(Engine { id: format!("agy:{m}"), label: format!("Agy {m} (Loki's loop)"), kind: "agy", cloud: true });
+        }
         list.push(Engine {
             id: engines::CONFIGURED.into(),
             label: format!("Configured model: {}", self.configured_label),
@@ -454,6 +460,7 @@ impl Core {
             engines::AUTO | engines::CLAUDE_CODE | engines::CONFIGURED => true,
             e if e.starts_with("fallback:") => e[9..].parse::<usize>().map(|i| i < self.fallbacks.len()).unwrap_or(false),
             e if e.starts_with("claude:") => self.claude_cfg.inference_models.iter().any(|m| m == &e[7..]),
+            e if e.starts_with("agy:") => self.agy_cfg.models.iter().any(|m| m == &e[4..]),
             e if e.starts_with("ollama:") => e.len() > 7 && self.ollama_endpoint.is_some(),
             _ => false,
         };
@@ -498,6 +505,12 @@ impl Core {
         }
         if let Some(i) = id.strip_prefix("fallback:").and_then(|n| n.parse::<usize>().ok()) {
             return self.fallbacks.get(i).cloned();
+        }
+        if let Some(model) = id.strip_prefix("agy:") {
+            let bin = self.agy_cfg.binary_path.clone().unwrap_or_else(|| {
+                dirs::home_dir().map(|h| h.join(".local/bin/agy").display().to_string()).unwrap_or_else(|| "agy".to_string())
+            });
+            return Some(Arc::new(crate::providers::AgyCliProvider::new(bin, Some(model.to_string()), self.agy_cfg.timeout_secs)));
         }
         if let Some(model) = id.strip_prefix("claude:") {
             return Some(self.claude_inference(Some(model.to_string()), session_id));

@@ -39,6 +39,8 @@ bridge_binary = "$ROOT/src-tauri/target/debug/loki-bridge-mcp"
 bridge_url = "http://127.0.0.1:8499"
 mode = "${CLAUDE_MODE:-delegated}"
 extra_allowed_tools = ["mcp__fake__get_time"]
+[agy]
+binary_path = "$ROOT/dev/fake_agy.sh"
 [remote]
 hosts = ["laptop"]
 [skills]
@@ -51,7 +53,7 @@ command = "python3"
 args = ["$ROOT/dev/fake_mcp.py"]
 TOML
 python3 $ROOT/dev/fake_llm_server.py 9101 & python3 $ROOT/dev/mock_obsidian_server.py --root $T/vault --port 27124 --token t >/dev/null 2>&1 &
-start_server() { LOKI_SSH_BIN=$ROOT/dev/fakebin/ssh HOME=$T/home LOKI_STATIC_DIR=$ROOT/dist LOKI_CLAUDE_COOLDOWN_SECS=4 LOKI_PORT=8499 LOKI_BIND=127.0.0.1 $ROOT/src-tauri/target/debug/loki-server >$T/server.log 2>&1 & SERVER_PID=$!; }
+start_server() { FAKE_AGY_LOG=$T/agy.log LOKI_SSH_BIN=$ROOT/dev/fakebin/ssh HOME=$T/home LOKI_STATIC_DIR=$ROOT/dist LOKI_CLAUDE_COOLDOWN_SECS=4 LOKI_PORT=8499 LOKI_BIND=127.0.0.1 $ROOT/src-tauri/target/debug/loki-server >$T/server.log 2>&1 & SERVER_PID=$!; }
 start_server
 sleep 3; grep -q listening $T/server.log || { echo "server failed to start:"; cat $T/server.log; exit 1; }
 PW=$(grep password: $T/server.log | awk '{print $2}')
@@ -126,6 +128,20 @@ fi
 if [ "${1:-}" = "--multi" ]; then
   touch $FAKE_CLAUDE_STATE/limit  # force the local (Loki-harness) path
   node $ROOT/dev/multi_client.mjs http://127.0.0.1:8499 "$TOKEN"; exit $?
+fi
+if [ "${1:-}" = "--agy" ]; then
+  H="Authorization: Bearer $TOKEN"
+  echo "engines include Agy: $(curl -s localhost:8499/api/v1/engines -H "$H" | python3 -c 'import sys,json;print([e["id"] for e in json.load(sys.stdin)["engines"] if e["id"].startswith("agy:")])')"
+  curl -s -X POST localhost:8499/api/v1/engines -H "$H" -H 'Content-Type: application/json' -d '{"engine":"agy:gemini-3.1-pro-high","session_id":"agy1"}' -o /dev/null -w "pick agy:gemini-3.1-pro-high -> %{http_code}\n"
+  curl -s -X POST localhost:8499/api/v1/engines -H "$H" -H 'Content-Type: application/json' -d '{"engine":"agy:not-a-model","session_id":"agy1"}' -o /dev/null -w "pick unknown agy model -> %{http_code} (expect 400)\n"
+  say() { SESSION=agy1 node $ROOT/dev/sse_client.mjs http://127.0.0.1:8499 "$TOKEN" "$1" --allow 2>&1 | grep -E '"type":"(tool_start|done|error)"' | sed -E 's/"input":.*//; s/.*"reply":"([^"]*)".*"via":"([^"]*)".*/DONE via=\2: \1/' | cut -c1-150; }
+  echo "1) plain turn:";                 say "hello"
+  echo "2) tool loop (search_tools):";   say "agy tool test"
+  echo "3) denied-tool empty reply recovers with a reminder:"; say "agy denied test"
+  echo "4) sensitive message must be refused for a cloud engine:"; say "my ssn is 123-45-6789"
+  grep -q "123-45-6789" $T/agy.log && echo "   FAIL: sensitive text reached agy" || echo "   PASS: sensitive text never reached agy"
+  echo "agy invocations (model, scratch cwd, prompt size):"; grep '^AGY' $T/agy.log | sort | uniq -c | sed 's/^/   /'
+  exit 0
 fi
 if [ "${1:-}" = "--remote" ]; then
   touch $FAKE_CLAUDE_STATE/limit  # force the local (Loki-harness) path
