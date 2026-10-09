@@ -165,6 +165,17 @@ export async function listSessions(): Promise<SessionSummary[]> {
   return (await res.json()).sessions;
 }
 
+export async function renameSession(sessionId: string, title: string): Promise<string> {
+  const token = getStoredApiToken();
+  const res = await fetch("/api/v1/sessions/rename", {
+    method: "POST",
+    headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+    body: JSON.stringify({ session_id: sessionId, title }),
+  });
+  if (!res.ok) throw new Error(await res.text());
+  return (await res.json()).title;
+}
+
 const SCREEN_CLEAR_MARKER_PREFIX = "loki_screen_cleared_count_";
 
 /**

@@ -155,6 +155,10 @@ async fn main() {
                 print_json(ctx.post("/api/v1/permissions/rules").json(&json!({ "tool": a(1), "input": serde_json::from_str::<Value>(&a(2))? }))).await
             }
             "sessions" => print_json(Ctx::new(false)?.get("/api/v1/sessions")).await,
+            "rename" if args.len() >= 3 => {
+                let ctx = Ctx::new(false)?;
+                print_json(ctx.post("/api/v1/sessions/rename").json(&json!({ "session_id": a(1), "title": a(2) }))).await
+            }
             "history" if args.len() >= 2 => print_json(Ctx::new(false)?.get("/api/v1/history").query(&[("session_id", a(1))])).await,
             "engines" => {
                 let ctx = Ctx::new(false)?;

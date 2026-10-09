@@ -11,6 +11,7 @@ import {
   setScreenClearMarker,
   newSession,
   listSessions,
+  renameSession,
   listEngines,
   setEngine,
   switchSession,
@@ -151,6 +152,14 @@ function App() {
         refreshEngines();
       })
       .catch((e) => setError(String(e)));
+  }
+
+  function promptRename(sess: SessionSummary) {
+    const next = window.prompt("Rename conversation", sess.title);
+    if (next === null || !next.trim() || next.trim() === sess.title) return;
+    renameSession(sess.session_id, next)
+      .then(refreshSessions)
+      .catch((e) => window.alert(`Couldn't rename: ${e instanceof Error ? e.message : e}`));
   }
 
   function refreshSessions() {
@@ -473,17 +482,23 @@ function App() {
           <div className="loki-session-list">
             {sessions.length === 0 && <div className="loki-session-empty">No saved conversations yet.</div>}
             {sessions.map((sess) => (
-              <button
-                type="button"
-                key={sess.session_id}
-                className={`loki-session ${sess.session_id === currentId ? "loki-session-active" : ""}`}
-                onClick={() => openSession(sess.session_id)}
-                disabled={sending}
-                title={sess.title}
-              >
-                <span className="loki-session-title">{sess.title}</span>
-                <span className="loki-session-meta">{sess.updated ? relativeTime(sess.updated) : ""}</span>
-              </button>
+              <div key={sess.session_id} className="loki-session-row">
+                <button
+                  type="button"
+                  className={`loki-session ${sess.session_id === currentId ? "loki-session-active" : ""}`}
+                  onClick={() => openSession(sess.session_id)}
+                  disabled={sending}
+                  title={sess.title}
+                >
+                  <span className="loki-session-title">{sess.title}</span>
+                  <span className="loki-session-meta">{sess.updated ? relativeTime(sess.updated) : ""}</span>
+                </button>
+                {sess.turns > 0 && (
+                  <button type="button" className="loki-session-rename" onClick={() => promptRename(sess)} title="Rename" aria-label={`Rename ${sess.title}`}>
+                    ✎
+                  </button>
+                )}
+              </div>
             ))}
           </div>
         </aside>

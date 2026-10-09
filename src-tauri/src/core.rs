@@ -962,6 +962,34 @@ impl Core {
     /// Conversations for the session picker: those with persisted state (title, last activity),
     /// newest first, then older vault-only logs from before session state was persisted
     /// (listed by date; opening one loads its transcript and starts persisting it).
+    /// Gives a conversation a custom title. Keeps its last-activity time (renaming shouldn't
+    /// reorder the list). Older vault-only logs have no state file and can't be renamed.
+    pub fn rename_session(&self, session_id: &str, title: &str) -> Result<String, String> {
+        let title: String = title.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(120).collect();
+        if title.is_empty() {
+            return Err("title can't be empty".into());
+        }
+        let in_memory = {
+            let mut guard = self.sessions.lock().unwrap();
+            match guard.get_mut(session_id) {
+                Some(state) => {
+                    state.title = Some(title.clone());
+                    true
+                }
+                None => false,
+            }
+        };
+        match session_store::load(session_id) {
+            Some(mut p) => {
+                p.title = Some(title.clone());
+                session_store::save(session_id, &p);
+            }
+            None if in_memory => persist_state(&self.sessions, session_id),
+            None => return Err("no saved conversation with that id".into()),
+        }
+        Ok(title)
+    }
+
     pub async fn list_sessions(&self) -> Vec<session_store::SessionSummary> {
         let mut out = session_store::list();
         let known: std::collections::HashSet<String> = out.iter().map(|s| s.session_id.clone()).collect();

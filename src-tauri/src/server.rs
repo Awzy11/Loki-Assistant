@@ -285,6 +285,7 @@ pub fn router(core: Arc<Core>, static_dir: Option<PathBuf>) -> Router {
         .route("/api/v1/ingest", post(v1_ingest))
         .route("/api/v1/history", get(v1_history))
         .route("/api/v1/sessions", get(v1_sessions))
+        .route("/api/v1/sessions/rename", post(v1_session_rename))
         .route("/api/v1/mcp", get(v1_mcp_status))
         .route("/api/v1/engines", get(engines_list).post(engines_set))
         .route("/api/v1/permissions/rules", get(rules_list).post(rules_add))
@@ -501,6 +502,17 @@ async fn bridge_permission(State(core): State<Arc<Core>>, Json(req): Json<Bridge
 /// `GET /api/v1/sessions` — conversations for the session picker, newest first.
 async fn v1_sessions(State(core): State<Arc<Core>>) -> Json<serde_json::Value> {
     Json(serde_json::json!({ "sessions": core.list_sessions().await }))
+}
+
+#[derive(Deserialize)]
+struct SessionRenameRequest {
+    session_id: String,
+    title: String,
+}
+
+/// `POST /api/v1/sessions/rename` — custom conversation title.
+async fn v1_session_rename(State(core): State<Arc<Core>>, Json(req): Json<SessionRenameRequest>) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    core.rename_session(&req.session_id, &req.title).map(|t| Json(serde_json::json!({ "title": t }))).map_err(|e| (StatusCode::BAD_REQUEST, e))
 }
 
 /// `GET /api/v1/permissions/rules` — the server-side "always allow" rules shared by all clients.
