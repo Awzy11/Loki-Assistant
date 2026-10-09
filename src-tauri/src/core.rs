@@ -131,6 +131,8 @@ pub struct Core {
     claude_cooldown: Cooldown,
     /// Claude CLI settings for building inference providers on demand (see `providers::claude_cli`).
     claude_cfg: crate::config::ClaudeConfig,
+    /// CLI sessions used as cache vehicles by the inference provider (see `providers::claude_cli`).
+    claude_sessions: Arc<crate::providers::claude_cli::ClaudeSessions>,
     /// Display labels for `llm` and each fallback, in order (engine picker).
     configured_label: String,
     fallback_labels: Vec<String>,
@@ -293,6 +295,7 @@ impl Core {
             local_context,
             fallbacks,
             claude_cfg,
+            claude_sessions: Arc::new(Default::default()),
             configured_label,
             fallback_labels,
             ollama_endpoint,
@@ -455,12 +458,20 @@ impl Core {
         Ok(())
     }
 
-    fn claude_inference(&self, model: Option<String>) -> Arc<dyn LlmProvider> {
-        Arc::new(crate::providers::ClaudeCliProvider::new(self.claude_cfg.binary_path.clone(), model, self.claude_cfg.timeout_secs))
+    /// Claude as an inference engine for this conversation: runs in a resumed CLI session kept
+    /// per (conversation, model) so the prompt cache is reused incrementally.
+    fn claude_inference(&self, model: Option<String>, session_id: &str) -> Arc<dyn LlmProvider> {
+        let key = format!("{session_id}|{}", model.as_deref().unwrap_or("default"));
+        Arc::new(crate::providers::ClaudeCliProvider::with_sessions(
+            self.claude_cfg.binary_path.clone(),
+            model,
+            self.claude_cfg.timeout_secs,
+            Some((self.claude_sessions.clone(), key)),
+        ))
     }
 
     /// A specific (non-`auto`, non-`claude-code`) engine as a provider.
-    fn provider_for_engine(&self, id: &str) -> Option<Arc<dyn LlmProvider>> {
+    fn provider_for_engine(&self, id: &str, session_id: &str) -> Option<Arc<dyn LlmProvider>> {
         if id == engines::CONFIGURED {
             return Some(self.llm.clone());
         }
@@ -468,7 +479,7 @@ impl Core {
             return self.fallbacks.get(i).cloned();
         }
         if let Some(model) = id.strip_prefix("claude:") {
-            return Some(self.claude_inference(Some(model.to_string())));
+            return Some(self.claude_inference(Some(model.to_string()), session_id));
         }
         if let (Some(model), Some((host, port))) = (id.strip_prefix("ollama:"), &self.ollama_endpoint) {
             return Some(crate::providers::factory::build(&crate::config::LlmBackend::Ollama {
@@ -728,7 +739,7 @@ impl Core {
                         Some(left) => {
                             claude_skipped = Some(format!("Claude is out of usage right now (retrying in {} min)", left.as_secs() / 60 + 1));
                         }
-                        None => chain.push(self.claude_inference(self.claude_cfg.inference_model.clone())),
+                        None => chain.push(self.claude_inference(self.claude_cfg.inference_model.clone(), session_id)),
                     }
                 }
                 chain.push(self.llm.clone());
@@ -736,7 +747,7 @@ impl Core {
             }
             explicit => {
                 let provider = self
-                    .provider_for_engine(explicit)
+                    .provider_for_engine(explicit, session_id)
                     .ok_or_else(|| SendMessageError::Other(anyhow::anyhow!("engine '{explicit}' isn't available")))?;
                 if local_only && provider.is_cloud() {
                     return Err(SendMessageError::Other(anyhow::anyhow!(

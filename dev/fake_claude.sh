@@ -4,11 +4,12 @@
 #  - lean inference (`-p` + prompt on stdin + --system-prompt-file): Loki's own loop drives; this
 #    answers with `<<TOOL_CALLS>>` lines or text based on the transcript it was shown.
 # Logs to $FAKE_CLAUDE_LOG. While $FAKE_CLAUDE_STATE/limit exists it reports a usage limit.
-prompt=""; flags=""; sysfile=""; model=""
+prompt=""; flags=""; sysfile=""; model=""; sess_new=""; sess_resume=""
 while [ $# -gt 0 ]; do
   case "$1" in
     -p) if [ -n "${2:-}" ] && [ "${2#--}" = "$2" ]; then prompt="$2"; shift; fi;;
-    --resume|--session-id) flags="$flags $1 $2"; shift;;
+    --resume) flags="$flags $1 $2"; sess_resume="$2"; shift;;
+    --session-id) flags="$flags $1 $2"; sess_new="$2"; shift;;
     --system-prompt-file) sysfile="$2"; shift;;
     --model) model="$2"; shift;;
   esac
@@ -24,8 +25,16 @@ fi
 
 if [ -n "$sysfile" ]; then
   # ---- lean inference mode ----
-  transcript=$(cat)
-  { printf 'LEAN model=%s sys_has_tools=%s\n' "${model:-default}" "$(grep -c '^# Tools' "$sysfile")"; printf '%s\n---END-TRANSCRIPT---\n' "$transcript"; } >> "${FAKE_CLAUDE_LOG:-/dev/null}"
+  delta=$(cat)
+  # Simulated CLI session: --session-id starts a history file, --resume appends to it.
+  sdir="${FAKE_CLAUDE_STATE:-/tmp}/sessions"; mkdir -p "$sdir"
+  if [ -n "$sess_resume" ]; then
+    [ -f "$sdir/$sess_resume" ] || { echo '{"type":"result","is_error":true,"result":"No conversation found with session ID"}'; exit 1; }
+    printf '%s' "$delta" >> "$sdir/$sess_resume"; transcript=$(cat "$sdir/$sess_resume"); mode=resume
+  elif [ -n "$sess_new" ]; then
+    printf '%s' "$delta" > "$sdir/$sess_new"; transcript="$delta"; mode=new
+  else transcript="$delta"; mode=stateless; fi
+  { printf 'LEAN mode=%s model=%s sys_has_tools=%s delta_chars=%s\n' "$mode" "${model:-default}" "$(grep -c '^# Tools' "$sysfile")" "${#delta}"; printf '%s\n---END-DELTA---\n' "$delta"; } >> "${FAKE_CLAUDE_LOG:-/dev/null}"
   usage
   if printf '%s' "$transcript" | grep -q "inference tool test"; then
     if ! printf '%s' "$transcript" | grep -q '^\[Tool result: search_tools\]'; then
@@ -39,6 +48,7 @@ if [ -n "$sysfile" ]; then
     reply="inference answered"
   fi
   case "$reply" in '<<TOOL_CALLS>>'*) ;; *) emit_text "$reply";; esac
+  sid="${sess_resume:-$sess_new}"; [ -n "$sid" ] && printf '[Loki]\n%s\n\n' "$reply" >> "$sdir/$sid"
   emit_result "$reply"
   exit 0
 fi

@@ -59,17 +59,43 @@ if [ "${1:-}" = "--inference" ]; then
   H="Authorization: Bearer $TOKEN"
   ev() { node $ROOT/dev/sse_client.mjs http://127.0.0.1:8499 "$TOKEN" "$@" 2>&1 | grep -E '"type":"(tool_start|permission_request|done|error)"' | sed -E 's/"(input|reply)":"?[^,}]{0,40}[^,}]*/"\1":…/' | cut -c1-170; }
   echo "1) auto + mode=inference: Claude is a pure model in Loki's loop (search_tools -> call_tool -> approval)"; ev "inference tool test" --allow
-  echo "2) prompt prefix stays append-only across the loop's rounds (cache-friendly):"
+  echo "2) the CLI session carries the conversation; later calls send only what it hasn't seen:"
+  grep -E "^LEAN" $FAKE_CLAUDE_LOG | sed 's/^/   /'
   python3 - "$FAKE_CLAUDE_LOG" <<'PY'
 import sys,re
-log=open(sys.argv[1]).read()
-rounds=[r.split("\n",1)[1] for r in log.split("---END-TRANSCRIPT---\n") if r.startswith("LEAN")]
-rounds=[r.rstrip("\n") for r in rounds]
-ok=True
-for a,b in zip(rounds,rounds[1:]):
-    stem=a[:-len("[Loki]")].rstrip("\n")  # drop the trailing cue
-    if not b.startswith(stem): ok=False; print("   NOT a prefix:", repr(b[:80]))
-print(f"   {len(rounds)} lean calls; append-only prefix:", "PASS" if ok else "FAIL")
+log=open(sys.argv[1]).read().split("---END-DELTA---\n")
+calls=[]
+for chunk in log:
+    m=re.match(r"LEAN mode=(\w+) .*?delta_chars=(\d+)\n(.*)", chunk, re.S)
+    if m: calls.append((m[1], int(m[2]), m[3]))
+modes=[c[0] for c in calls[:3]]
+ok = modes==["new","resume","resume"]
+first_full = calls[0][2]
+ok &= all("inference tool test" not in c[2] for c in calls[1:3])   # the user message is NOT re-sent
+print("   modes:",modes,"| earlier content re-sent on resume:", any("inference tool test" in c[2] for c in calls[1:3]), "->", "PASS" if ok else "FAIL")
+PY
+  echo "2b) another engine answers in between; Claude's next delta must carry the missed turns:"
+  pick() { curl -s -X POST localhost:8499/api/v1/engines -H "$H" -H 'Content-Type: application/json' -d "{\"engine\":\"$1\",\"session_id\":\"div1\"}" -o /dev/null; }
+  say() { SESSION=div1 node $ROOT/dev/sse_client.mjs http://127.0.0.1:8499 "$TOKEN" "$1" 2>&1 | grep -E '"type":"(done|error)"' | sed -E 's/.*"reply":"([^"]*)".*"via":"([^"]*)".*/   \2: \1/' | cut -c1-120; }
+  pick claude:sonnet; say "hello one"
+  pick configured;    say "hello two"
+  pick claude:sonnet; say "hello three"
+  python3 - "$FAKE_CLAUDE_LOG" <<'PY'
+import sys,re
+chunks=[c for c in open(sys.argv[1]).read().split("---END-DELTA---\n") if c.startswith("LEAN")]
+last=chunks[-1]; first_line=last.split("\n",1)[0]; body=last.split("\n",1)[1]
+ok=("mode=resume" in first_line) and "hello two" in body and "good answered" in body and "hello three" in body and "hello one" not in body
+print("   resume delta carries the missed turns, not the old ones:", "PASS" if ok else "FAIL\n"+last[:300])
+PY
+  echo "2c) CLI session lost (pruned): Loki must recover with a full replay in a new session:"
+  rm -rf $FAKE_CLAUDE_STATE/sessions
+  say "hello four"
+  python3 - "$FAKE_CLAUDE_LOG" <<'PY'
+import sys
+chunks=[c for c in open(sys.argv[1]).read().split("---END-DELTA---\n") if c.startswith("LEAN")]
+last=chunks[-1]; head=last.split("\n",1)[0]; body=last.split("\n",1)[1]
+ok="mode=new" in head and all(w in body for w in ["hello one","hello two","hello three","hello four"])
+print("   fresh session with full replay:", "PASS" if ok else "FAIL\n"+last[:300])
 PY
   echo "3) engine picker:"; curl -s "localhost:8499/api/v1/engines?session_id=pick1" -H "$H" | python3 -c 'import sys,json;d=json.load(sys.stdin);print("   ",[e["id"] for e in d["engines"]],"default=",d["default"],"mode=",d["claude_mode"])'
   curl -s -X POST localhost:8499/api/v1/engines -H "$H" -H 'Content-Type: application/json' -d '{"engine":"claude:haiku","session_id":"pick1"}' -o /dev/null -w "   set session engine claude:haiku -> %{http_code}\n"

@@ -5,11 +5,15 @@
 //! `claude -p` with everything agentic switched off — no built-in tools, no MCP, no settings
 //! files, no CLAUDE.md, no session persistence — so each call is one lean, stateless request.
 //!
-//! **Why stateless doesn't mean expensive.** The CLI's prompt cache is server-side and keyed by
-//! prompt prefix, so separate processes still share it (measured: 5.6k of 6.2k prompt tokens
-//! read from cache on the second call). That only holds if the prefix is byte-stable, so the
-//! rendering below is strictly append-only: system prompt, then tool list (sorted), then the
-//! transcript in order; nothing volatile (clock, handoff notes) comes before the new message.
+//! **Cost, measured.** The prompt cache is server-side, so separate `claude -p` processes share
+//! it — but only for an *identical* prompt: when a stateless prompt grows by appending, earlier
+//! message content is NOT reused (checked with single-block and multi-block input), so every
+//! tool round and turn would re-pay for the whole transcript (~2x the cost of a resumed
+//! session in a live comparison). So conversations run in a **resumed CLI session used purely
+//! as a cache vehicle**: Loki stays the source of truth and sends only the messages the session
+//! hasn't seen, after checking a fingerprint of what it holds. If anything diverges (another
+//! engine answered in between, the history was rewritten, the tool set changed) it starts a
+//! fresh session and replays — correctness never depends on the session's memory.
 //!
 //! **Tool calls.** The CLI can't take Loki's tool schemas natively, so tools are described in
 //! the system prompt and the model replies either with plain prose (streamed live) or with a
@@ -35,24 +39,61 @@ const MAX_TOOL_RESULT_CHARS: usize = 20_000;
 /// Transcript size (chars) above which Loki falls back to windowing + summary for this provider.
 pub const FULL_HISTORY_BUDGET_CHARS: usize = 200_000;
 
+/// What a resumed CLI session already contains, as far as Loki knows.
+#[derive(Clone)]
+struct SessionInfo {
+    uuid: String,
+    /// Leading non-system messages of Loki's history represented in the session, including
+    /// Claude's own replies.
+    consumed: usize,
+    /// Fingerprint of those messages — detects rewritten or reordered history.
+    fingerprint: u64,
+    /// The system prompt the session was created with (tools included).
+    system: String,
+}
+
+/// Shared across turns: CLI session state per (Loki conversation, model).
+#[derive(Default)]
+pub struct ClaudeSessions {
+    map: Mutex<std::collections::HashMap<String, SessionInfo>>,
+}
+
 pub struct ClaudeCliProvider {
     binary: String,
     model: Option<String>,
     cwd: PathBuf,
     idle_timeout: Duration,
     last_usage: Mutex<Option<Value>>,
+    /// `Some((state, key))` = run in a resumed session as a cache vehicle; `None` = stateless.
+    sessions: Option<(std::sync::Arc<ClaudeSessions>, String)>,
 }
 
 impl ClaudeCliProvider {
     /// `model`: a CLI alias (`sonnet`, `opus`, `haiku`) or full id; `None` = the CLI's default.
     pub fn new(binary: String, model: Option<String>, idle_timeout_secs: u64) -> Self {
+        Self::with_sessions(binary, model, idle_timeout_secs, None)
+    }
+
+    /// `sessions`: shared state plus this conversation's key (`"<loki session>|<model>"`).
+    pub fn with_sessions(
+        binary: String,
+        model: Option<String>,
+        idle_timeout_secs: u64,
+        sessions: Option<(std::sync::Arc<ClaudeSessions>, String)>,
+    ) -> Self {
         // A neutral working directory: no CLAUDE.md, memory or project settings to discover.
         let cwd = dirs::data_dir().unwrap_or_else(std::env::temp_dir).join("loki").join("claude-inference-cwd");
         let _ = std::fs::create_dir_all(&cwd);
-        Self { binary, model, cwd, idle_timeout: Duration::from_secs(idle_timeout_secs.max(30)), last_usage: Mutex::new(None) }
+        Self { binary, model, cwd, idle_timeout: Duration::from_secs(idle_timeout_secs.max(30)), last_usage: Mutex::new(None), sessions }
     }
 
-    async fn run_once(&self, system: &str, prompt: &str, on_delta: &mut (dyn for<'s> FnMut(&'s str) + Send)) -> anyhow::Result<String> {
+    async fn run_once(
+        &self,
+        system: &str,
+        prompt: &str,
+        session: SessionFlag<'_>,
+        on_delta: &mut (dyn for<'s> FnMut(&'s str) + Send),
+    ) -> anyhow::Result<String> {
         let sys_file = PrivateTemp::write("loki-sys", "txt", system.as_bytes())?;
         let mut cmd = Command::new(&self.binary);
         cmd.arg("-p")
@@ -62,8 +103,18 @@ impl ClaudeCliProvider {
             .arg("--strict-mcp-config")
             .args(["--setting-sources", ""])
             .arg("--disable-slash-commands")
-            .arg("--no-session-persistence")
             .args(["--output-format", "stream-json", "--verbose", "--include-partial-messages"]);
+        match session {
+            SessionFlag::None => {
+                cmd.arg("--no-session-persistence");
+            }
+            SessionFlag::New(id) => {
+                cmd.args(["--session-id", id]);
+            }
+            SessionFlag::Resume(id) => {
+                cmd.args(["--resume", id]);
+            }
+        }
         if let Some(m) = &self.model {
             cmd.args(["--model", m]);
         }
@@ -119,23 +170,138 @@ impl ClaudeCliProvider {
         tools: &[ToolDef],
         on_delta: &mut (dyn for<'s> FnMut(&'s str) + Send),
     ) -> anyhow::Result<Message> {
-        let system = render_system(messages, tools);
-        let mut prompt = render_transcript(messages);
-        let text = self.run_once(&system, &prompt, on_delta).await?;
+        let convo: Vec<&Message> = messages.iter().skip_while(|m| m.role == "system").collect();
+        let fresh_system = render_system(messages, tools);
+
+        // Can the existing CLI session carry this call? Only if it holds exactly a prefix of
+        // this conversation (fingerprint), under the same system prompt. A call with no tools
+        // (last round) reuses the session's prompt: the "out of tool budget" note arrives as a
+        // message, and replies are parsed without tools.
+        let reusable = self.sessions.as_ref().and_then(|(state, key)| {
+            let info = state.map.lock().unwrap().get(key).cloned()?;
+            let prefix_ok = info.consumed <= convo.len() && fingerprint(&convo[..info.consumed]) == info.fingerprint;
+            let system_ok = tools.is_empty() || info.system == fresh_system;
+            (prefix_ok && system_ok && info.consumed < convo.len()).then_some(info)
+        });
+
+        let (system, prompt, flag_owned): (String, String, Option<(bool, String)>) = match (&reusable, &self.sessions) {
+            // Resume: only what the session hasn't seen.
+            (Some(info), _) => (info.system.clone(), render_messages(&convo[info.consumed..]), Some((false, info.uuid.clone()))),
+            // New session: full transcript, with the cue for the first reply.
+            (None, Some(_)) => (fresh_system.clone(), render_transcript(messages), Some((true, new_uuid()))),
+            (None, None) => (fresh_system.clone(), render_transcript(messages), None),
+        };
+        let flag = match &flag_owned {
+            None => SessionFlag::None,
+            Some((true, id)) => SessionFlag::New(id),
+            Some((false, id)) => SessionFlag::Resume(id),
+        };
+
+        let text = match self.run_once(&system, &prompt, flag, on_delta).await {
+            Ok(t) => t,
+            Err(e) if reusable.is_some() => {
+                // The CLI may have lost the session (pruned, different machine). Forget it and
+                // replay the whole conversation into a fresh one, once.
+                eprintln!("[loki-debug] claude inference: resume failed ({e}); starting a fresh session");
+                self.forget_session();
+                return self.complete_fresh(messages, tools, on_delta).await;
+            }
+            Err(e) => return Err(e),
+        };
+
         match parse_reply(&text, tools) {
-            Ok(m) => Ok(m),
+            Ok(reply) => {
+                self.remember_session(flag_owned.map(|(_, id)| id), &system, &convo, &reply);
+                Ok(reply)
+            }
             Err(problem) => {
-                // One repair attempt: show the model its own output and what was wrong.
+                // One repair attempt in a throwaway stateless call, then drop the session: its
+                // history now contains a malformed reply we don't want it to learn from.
                 eprintln!("[loki-debug] claude inference: invalid tool call ({problem}); retrying once");
-                prompt.push_str(&format!(
+                self.forget_session();
+                let mut repair = render_transcript(messages);
+                repair.push_str(&format!(
                     "{}\n\n[System note]\nYour previous reply was invalid: {problem}\nReply again. To call tools use exactly `{TOOL_SENTINEL}` followed by a JSON array of {{\"name\":..., \"arguments\":{{...}}}} using only the listed tool names; otherwise answer in plain text.\n\n[Loki]\n",
                     text.trim()
                 ));
-                let text2 = self.run_once(&system, &prompt, &mut |_| {}).await?;
+                let text2 = self.run_once(&fresh_system, &repair, SessionFlag::None, &mut |_| {}).await?;
                 parse_reply(&text2, tools).map_err(|p| anyhow::anyhow!("claude produced an invalid tool call twice: {p}"))
             }
         }
     }
+
+    /// Replays everything into a brand-new session (used after a failed resume).
+    async fn complete_fresh(
+        &self,
+        messages: &[Message],
+        tools: &[ToolDef],
+        on_delta: &mut (dyn for<'s> FnMut(&'s str) + Send),
+    ) -> anyhow::Result<Message> {
+        let convo: Vec<&Message> = messages.iter().skip_while(|m| m.role == "system").collect();
+        let system = render_system(messages, tools);
+        let id = new_uuid();
+        let flag = if self.sessions.is_some() { SessionFlag::New(&id) } else { SessionFlag::None };
+        let text = self.run_once(&system, &render_transcript(messages), flag, on_delta).await?;
+        let reply = parse_reply(&text, tools).map_err(|p| anyhow::anyhow!("claude produced an invalid tool call: {p}"))?;
+        self.remember_session(self.sessions.as_ref().map(|_| id), &system, &convo, &reply);
+        Ok(reply)
+    }
+
+    fn forget_session(&self) {
+        if let Some((state, key)) = &self.sessions {
+            state.map.lock().unwrap().remove(key);
+        }
+    }
+
+    /// Records that the session now holds `convo` plus Claude's `reply`.
+    fn remember_session(&self, uuid: Option<String>, system: &str, convo: &[&Message], reply: &Message) {
+        let (Some((state, key)), Some(uuid)) = (&self.sessions, uuid) else { return };
+        let mut all: Vec<&Message> = convo.to_vec();
+        all.push(reply);
+        state.map.lock().unwrap().insert(
+            key.clone(),
+            SessionInfo { uuid, consumed: all.len(), fingerprint: fingerprint(&all), system: system.to_string() },
+        );
+    }
+}
+
+enum SessionFlag<'a> {
+    None,
+    New(&'a str),
+    Resume(&'a str),
+}
+
+fn new_uuid() -> String {
+    let mut b = [0u8; 16];
+    rand::RngCore::fill_bytes(&mut rand::rngs::OsRng, &mut b);
+    b[6] = (b[6] & 0x0f) | 0x40;
+    b[8] = (b[8] & 0x3f) | 0x80;
+    let h: Vec<String> = b.iter().map(|x| format!("{x:02x}")).collect();
+    format!("{}-{}-{}-{}-{}", h[0..4].concat(), h[4..6].concat(), h[6..8].concat(), h[8..10].concat(), h[10..16].concat())
+}
+
+/// Order-sensitive hash of what each message says (role, text, tool calls, tool name). Equal
+/// fingerprints mean "the same conversation prefix".
+fn fingerprint(msgs: &[&Message]) -> u64 {
+    let mut h: u64 = 0xcbf29ce484222325;
+    let mut eat = |bytes: &[u8]| {
+        for b in bytes {
+            h = (h ^ *b as u64).wrapping_mul(0x100000001b3);
+        }
+        h = (h ^ 0xff).wrapping_mul(0x100000001b3);
+    };
+    for m in msgs {
+        eat(m.role.as_bytes());
+        eat(m.content.as_bytes());
+        if let Some(n) = &m.tool_name {
+            eat(n.as_bytes());
+        }
+        for c in m.tool_calls.iter().flatten() {
+            eat(c.function.name.as_bytes());
+            eat(serde_json::to_string(&c.function.arguments).unwrap_or_default().as_bytes());
+        }
+    }
+    h
 }
 
 #[async_trait]
@@ -207,8 +373,17 @@ fn compact_schema(v: &Value) -> String {
 /// The conversation after the leading system messages, in order. Later system messages
 /// (summaries, budget notes) are rendered as notes.
 pub fn render_transcript(messages: &[Message]) -> String {
+    let convo: Vec<&Message> = messages.iter().skip_while(|m| m.role == "system").collect();
+    let mut out = render_messages(&convo);
+    out.push_str("[Loki]\n");
+    out
+}
+
+/// Renders messages in order, without the trailing cue. Used for a whole transcript and, in a
+/// resumed session, for just the messages the session hasn't seen.
+pub fn render_messages(messages: &[&Message]) -> String {
     let mut out = String::new();
-    for m in messages.iter().skip_while(|m| m.role == "system") {
+    for m in messages.iter().copied() {
         match m.role.as_str() {
             "user" => out.push_str(&format!("[the owner]\n{}\n\n", m.content.trim())),
             "assistant" => {
@@ -233,7 +408,6 @@ pub fn render_transcript(messages: &[Message]) -> String {
             _ => out.push_str(&format!("[System note]\n{}\n\n", m.content.trim())),
         }
     }
-    out.push_str("[Loki]\n");
     out
 }
 
@@ -497,6 +671,35 @@ mod tests {
         // Prose that merely starts like the sentinel is released once it diverges.
         let mut g = StreamGate::default();
         assert_eq!(g.push("<<not a call").as_deref(), Some("<<not a call"));
+    }
+
+    #[test]
+    fn fingerprint_is_order_and_content_sensitive() {
+        let a = Message::user("one");
+        let b = Message::assistant("two");
+        assert_eq!(fingerprint(&[&a, &b]), fingerprint(&[&a, &b]));
+        assert_ne!(fingerprint(&[&a, &b]), fingerprint(&[&b, &a]));
+        assert_ne!(fingerprint(&[&a]), fingerprint(&[&Message::user("one!")]));
+        let mut with_call = Message::assistant("two");
+        with_call.tool_calls = Some(vec![ToolCall { function: ToolCallFunction { name: "x".into(), arguments: json!({}) } }]);
+        assert_ne!(fingerprint(&[&b]), fingerprint(&[&with_call]));
+    }
+
+    #[test]
+    fn delta_render_has_no_cue_and_matches_transcript_body() {
+        let u = Message::user("q");
+        let all = render_transcript(&[Message::system("s"), u.clone()]);
+        let delta = render_messages(&[&u]);
+        assert!(!delta.ends_with("[Loki]\n"));
+        assert!(all.starts_with(&delta));
+    }
+
+    #[test]
+    fn uuids_are_v4_shaped() {
+        let id = new_uuid();
+        assert_eq!(id.len(), 36);
+        assert_eq!(id.as_bytes()[14], b'4');
+        assert_ne!(id, new_uuid());
     }
 
     #[test]
