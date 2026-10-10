@@ -4,8 +4,30 @@ use crate::config::OllamaConfig;
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 
+/// Context window (tokens) sent with every chat request, set once at startup from `[context]
+/// num_ctx`. Every Loki call uses the same value, so Ollama never reloads the model to change it.
+static NUM_CTX: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+pub fn set_num_ctx(n: usize) {
+    NUM_CTX.store(n, std::sync::atomic::Ordering::Relaxed);
+}
+
+#[derive(Debug, Serialize)]
+struct RequestOptions {
+    num_ctx: usize,
+}
+
+fn request_options() -> Option<RequestOptions> {
+    match NUM_CTX.load(std::sync::atomic::Ordering::Relaxed) {
+        0 => None,
+        n => Some(RequestOptions { num_ctx: n }),
+    }
+}
+
 #[derive(Debug, Serialize)]
 struct ChatRequest<'a> {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    options: Option<RequestOptions>,
     model: &'a str,
     messages: &'a [Message],
     tools: &'a [ToolDef],
@@ -62,7 +84,7 @@ impl OllamaClient {
     ) -> anyhow::Result<Message> {
         use futures_util::StreamExt;
         let url = format!("{}/api/chat", self.config.base_url());
-        let req = ChatRequest { model: &self.config.model, messages, tools, stream: true, keep_alive: "30m", think: None };
+        let req = ChatRequest { model: &self.config.model, messages, tools, stream: true, keep_alive: "30m", think: None, options: request_options() };
         let resp = self.http.post(&url).json(&req).send().await?;
         if !resp.status().is_success() {
             let status = resp.status();
@@ -102,7 +124,7 @@ impl OllamaClient {
 
     async fn chat_impl(&self, messages: &[Message], tools: &[ToolDef], think: Option<bool>) -> anyhow::Result<Message> {
         let url = format!("{}/api/chat", self.config.base_url());
-        let req = ChatRequest { model: &self.config.model, messages, tools, stream: false, keep_alive: "30m", think };
+        let req = ChatRequest { model: &self.config.model, messages, tools, stream: false, keep_alive: "30m", think, options: request_options() };
 
         let resp = self.http.post(&url).json(&req).send().await?;
         if !resp.status().is_success() {

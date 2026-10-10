@@ -292,6 +292,7 @@ impl Core {
         let claude_cfg = config.claude.clone();
         let agy_cfg = config.agy.clone();
         let agent_cfg = config.agent.clone();
+        crate::providers::ollama::set_num_ctx(config.context.num_ctx);
         let history_budget_tokens = ((config.context.num_ctx as f32) * config.context.history_fraction.clamp(0.1, 0.9)) as usize;
         let configured_label = engines::backend_label(&config.llm);
         let fallback_labels = config.fallbacks.iter().map(engines::backend_label).collect();
