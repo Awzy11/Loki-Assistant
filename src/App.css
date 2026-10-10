@@ -40,6 +40,8 @@ body {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.4rem 0.6rem;
 }
 
 .loki-brand {
@@ -61,7 +63,10 @@ body {
 
 .loki-nav {
   display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
   gap: 0.4rem;
+  min-width: 0;
 }
 
 .loki-nav button {
@@ -804,3 +809,15 @@ body {
 .loki-slash button:hover, .loki-slash-active { background: #232532 !important; }
 .loki-slash-name { color: #8fb0ff; font-weight: 600; flex: none; }
 .loki-slash-desc { color: #8a8a96; font-size: 0.78rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+
+/* ---- never wider than the screen (a too-wide element makes phones zoom the whole page out) ---- */
+html, body { max-width: 100%; overflow-x: hidden; }
+.loki-app, .loki-shell { max-width: 100%; }
+.loki-app { width: 100%; overflow-x: hidden; }
+.loki-turn, .loki-turn-content, .loki-audit-panel, .loki-lesson, .loki-modal { overflow-wrap: anywhere; min-width: 0; }
+.loki-turn-content pre, .loki-audit-panel pre { max-width: 100%; overflow-x: auto; }
+@media (max-width: 480px) {
+  .loki-nav button { padding: 0.3rem 0.5rem; font-size: 0.75rem; }
+  .loki-header h1 { font-size: 1.15rem; }
+  .loki-redo-with { max-width: 6rem; }
+}
