@@ -29,6 +29,11 @@ pub fn now_local() -> String {
     local_datetime_now()
 }
 
+/// Local time with the weekday (`Fri 2026-10-09 19:47 EDT`), for telling the model what day it is.
+pub fn now_local_weekday() -> String {
+    run_date(&["+%a %Y-%m-%d %H:%M %Z"]).unwrap_or_else(|| format!("{} (UTC fallback)", format_utc_datetime(now_unix_secs())))
+}
+
 fn local_datetime_now() -> String {
     run_date(&["+%Y-%m-%d %H:%M:%S %Z"]).unwrap_or_else(|| format!("{} (UTC fallback)", format_utc_datetime(now_unix_secs())))
 }

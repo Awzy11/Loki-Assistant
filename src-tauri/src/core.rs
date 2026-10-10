@@ -1243,8 +1243,7 @@ impl Core {
                 let audits = crate::audit::latest_by_index(session_id);
                 s.history
                     .iter()
-                    .filter(|m| m.role == "user" || m.role == "assistant")
-                    .filter(|m| !m.content.is_empty())
+                    .filter(|m| router::is_turn(m))
                     .enumerate()
                     .map(|(i, m)| ChatTurn {
                         role: m.role.clone(),

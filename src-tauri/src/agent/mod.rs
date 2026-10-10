@@ -13,6 +13,10 @@ Tools: vault tools (list, read, search, append), `semantic_search_vault` (meanin
 
 Work efficiently: after 2-3 tool calls you usually have enough — synthesize and answer rather than searching indefinitely, and say plainly what's partial. Be direct and concise; briefly say what you're doing when you use a tool. If a task needs several coordinated vault edits, go step by step.
 
+Use the current date and time given at the end of the owner's latest message. Daily notes can exist for future dates, so never infer today's date from the file list.
+
+For planning or decision requests (picking priorities, defining criteria), ask the owner one or two questions or lay out options first, and don't write to the vault until he confirms. Never edit a note in the same turn you propose its content.
+
 Some tools return local-only content that must never leave this machine. If one was used earlier in the same turn, escalation to a cloud model is refused in code, and a cloud model's turn is stopped rather than continued; answer from what you have."#;
 
 const KNOWLEDGE_STORE_NOTE: &str = "\n\nOlder parts of a long conversation may appear as a short retrieved summary rather than the full text; if you need the exact original wording, ask the owner.";
@@ -149,13 +153,16 @@ pub async fn run_turn(
     // Small local models weight the end of the context most, so approved lessons are also
     // restated right before the user's latest message (not stored in the transcript).
     let reminder = crate::lessons::reminder_block();
+    // The system prompt is built once per conversation, so the date goes on every request.
+    let mut suffix = format!("[Current date/time: {}]", crate::conversation_log::now_local_weekday());
     if !reminder.is_empty() {
-        if let Some(pos) = context_for_model.iter().rposition(|m| m.role == "user") {
-            // Appended to the user turn (this request's copy only): chat templates often ignore
-            // system messages after the first, and small models weight the final lines most.
-            let m = &mut context_for_model[pos];
-            m.content = format!("{}\n\n[{}]", m.content, reminder.trim());
-        }
+        suffix = format!("{suffix}\n\n[{}]", reminder.trim());
+    }
+    if let Some(pos) = context_for_model.iter().rposition(|m| m.role == "user") {
+        // Appended to the user turn (this request's copy only): chat templates often ignore
+        // system messages after the first, and small models weight the final lines most.
+        let m = &mut context_for_model[pos];
+        m.content = format!("{}\n\n{suffix}", m.content);
     }
 
     // Names of every Tier::LocalOnly tool called so far this turn (across all rounds, not
