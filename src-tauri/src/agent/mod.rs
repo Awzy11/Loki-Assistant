@@ -1,6 +1,8 @@
 pub mod tools;
 
 use crate::content_classifier;
+use crate::context_window::{window_start, ContextPolicy};
+use crate::router;
 use crate::events::{emit, ChatEvent, EventSink};
 use crate::knowledge::QueryFilter;
 use crate::permissions::Tier;
@@ -9,9 +11,11 @@ use tools::{ToolCtx, ToolRegistry};
 
 const SYSTEM_PROMPT_BASE: &str = r#"You are Loki, the owner's personal agent. You manage his Obsidian vault and Personal Scrum system, and you also answer everyday questions (a calculation, a fact, anything unrelated to the vault) directly and naturally. You are reached through several front doors: the web/desktop app, a sidebar on his desktop, and a voice-note webhook.
 
-Tools: vault tools (list, read, search, append), `semantic_search_vault` (meaning-based) and `simple_search` (exact keywords), `delete_file` (the owner approves every delete; if he declines, don't retry), `device_*` tools that act on his own computer through the desktop app (reads run at once; writes, edits and commands ask him; they error in a browser tab), `read_guidance` and `read_memory` (load parts of his standing instructions and memory that are only indexed below), `read_skill` (load an expert how-to skill from the Skills index below before doing that kind of task), `remote_run_command` (run a command on one of his other machines, like his Omarchy laptop, over SSH — he approves every command), and `search_tools` + `call_tool` for dozens more tools on MCP servers (GitHub, Mealie, n8n, Miniflux, Zotero, OSINT, Odin, weather, web fetch...). When a request needs something you don't have directly, `search_tools` first, then `call_tool` with the full name. Tools outside the pre-approved set ask the owner; if he declines, say so and stop.
+Tools: vault tools (list, read, search, append), `semantic_search_vault` (meaning-based) and `simple_search` (exact keywords), `delete_file` (the owner approves every delete; if he declines, don't retry), `device_*` tools that act on his own computer through the desktop app (reads run at once; writes, edits and commands ask him; they error in a browser tab), `read_guidance` and `read_memory` (load parts of his standing instructions and memory that are only indexed below), `read_skill` (load an expert how-to skill from the Skills index below before doing that kind of task), `recall_conversation` (search the older parts of THIS conversation that no longer fit your context — use it before saying you don't remember something), `remote_run_command` (run a command on one of his other machines, like his Omarchy laptop, over SSH — he approves every command), and `search_tools` + `call_tool` for dozens more tools on MCP servers (GitHub, Mealie, n8n, Miniflux, Zotero, OSINT, Odin, weather, web fetch...). When a request needs something you don't have directly, `search_tools` first, then `call_tool` with the full name. Tools outside the pre-approved set ask the owner; if he declines, say so and stop.
 
 Work efficiently: after 2-3 tool calls you usually have enough — synthesize and answer rather than searching indefinitely, and say plainly what's partial. Be direct and concise; briefly say what you're doing when you use a tool. If a task needs several coordinated vault edits, go step by step.
+
+Named routines (EOD, BOD, BOW, EOW, …): if the owner's message already contains the routine's instructions, follow them in order without exploring beyond them; if he only names the routine, call `read_guidance` for that routine's section first. Batch your reads — request several files in one round. `read_file` takes vault paths only; memory file names go to `read_memory`, never `read_file`. Plan your tool rounds: finish the writes before you run out.
 
 Use the current date and time given at the end of the owner's latest message. Daily notes can exist for future dates, so never infer today's date from the file list.
 
@@ -30,7 +34,14 @@ const KNOWLEDGE_STORE_NOTE: &str = "\n\nOlder parts of a long conversation may a
 /// `</think>`, and raw `<tool_call>` markup the model wrote as text (it cannot run once the
 /// round limit has withdrawn the tools). An answer that was only tool markup becomes a plain
 /// explanation instead of garbage.
+#[cfg(test)]
 pub(crate) fn clean_reply(raw: &str) -> String {
+    clean_reply_flagged(raw).0
+}
+
+/// As `clean_reply`, plus whether raw tool-call markup was removed. When prose survives, a note
+/// says a tool call was dropped — otherwise the reply reads as if it simply stopped.
+pub(crate) fn clean_reply_flagged(raw: &str) -> (String, bool) {
     let mut t = raw.to_string();
     if let Some(i) = t.rfind("</think>") {
         t = t[i + "</think>".len()..].to_string();
@@ -43,10 +54,16 @@ pub(crate) fn clean_reply(raw: &str) -> String {
         }
     }
     let t = t.trim().to_string();
-    if t.is_empty() && had_tool_markup {
-        return "I ran out of steps before I could finish that — say \"continue\" and I'll pick up from here.".to_string();
+    if had_tool_markup {
+        if t.is_empty() {
+            return ("I ran out of steps before I could finish that — say \"continue\" and I'll pick up from here.".to_string(), true);
+        }
+        return (
+            format!("{t}\n\n_(I tried to make a tool call after running out of steps, so nothing further was written. Say \"continue\" to pick up, or use Redo with a stronger model.)_"),
+            true,
+        );
     }
-    if t.is_empty() { raw.trim().to_string() } else { t }
+    (if t.is_empty() { raw.trim().to_string() } else { t }, false)
 }
 
 const SYSTEM_PROMPT_BASE_HEAD: &str = "You are Loki, the owner's personal agent.";
@@ -55,30 +72,20 @@ fn system_prompt(local_context: &str) -> String {
     format!("{SYSTEM_PROMPT_BASE}{KNOWLEDGE_STORE_NOTE}{local_context}{}", crate::lessons::prompt_block())
 }
 
-/// How many of the most recent raw messages (after the system prompt) get sent to the model
-/// verbatim, every round. Anything older is dropped from the literal request and replaced by
-/// a retrieved-and-labeled summary block (see `build_context_window`) — this is the actual
-/// payoff of the owned knowledge store: bounded context per request, not context that grows
-/// forever with conversation length, while older material stays recallable rather than
-/// silently lost.
-const RECENT_MESSAGE_WINDOW: usize = 12;
 
 /// Builds what actually gets sent to `llm.chat()` for this turn — distinct from the full
-/// `history` `run_turn` returns to `Core` for persistence/display. Keeps the system prompt,
-/// the most recent `RECENT_MESSAGE_WINDOW` messages verbatim, and — if there's anything
-/// older — a system-message block of the top semantic matches for whatever the user just
-/// asked, scoped to this conversation's `session_id`. Get-something-working-first version:
-/// no cross-session recall, no re-ranking beyond the store's own distance ordering.
+/// `history` `run_turn` returns to `Core` for persistence/display. Keeps the system prompt, the
+/// rolling summary, the newest messages that fit the token budget (`context_window`), and — when
+/// older messages were left out — the filed, tagged exchanges of this conversation that best match
+/// what was just said.
 async fn build_context_window(
     llm: &dyn LlmProvider,
     ctx: &ToolCtx<'_>,
     session_id: &str,
     history: &[Message],
     summary: Option<&str>,
+    policy: &ContextPolicy,
 ) -> Vec<Message> {
-    if history.len() <= 1 + RECENT_MESSAGE_WINDOW {
-        return history.to_vec();
-    }
     // Providers with a big context + prefix cache take the whole transcript while it fits, so
     // the prompt stays an append-only prefix (see `providers::claude_cli`).
     if let Some(budget) = llm.full_history_budget() {
@@ -86,41 +93,53 @@ async fn build_context_window(
             return history.to_vec();
         }
     }
+    let start = window_start(history, policy, MIN_WINDOW_MESSAGES);
+    let dropped = start > 1;
+    if !dropped && summary.is_none() {
+        return history.to_vec();
+    }
 
-    let system = history[0].clone();
-    let split_at = history.len() - RECENT_MESSAGE_WINDOW;
-    let older = &history[1..split_at];
-    let recent = &history[split_at..];
-
-    let query_text = recent.iter().rev().find(|m| m.role == "user").map(|m| m.content.clone()).unwrap_or_default();
-
-    let mut context = vec![system];
+    let mut context = vec![history[0].clone()];
     if let Some(summary) = summary {
         context.push(Message::system(format!("Summary of this conversation so far (older turns):\n{summary}")));
     }
-    if !query_text.is_empty() && !older.is_empty() {
-        let filter = QueryFilter { source_type: None, session_id: Some(session_id.to_string()) };
-        match ctx.knowledge.query(&query_text, 5, filter).await {
-            Ok(results) if !results.is_empty() => {
+    if dropped {
+        // Older exchanges are filed (tagged, numbered) in the knowledge store: pull the ones that
+        // matter for what was just said. Exchanges still inside the window are skipped.
+        let latest_user = history[start..].iter().rev().find(|m| m.role == "user").map(|m| m.content.clone()).unwrap_or_default();
+        let prev_assistant = history[start..].iter().rev().find(|m| m.role == "assistant").map(|m| m.content.chars().take(300).collect::<String>()).unwrap_or_default();
+        let query_text = format!("{latest_user}\n{prev_assistant}");
+        let first_in_window = history[1..start].iter().filter(|m| m.role == "user" && router::is_turn(m)).count() + 1;
+        let filter = QueryFilter { source_type: Some("chat_exchange".to_string()), session_id: Some(session_id.to_string()) };
+        match ctx.knowledge.query(query_text.trim(), 8, filter).await {
+            Ok(results) => {
                 let mut block = String::from(
-                    "Earlier in this conversation (retrieved, not the full transcript — ask if you need the exact \
-                     original wording of something that isn't here):\n",
+                    "Earlier in this conversation (filed exchanges retrieved for this message, not the full transcript — \
+                     use recall_conversation for more, or ask the owner if you need the exact wording of something that isn't here):\n",
                 );
+                let mut any = false;
                 for r in results {
-                    let label = r.title.unwrap_or_else(|| r.id.clone());
-                    block.push_str(&format!("[{label}] {}\n", r.snippet));
+                    let turn: usize = r.id.rsplit('#').next().and_then(|n| n.parse().ok()).unwrap_or(usize::MAX);
+                    if turn >= first_in_window {
+                        continue;
+                    }
+                    any = true;
+                    let tags = if r.tags.is_empty() { String::new() } else { format!(" #{}", r.tags.join(" #")) };
+                    block.push_str(&format!("[Turn {turn}{tags}] {}\n", r.snippet));
                 }
-                context.push(Message::system(block));
+                if any {
+                    context.push(Message::system(block));
+                }
             }
-            Ok(_) => {}
-            Err(e) => {
-                eprintln!("[loki-debug] context retrieval failed, continuing on recent messages only: {e}");
-            }
+            Err(e) => eprintln!("[loki-debug] context retrieval failed, continuing on the recent window only: {e}"),
         }
     }
-    context.extend(recent.iter().cloned());
+    context.extend(history[start..].iter().cloned());
     context
 }
+
+/// Fewest recent messages ever sent verbatim, however small the token budget.
+const MIN_WINDOW_MESSAGES: usize = 4;
 
 /// Runs one full turn: takes the conversation so far (already including the new user
 /// message), loops through tool calls until the model produces a plain reply, and
@@ -136,6 +155,8 @@ pub async fn run_turn(
     local_context: &str,
     summary: Option<&str>,
     sink: Option<&EventSink>,
+    max_rounds: usize,
+    policy: ContextPolicy,
 ) -> anyhow::Result<(Vec<Message>, String)> {
     let tools = registry.definitions();
 
@@ -149,7 +170,7 @@ pub async fn run_turn(
         history[0].content = format!("{base}{}", crate::lessons::prompt_block());
     }
 
-    let mut context_for_model = build_context_window(llm, ctx, session_id, &history, summary).await;
+    let mut context_for_model = build_context_window(llm, ctx, session_id, &history, summary, &policy).await;
     // Small local models weight the end of the context most, so approved lessons are also
     // restated right before the user's latest message (not stored in the transcript).
     let reminder = crate::lessons::reminder_block();
@@ -171,9 +192,18 @@ pub async fn run_turn(
     // puts in its prompt.
     let mut local_only_touched: Vec<String> = Vec::new();
 
-    const MAX_TOOL_ROUNDS: usize = 8;
-    for round in 0..MAX_TOOL_ROUNDS {
-        let is_last_round = round == MAX_TOOL_ROUNDS - 1;
+    for round in 0..max_rounds {
+        let is_last_round = round == max_rounds - 1;
+        // Two rounds before the cutoff, say so while tools still work — a small model that is told
+        // only on the last (tool-less) round tends to write its final tool call as plain text.
+        if max_rounds >= 5 && round == max_rounds - 3 {
+            let warn = Message::system(
+                "Tool-call budget: 2 rounds left. Stop exploring. If this task needs vault writes, make them in \
+                 your next round (batch the calls), then give your final answer.",
+            );
+            history.push(warn.clone());
+            context_for_model.push(warn);
+        }
 
         // On the last round, don't offer tools at all — force a synthesized answer from
         // whatever's already been gathered instead of letting the model attempt yet another
@@ -236,7 +266,10 @@ pub async fn run_turn(
         let tool_calls = reply.tool_calls.clone().unwrap_or_default();
         if tool_calls.is_empty() || is_last_round {
             let mut reply = reply;
-            let cleaned = clean_reply(&reply.content);
+            let (cleaned, dropped_call) = clean_reply_flagged(&reply.content);
+            if dropped_call {
+                emit(sink, ChatEvent::Status { message: "The model tried to call a tool after the step limit; that call was dropped.".into() });
+            }
             if cleaned != reply.content {
                 // Drop what streamed (reasoning scratch, raw tool-call markup) and show the clean text.
                 emit(sink, ChatEvent::Reset);
@@ -344,7 +377,16 @@ mod clean_reply_tests {
 
     #[test]
     fn strips_tool_call_markup() {
-        assert_eq!(clean_reply("Checking.\n<tool_call><function=search_tools></function></tool_call>"), "Checking.");
+        let out = clean_reply("Checking.\n<tool_call><function=search_tools></function></tool_call>");
+        assert!(out.starts_with("Checking."));
+        assert!(!out.contains("<tool_call>"));
+    }
+
+    #[test]
+    fn prose_plus_dropped_call_gets_a_note() {
+        let out = clean_reply("Closing out EOD:\n<tool_call><function=put_content></function></tool_call>");
+        assert!(out.starts_with("Closing out EOD:"));
+        assert!(out.contains("nothing further was written"));
     }
 
     #[test]

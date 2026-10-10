@@ -312,17 +312,6 @@ async fn fix_apply(job_id: &str) -> anyhow::Result<i32> {
         }
         log.push(format!("merged {branch}"));
     }
-    if let Some(files) = meta["sidebar"].as_array().filter(|f| !f.is_empty()) {
-        let bak = home().join(format!(".local/share/loki-fixes/sidebar-backup-{job_id}"));
-        let _ = std::process::Command::new("cp").arg("-a").arg(plugin_dir()).arg(&bak).status();
-        for f in files.iter().filter_map(|f| f.as_str()) {
-            std::fs::copy(root.join("sidebar").join(f), plugin_dir().join(f))?;
-        }
-        if files.iter().any(|f| f == "LokiSidebar.v2.qml") {
-            std::fs::copy(plugin_dir().join("LokiSidebar.v2.qml"), plugin_dir().join("LokiSidebar.qml"))?;
-        }
-        log.push(format!("sidebar updated ({} file(s); backup at {})", files.len(), bak.display()));
-    }
     let deploy_arg = if meta["backend"] == true { Some(None) } else if meta["frontend"] == true { Some(Some("--frontend")) } else { None };
     if let Some(arg) = deploy_arg {
         let mut c = std::process::Command::new(repo.join("ops/deploy.sh"));
@@ -337,8 +326,29 @@ async fn fix_apply(job_id: &str) -> anyhow::Result<i32> {
     }
     let _ = git(&repo, &["worktree", "remove", "--force", root.join("repo").to_str().unwrap_or_default()]);
     let _ = git(&repo, &["branch", "-D", &branch]);
-    let _ = std::fs::remove_dir_all(&root);
-    say(json!({ "status": "done", "result": log.join("; "), "sidebar_needs_shell_restart": meta["sidebar"].as_array().map(|a| !a.is_empty()).unwrap_or(false) }))
+
+    // The sidebar swap goes last, in a detached helper: replacing the plugin makes Quickshell reload
+    // the sidebar, which would otherwise kill this process halfway through its own update.
+    let files: Vec<String> = meta["sidebar"].as_array().map(|a| a.iter().filter_map(|f| f.as_str().map(String::from)).collect()).unwrap_or_default();
+    if files.is_empty() {
+        let _ = std::fs::remove_dir_all(&root);
+    } else {
+        let bak = fixes_dir().join(format!("sidebar-backup-{job_id}"));
+        let _ = std::process::Command::new("cp").arg("-a").arg(plugin_dir()).arg(&bak).status();
+        let staged = root.join("sidebar");
+        let live = plugin_dir();
+        let mut script = String::from("sleep 1; ");
+        for f in &files {
+            script.push_str(&format!("cp '{}' '{}'; ", staged.join(f).display(), live.join(f).display()));
+        }
+        if files.iter().any(|f| f == "LokiSidebar.v2.qml") {
+            script.push_str(&format!("cp '{}' '{}'; ", live.join("LokiSidebar.v2.qml").display(), live.join("LokiSidebar.qml").display()));
+        }
+        script.push_str(&format!("rm -rf '{}'", root.display()));
+        let _ = std::process::Command::new("setsid").args(["sh", "-c", &script]).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).spawn();
+        log.push(format!("sidebar updated ({} file(s); backup at {}) — it reloads in a moment", files.len(), bak.display()));
+    }
+    say(json!({ "status": "done", "result": log.join("; ") }))
 }
 
 async fn fix_discard(job_id: &str) -> anyhow::Result<i32> {

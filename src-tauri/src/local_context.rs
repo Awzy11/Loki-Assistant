@@ -196,7 +196,7 @@ mod tests {
 
     #[test]
     fn condensed_prompt_has_core_and_index_but_not_the_rest() {
-        let cfg = ContextConfig { condense: true, always_sections: vec!["Context".into()], routine_sections: vec!["Conventions".into()] };
+        let cfg = ContextConfig { condense: true, always_sections: vec!["Context".into()], routine_sections: vec!["Conventions".into()], num_ctx: 24576, history_fraction: 0.5 };
         let c = ctx_from(MD, &cfg);
         assert!(c.prompt_block.contains("This is the context."));
         assert!(!c.prompt_block.contains("sub text"));

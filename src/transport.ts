@@ -642,3 +642,29 @@ export async function listCommands(): Promise<SlashCommand[]> {
   if (!res.ok) return [];
   return (await res.json()).commands;
 }
+
+/** "Fix with Claude": stage (`fix`), `apply`, or `discard` the changes for a troubleshoot report.
+ * Runs on the laptop (where the source lives); returns a job id to poll with `troubleshootStatus`. */
+export async function startFix(reportId: string, action: "fix" | "apply" | "discard", note = ""): Promise<string> {
+  return (await (await postJson("/api/v1/fix", { id: reportId, action, note })).json()).id;
+}
+
+export type FixOutcome = {
+  status: "done" | "error";
+  result: string;
+  diffstat?: string;
+  backend?: boolean;
+  frontend?: boolean;
+  sidebar?: string[];
+  nothing_changed?: boolean;
+};
+
+/** The CLI prints one JSON object as its last line; anything else is an error message. */
+export function parseFixOutcome(job: TroubleshootJob): FixOutcome {
+  const last = job.result.trim().split("\n").pop() ?? "";
+  try {
+    return JSON.parse(last) as FixOutcome;
+  } catch {
+    return { status: "error", result: job.result || "No answer from the laptop." };
+  }
+}

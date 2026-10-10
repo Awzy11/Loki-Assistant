@@ -7,6 +7,7 @@ pub mod commands;
 pub mod config;
 pub mod config_api;
 pub mod content_classifier;
+pub mod context_window;
 pub mod conversation_log;
 pub mod device;
 pub mod core;

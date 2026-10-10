@@ -821,3 +821,11 @@ html, body { max-width: 100%; overflow-x: hidden; }
   .loki-header h1 { font-size: 1.15rem; }
   .loki-redo-with { max-width: 6rem; }
 }
+
+/* ---- Fix with Claude ---- */
+.loki-fix { border-top: 1px solid #2b2d38; margin-top: 0.4rem; padding-top: 0.6rem; display: flex; flex-direction: column; gap: 0.5rem; }
+.loki-fix h3 { margin: 0; font-size: 0.95rem; }
+.loki-diffstat { background: #0f1015; border: 1px solid #2b2d38; border-radius: 8px; padding: 0.5rem; font-size: 0.72rem; overflow-x: auto; margin: 0; }
+.loki-fix-impact { margin: 0; padding-left: 1.1rem; font-size: 0.8rem; color: #c9b36b; }
+.loki-fix-actions { display: flex; gap: 0.5rem; flex-wrap: wrap; }
+.loki-fix-done { font-size: 0.85rem; }

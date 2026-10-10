@@ -162,6 +162,22 @@ pub struct ContextConfig {
     /// Sections preloaded into the first message of a slash-command routine.
     #[serde(default = "default_routine_sections")]
     pub routine_sections: Vec<String>,
+    /// The local model's context window in tokens (what Ollama loads it with — `ollama ps`).
+    #[serde(default = "default_num_ctx")]
+    pub num_ctx: usize,
+    /// Share of `num_ctx` spent on verbatim conversation history; the rest is for the system
+    /// prompt, tool definitions, tool results and the answer. Older turns are summarized and filed
+    /// for recall.
+    #[serde(default = "default_history_fraction")]
+    pub history_fraction: f32,
+}
+
+fn default_num_ctx() -> usize {
+    24576
+}
+
+fn default_history_fraction() -> f32 {
+    0.5
 }
 
 fn default_always_sections() -> Vec<String> {
@@ -174,7 +190,7 @@ fn default_routine_sections() -> Vec<String> {
 
 impl Default for ContextConfig {
     fn default() -> Self {
-        Self { condense: true, always_sections: default_always_sections(), routine_sections: default_routine_sections() }
+        Self { condense: true, always_sections: default_always_sections(), routine_sections: default_routine_sections(), num_ctx: default_num_ctx(), history_fraction: default_history_fraction() }
     }
 }
 
@@ -278,6 +294,31 @@ impl Default for McpConfig {
     }
 }
 
+/// Limits on how long one turn may keep calling tools.
+#[derive(Debug, Clone, serde::Deserialize, serde::Serialize)]
+pub struct AgentConfig {
+    /// Tool-call rounds for an ordinary turn.
+    #[serde(default = "default_max_tool_rounds")]
+    pub max_tool_rounds: usize,
+    /// Rounds for a named routine (`/eod`, `/bod`, … — many reads, then the writes).
+    #[serde(default = "default_routine_tool_rounds")]
+    pub routine_tool_rounds: usize,
+}
+
+fn default_max_tool_rounds() -> usize {
+    8
+}
+
+fn default_routine_tool_rounds() -> usize {
+    20
+}
+
+impl Default for AgentConfig {
+    fn default() -> Self {
+        Self { max_tool_rounds: default_max_tool_rounds(), routine_tool_rounds: default_routine_tool_rounds() }
+    }
+}
+
 #[derive(Debug, Clone, Deserialize)]
 pub struct Config {
     pub llm: LlmBackend,
@@ -309,6 +350,8 @@ pub struct Config {
     pub skills: SkillsConfig,
     #[serde(default)]
     pub agy: AgyConfig,
+    #[serde(default)]
+    pub agent: AgentConfig,
 }
 
 impl Config {

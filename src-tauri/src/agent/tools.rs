@@ -190,6 +190,7 @@ impl ToolRegistry {
         r.register(Box::new(AppendContent));
         r.register(Box::new(SimpleSearch));
         r.register(Box::new(SemanticSearchVault));
+        r.register(Box::new(RecallConversation));
         r.register(Box::new(EscalateToClaude));
         r.register(Box::new(DeleteFile));
         r.register(Box::new(ReadGuidance));
@@ -339,6 +340,42 @@ impl Tool for SimpleSearch {
         let query = args.get("query").and_then(|v| v.as_str()).unwrap_or_default();
         let results = ctx.obsidian.simple_search(query, 100).await?;
         Ok(json!(results).to_string())
+    }
+}
+
+/// Searches this conversation's filed exchanges (the ones that fell out of the model's context).
+struct RecallConversation;
+#[async_trait]
+impl Tool for RecallConversation {
+    fn def(&self) -> ToolDef {
+        ToolDef::function(
+            "recall_conversation",
+            "Search the EARLIER parts of this conversation (older than what you can currently see) by meaning. Each hit shows its turn number, time, tags and the exchange text. Use it when the owner refers to something said earlier that you can't see.",
+            json!({
+                "type": "object",
+                "properties": { "query": { "type": "string", "description": "What to look for, in plain words." } },
+                "required": ["query"]
+            }),
+        )
+    }
+    fn tier(&self) -> Tier {
+        Tier::Ambient
+    }
+    async fn execute(&self, args: &Value, ctx: &ToolCtx<'_>) -> anyhow::Result<String> {
+        let query = args.get("query").and_then(|v| v.as_str()).unwrap_or_default();
+        let filter = QueryFilter { source_type: Some("chat_exchange".to_string()), session_id: Some(ctx.session_id.to_string()) };
+        let results = ctx.knowledge.query(query, 6, filter).await?;
+        if results.is_empty() {
+            return Ok("Nothing earlier in this conversation matches that (older turns may not be filed yet).".to_string());
+        }
+        Ok(results
+            .into_iter()
+            .map(|r| {
+                let tags = if r.tags.is_empty() { String::new() } else { format!(" #{}", r.tags.join(" #")) };
+                format!("[{}{tags}]\n{}", r.title.unwrap_or_else(|| r.id.clone()), r.snippet)
+            })
+            .collect::<Vec<_>>()
+            .join("\n\n"))
     }
 }
 

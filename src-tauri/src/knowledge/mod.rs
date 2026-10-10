@@ -23,6 +23,7 @@ pub struct SearchResult {
     pub title: Option<String>,
     pub snippet: String,
     pub distance: f64,
+    pub tags: Vec<String>,
 }
 
 /// A document to ingest — one note, one chat message, one imported/connected item.

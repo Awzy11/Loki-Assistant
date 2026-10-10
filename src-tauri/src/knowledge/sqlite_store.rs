@@ -170,14 +170,15 @@ impl KnowledgeStore for SqliteKnowledgeStore {
                 .optional()?;
             let Some((item_id, snippet)) = meta else { continue };
 
-            let item: Option<(Option<String>, String, Option<String>)> = conn
+            let item: Option<(Option<String>, String, Option<String>, String)> = conn
                 .query_row(
-                    "SELECT title, source_type, session_id FROM knowledge_items WHERE id = ?1",
+                    "SELECT title, source_type, session_id, tags FROM knowledge_items WHERE id = ?1",
                     params![item_id],
-                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
                 )
                 .optional()?;
-            let Some((title, source_type, session_id)) = item else { continue };
+            let Some((title, source_type, session_id, tags_json)) = item else { continue };
+            let tags: Vec<String> = serde_json::from_str(&tags_json).unwrap_or_default();
 
             if let Some(want) = &filter.source_type {
                 if &source_type != want {
@@ -193,7 +194,7 @@ impl KnowledgeStore for SqliteKnowledgeStore {
                 continue; // one result per source item, not per chunk
             }
 
-            results.push(SearchResult { id: item_id, title, snippet, distance });
+            results.push(SearchResult { id: item_id, title, snippet, distance, tags });
             if results.len() >= n as usize {
                 break;
             }

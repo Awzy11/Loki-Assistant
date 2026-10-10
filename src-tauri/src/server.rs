@@ -303,6 +303,7 @@ pub fn router(core: Arc<Core>, static_dir: Option<PathBuf>) -> Router {
         .route("/api/v1/audit/settings", post(v1_audit_settings))
         .route("/api/v1/troubleshoot", post(v1_troubleshoot).layer(axum::extract::DefaultBodyLimit::max(40 * 1024 * 1024)))
         .route("/api/v1/troubleshoot/{id}", get(v1_troubleshoot_status))
+        .route("/api/v1/fix", post(v1_fix))
         .route("/api/v1/mcp", get(v1_mcp_status))
         .route("/api/v1/engines", get(engines_list).post(engines_set))
         .route("/api/v1/permissions/rules", get(rules_list).post(rules_add))
@@ -654,6 +655,62 @@ async fn v1_troubleshoot(State(core): State<Arc<Core>>, Json(req): Json<Troubles
         }
     });
     Ok(Json(serde_json::json!({ "id": id })))
+}
+
+#[derive(Deserialize)]
+struct FixRequest {
+    /// The troubleshoot report to act on.
+    id: String,
+    /// "fix" (stage changes for review) | "apply" (merge + deploy the reviewed changes) | "discard".
+    action: String,
+    #[serde(default)]
+    note: String,
+}
+
+const FIX_HOST: &str = "laptop";
+const FIX_CLI: &str = "/home/user/Desktop/Loki/src-tauri/target/release/loki-cli";
+
+/// `POST /api/v1/fix` — "Fix with Claude" from a client that isn't on the laptop (web, PWA,
+/// desktop app). The source tree lives on the laptop, so this runs the laptop's
+/// `loki-cli fix | fix-apply | fix-discard <report-id>` over SSH — a fixed command with a
+/// validated id and the note passed base64-encoded, never an arbitrary shell string. `fix` only
+/// stages changes (isolated worktree); `apply` is a separate, explicit request. Poll the returned
+/// job at `GET /api/v1/troubleshoot/{job}`.
+async fn v1_fix(Json(req): Json<FixRequest>) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    use base64::Engine as _;
+    if req.id.is_empty() || req.id.len() > 40 || !req.id.chars().all(|c| c.is_ascii_alphanumeric()) {
+        return Err((StatusCode::BAD_REQUEST, "bad report id".into()));
+    }
+    let sub = match req.action.as_str() {
+        "fix" => "fix",
+        "apply" => "fix-apply",
+        "discard" => "fix-discard",
+        _ => return Err((StatusCode::BAD_REQUEST, "action must be fix, apply or discard".into())),
+    };
+    if crate::troubleshoot::job(&req.id).is_none() {
+        return Err((StatusCode::NOT_FOUND, "unknown troubleshoot report".into()));
+    }
+    let note_b64 = base64::engine::general_purpose::STANDARD.encode(req.note.chars().take(2000).collect::<String>().as_bytes());
+    let remote = format!("N=$(echo {note_b64} | base64 -d); {FIX_CLI} {sub} {} \"$N\"", req.id);
+    let job = crate::troubleshoot::new_job(&std::path::PathBuf::new());
+    let jid = job.clone();
+    tokio::spawn(async move {
+        let run = tokio::process::Command::new("ssh").args(["-o", "BatchMode=yes", "-o", "ConnectTimeout=10", FIX_HOST, &remote]).kill_on_drop(true).output();
+        match tokio::time::timeout(std::time::Duration::from_secs(40 * 60), run).await {
+            Ok(Ok(out)) => {
+                let text = String::from_utf8_lossy(&out.stdout).trim().to_string();
+                if text.is_empty() {
+                    crate::troubleshoot::finish(&jid, false, format!("The laptop gave no answer (is it awake?): {}", String::from_utf8_lossy(&out.stderr).trim()));
+                } else {
+                    let ok = serde_json::from_str::<serde_json::Value>(text.lines().last().unwrap_or("")).map(|v| v["status"] == "done").unwrap_or(false);
+                    crate::troubleshoot::finish(&jid, ok, text);
+                }
+            }
+            Ok(Err(e)) => crate::troubleshoot::finish(&jid, false, format!("couldn't reach the laptop: {e}")),
+            Err(_) => crate::troubleshoot::finish(&jid, false, "The laptop took too long.".into()),
+        }
+    });
+    Ok(Json(serde_json::json!({ "id": job })))
 }
 
 async fn v1_troubleshoot_status(axum::extract::Path(id): axum::extract::Path<String>) -> Result<Json<crate::troubleshoot::Job>, StatusCode> {

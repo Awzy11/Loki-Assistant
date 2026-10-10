@@ -139,6 +139,9 @@ pub struct Core {
     /// Claude CLI settings for building inference providers on demand (see `providers::claude_cli`).
     claude_cfg: crate::config::ClaudeConfig,
     agy_cfg: crate::config::AgyConfig,
+    agent_cfg: crate::config::AgentConfig,
+    /// Tokens of conversation history sent verbatim to the local model (see `context_window`).
+    history_budget_tokens: usize,
     /// CLI sessions used as cache vehicles by the inference provider (see `providers::claude_cli`).
     claude_sessions: Arc<crate::providers::claude_cli::ClaudeSessions>,
     /// Display labels for `llm` and each fallback, in order (engine picker).
@@ -288,6 +291,8 @@ impl Core {
         let fallbacks = config.fallbacks.iter().map(crate::providers::factory::build).collect();
         let claude_cfg = config.claude.clone();
         let agy_cfg = config.agy.clone();
+        let agent_cfg = config.agent.clone();
+        let history_budget_tokens = ((config.context.num_ctx as f32) * config.context.history_fraction.clamp(0.1, 0.9)) as usize;
         let configured_label = engines::backend_label(&config.llm);
         let fallback_labels = config.fallbacks.iter().map(engines::backend_label).collect();
         let ollama_endpoint = std::iter::once(&config.llm).chain(config.fallbacks.iter()).find_map(|b| match b {
@@ -319,6 +324,8 @@ impl Core {
             fallbacks,
             claude_cfg,
             agy_cfg,
+            agent_cfg,
+            history_budget_tokens,
             claude_sessions: Arc::new(Default::default()),
             configured_label,
             fallback_labels,
@@ -610,6 +617,21 @@ impl Core {
     ) -> Result<SentTurn, SendMessageError> {
         let sink = sink.as_ref();
         self.ensure_session_seeded(session_id).await;
+        if allow_routines && message.trim().eq_ignore_ascii_case("/compact") {
+            let reply = match self.compact_session(session_id).await {
+                Ok(text) => text,
+                Err(e) => e,
+            };
+            let (history, force_local) = {
+                let sessions = self.sessions.lock().unwrap();
+                sessions.get(session_id).map(|s| (s.history.clone(), s.force_local)).unwrap_or_default()
+            };
+            let mut history = history;
+            let mut user = Message::user(message.clone());
+            user.at = Some(conversation_log::now_local());
+            history.push(user);
+            return self.finish_toggle_turn(session_id, history, reply, force_local, &message).await.map(|reply| SentTurn { reply, via: "system".to_string(), note: None });
+        }
         // Slash commands: Loki expands `~/.claude/commands/<name>.md` itself so they work on any
         // engine. The delegated Claude Code path leaves the text alone — the CLI expands it.
         let expansion = {
@@ -842,6 +864,9 @@ impl Core {
             skills: &self.skills,
         };
         let summary_ref = (!summary.is_empty()).then_some(summary.as_str());
+        // A named routine (/eod, /bod, …) reads a lot before it writes: give it more rounds.
+        let is_routine = self.sessions.lock().unwrap().get(session_id).map(|s| s.routine_name.is_some()).unwrap_or(false);
+        let max_rounds = if is_routine { self.agent_cfg.routine_tool_rounds } else { self.agent_cfg.max_tool_rounds }.max(3);
         let user_turn_index = router::convo_len(&history).saturating_sub(1);
         let outcome = router::first_success(&chain, |provider| {
             let history = history.clone();
@@ -849,7 +874,7 @@ impl Core {
             let tools = &self.tools;
             let local_context = self.local_context.prompt_block.as_str();
             async move {
-                let r = agent::run_turn(provider.as_ref(), tools, ctx, session_id, history, local_context, summary_ref, sink).await;
+                let r = agent::run_turn(provider.as_ref(), tools, ctx, session_id, history, local_context, summary_ref, sink, max_rounds, crate::context_window::ContextPolicy { budget_tokens: self.history_budget_tokens, summarized_upto }).await;
                 if let Err(e) = &r {
                     emit(sink, ChatEvent::Reset);
                     if provider.name() == "claude-inference" && router::is_limit_error(&e.to_string()) {
@@ -964,6 +989,7 @@ impl Core {
             }
         };
         persist_state(&self.sessions, session_id);
+        self.offload_exchange(session_id);
         self.maybe_summarize(session_id);
         conversation_log::log_conversation_turn(
             self.obsidian.clone(),
@@ -1175,10 +1201,14 @@ impl Core {
             let mut sessions = self.sessions.lock().unwrap();
             let Some(state) = sessions.get_mut(session_id) else { return };
             let total = router::convo_len(&state.history);
-            if state.summarizing || total.saturating_sub(state.summarized_upto) <= session_store::SUMMARY_TRIGGER {
+            if state.summarizing {
                 return;
             }
-            let target = total - session_store::SUMMARY_KEEP_RECENT;
+            let turn_tokens: Vec<usize> = state.history.iter().filter(|m| router::is_turn(m)).map(crate::context_window::msg_tokens).collect();
+            let Some(target) = crate::context_window::compaction_target(&turn_tokens, state.summarized_upto, self.history_budget_tokens, session_store::SUMMARY_TRIGGER, 4) else {
+                return;
+            };
+            let _ = total;
             let turns: Vec<(usize, Message)> = state
                 .history
                 .iter()
@@ -1212,6 +1242,102 @@ impl Core {
                 persist_state(&sessions, &session_id);
             }
         });
+    }
+
+    /// Files the conversation's newest exchange (question + answer) in the knowledge store as its
+    /// own item — numbered, timestamped and auto-tagged — so it can be recalled precisely after it
+    /// falls out of the context window. Idempotent (`session#turn`); privacy-flagged turns are
+    /// never filed. Runs in the background.
+    fn offload_exchange(&self, session_id: &str) {
+        let doc = {
+            let sessions = self.sessions.lock().unwrap();
+            let Some(state) = sessions.get(session_id) else { return };
+            let convo: Vec<&Message> = state.history.iter().filter(|m| router::is_turn(m)).collect();
+            Self::exchange_doc(session_id, &convo, convo.len().saturating_sub(2), &state.private_turns)
+        };
+        if let Some(doc) = doc {
+            let knowledge = self.knowledge.clone();
+            tokio::spawn(async move {
+                if let Err(e) = knowledge.ingest(doc).await {
+                    eprintln!("[loki-debug] filing exchange for recall failed (non-fatal): {e}");
+                }
+            });
+        }
+    }
+
+    /// Builds the knowledge item for the exchange whose user turn is at convo index `user_idx`.
+    fn exchange_doc(session_id: &str, convo: &[&Message], user_idx: usize, private: &[usize]) -> Option<IngestDoc> {
+        let user = convo.get(user_idx).filter(|m| m.role == "user")?;
+        let answer = convo.get(user_idx + 1).filter(|m| m.role == "assistant")?;
+        if private.contains(&user_idx) || private.contains(&(user_idx + 1)) {
+            return None;
+        }
+        let k = convo[..=user_idx].iter().filter(|m| m.role == "user").count();
+        let asked = conversation_log::strip_preamble(user.display.as_deref().unwrap_or(&user.content)).trim().to_string();
+        let first_line: String = asked.lines().next().unwrap_or("").chars().take(70).collect();
+        Some(IngestDoc {
+            source_type: "chat_exchange".to_string(),
+            source_id: format!("{session_id}#{k}"),
+            title: Some(format!("Turn {k} · {} · {first_line}", user.at.as_deref().unwrap_or("time unknown"))),
+            content: format!("the owner: {}\n\nLoki: {}", asked.chars().take(2000).collect::<String>(), answer.content.chars().take(6000).collect::<String>()),
+            tags: Vec::new(), // auto-tagged by the store
+            session_id: Some(session_id.to_string()),
+        })
+    }
+
+    /// `/compact`: fold everything but the newest few turns into the rolling summary now, and file
+    /// the folded exchanges (tagged) for recall. Returns the message shown to the owner.
+    pub async fn compact_session(&self, session_id: &str) -> Result<String, String> {
+        const KEEP: usize = 4;
+        let provider = std::iter::once(&self.llm).chain(self.fallbacks.iter()).find(|p| !p.is_cloud()).cloned().ok_or("Compacting needs a local model to write the summary, and none is configured.")?;
+        let (existing, turns, target, private, total, before_tokens, docs) = {
+            let mut sessions = self.sessions.lock().unwrap();
+            let Some(state) = sessions.get_mut(session_id) else { return Ok("Nothing to compact yet — this conversation is empty.".into()) };
+            if state.summarizing {
+                return Ok("A summary is already being written in the background; try again in a moment.".into());
+            }
+            let convo: Vec<&Message> = state.history.iter().filter(|m| router::is_turn(m)).collect();
+            let total = convo.len();
+            if total <= KEEP || total - KEEP <= state.summarized_upto {
+                return Ok(format!("Nothing to compact — only {} turn(s) are outside the newest {KEEP}, and they're already summarized.", total.saturating_sub(KEEP)));
+            }
+            let target = total - KEEP;
+            let before_tokens: usize = convo[state.summarized_upto..].iter().map(|m| crate::context_window::msg_tokens(m)).sum();
+            // File the exchanges being folded (bounded: newest 40 of them).
+            let first_user = (0..target).rev().filter(|i| convo[*i].role == "user").nth(39).unwrap_or(0);
+            let docs: Vec<IngestDoc> = (first_user..target).filter(|i| convo[*i].role == "user").filter_map(|i| Self::exchange_doc(session_id, &convo, i, &state.private_turns)).collect();
+            let turns: Vec<(usize, Message)> = convo.iter().map(|m| (*m).clone()).enumerate().skip(state.summarized_upto).take(target - state.summarized_upto).collect();
+            state.summarizing = true;
+            (state.summary.clone(), turns, target, state.private_turns.clone(), total, before_tokens, docs)
+        };
+        let result = session_store::summarize(&provider, &existing, &turns, &private).await;
+        let filed = docs.len();
+        {
+            let mut sessions = self.sessions.lock().unwrap();
+            if let Some(state) = sessions.get_mut(session_id) {
+                state.summarizing = false;
+                if let Ok(text) = &result {
+                    state.summary = text.clone();
+                    state.summarized_upto = target;
+                }
+            }
+        }
+        let summary = result.map_err(|e| format!("Couldn't write the summary: {e}"))?;
+        persist_state(&self.sessions, session_id);
+        let knowledge = self.knowledge.clone();
+        tokio::spawn(async move {
+            for doc in docs {
+                if let Err(e) = knowledge.ingest(doc).await {
+                    eprintln!("[loki-debug] filing exchange during /compact failed (non-fatal): {e}");
+                }
+            }
+        });
+        let after_tokens = crate::context_window::est_tokens(&summary);
+        Ok(format!(
+            "Compacted. {} older turn(s) are now a summary (about {after_tokens} tokens instead of ~{before_tokens}); the newest {KEEP} of {total} turns stay verbatim. \
+             {filed} exchange(s) are being filed, tagged, for recall — I search them automatically when they matter, or you can ask me to recall something specific.",
+            target
+        ))
     }
 
     /// Whether `session_id` has an active Claude Code session — true from its first clean
