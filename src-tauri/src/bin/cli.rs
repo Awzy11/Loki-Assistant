@@ -139,6 +139,220 @@ async fn print_json(req: reqwest::RequestBuilder) -> anyhow::Result<i32> {
     Ok(if ok { 0 } else { 1 })
 }
 
+
+// ---------- "Fix with Claude": make the changes a troubleshoot report identified ----------
+//
+// Runs on the machine that has the source (the laptop). Claude edits an isolated git worktree
+// (branch `fix/<id>`) and a staged copy of the sidebar plugin — nothing live changes until
+// `fix-apply`. Claude gets file edit tools plus build/test and local-git commands only: no
+// push, no network, no deploy.
+
+fn home() -> std::path::PathBuf {
+    dirs::home_dir().unwrap_or_default()
+}
+
+fn repo_dir() -> std::path::PathBuf {
+    std::env::var("LOKI_REPO").map(Into::into).unwrap_or_else(|_| home().join("Desktop/Loki"))
+}
+
+fn fixes_dir() -> std::path::PathBuf {
+    home().join(".local/share/loki-fixes")
+}
+
+fn plugin_dir() -> std::path::PathBuf {
+    home().join(".config/omarchy/plugins/user.loki-sidebar")
+}
+
+fn tool_path() -> String {
+    let h = home();
+    format!(
+        "{}:{}:{}:{}",
+        h.join(".cargo/bin").display(),
+        h.join(".local/share/mise/shims").display(),
+        h.join(".local/bin").display(),
+        std::env::var("PATH").unwrap_or_default()
+    )
+}
+
+fn valid_job_id(id: &str) -> bool {
+    id.len() > 1 && id.len() < 40 && id.chars().all(|c| c.is_ascii_alphanumeric())
+}
+
+fn git(dir: &std::path::Path, args: &[&str]) -> anyhow::Result<String> {
+    let out = std::process::Command::new("git").arg("-C").arg(dir).args(args).env("PATH", tool_path()).output()?;
+    if !out.status.success() {
+        anyhow::bail!("git {} failed: {}", args.join(" "), String::from_utf8_lossy(&out.stderr).trim());
+    }
+    Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
+}
+
+fn say(v: Value) -> anyhow::Result<i32> {
+    let ok = v["status"] == "done";
+    println!("{v}");
+    Ok(if ok { 0 } else { 1 })
+}
+
+fn fail(msg: impl Into<String>) -> anyhow::Result<i32> {
+    say(json!({ "status": "error", "result": msg.into() }))
+}
+
+/// Lists files that differ between the live sidebar plugin and its staged copy.
+fn sidebar_changes(staged: &std::path::Path) -> Vec<String> {
+    let live = plugin_dir();
+    let mut changed = Vec::new();
+    if let Ok(rd) = std::fs::read_dir(staged) {
+        for e in rd.flatten() {
+            let name = e.file_name().to_string_lossy().to_string();
+            if name == "LokiSidebar.qml" || !e.path().is_file() {
+                continue; // LokiSidebar.qml is generated from LokiSidebar.v2.qml
+            }
+            let a = std::fs::read(e.path()).unwrap_or_default();
+            let b = std::fs::read(live.join(&name)).unwrap_or_default();
+            if a != b {
+                changed.push(name);
+            }
+        }
+    }
+    changed.sort();
+    changed
+}
+
+async fn fix(job_id: &str, note: &str) -> anyhow::Result<i32> {
+    if !valid_job_id(job_id) {
+        return fail("bad job id");
+    }
+    let ctx = Ctx::new(false)?;
+    let job: Value = ctx.get(&format!("/api/v1/troubleshoot/{job_id}")).send().await?.json().await?;
+    if job["status"] != "done" {
+        return fail("That troubleshoot report isn't finished (or failed) — there is nothing to fix from.");
+    }
+    let report = job["result"].as_str().unwrap_or_default().to_string();
+    let repo = repo_dir();
+    let root = fixes_dir().join(job_id);
+    let wt = root.join("repo");
+    let staged = root.join("sidebar");
+    if root.exists() {
+        return fail("A fix for this report already exists — apply or discard it first.");
+    }
+    std::fs::create_dir_all(&root)?;
+    let base_branch = git(&repo, &["branch", "--show-current"])?;
+    let base_sha = git(&repo, &["rev-parse", "HEAD"])?;
+    let branch = format!("fix/{job_id}");
+    git(&repo, &["worktree", "add", "-q", "-b", &branch, wt.to_str().unwrap_or_default(), "HEAD"])?;
+    let _ = std::os::unix::fs::symlink(repo.join("node_modules"), wt.join("node_modules"));
+    let _ = std::process::Command::new("cp").arg("-a").arg(plugin_dir()).arg(&staged).status();
+
+    let prompt = format!(
+        "You are fixing problems in Loki, the owner's personal AI agent (Rust server in src-tauri/, React web app in src/, \
+and a Quickshell/QML desktop sidebar). A troubleshooting review found issues; fix what it identified.\n\n\
+## Troubleshooting report\n{report}\n\n## the owner's note\n{note}\n\n\
+## Rules\n\
+- Your working directory is an isolated git worktree of the Loki repo (branch {branch}). Edit files here.\n\
+- The sidebar plugin is NOT in the repo: a staged copy is at {staged}. Edit LokiSidebar.v2.qml there (LokiSidebar.qml is generated from it by the apply step — do not edit it). Shared JS is LokiEvents.js.\n\
+- Make the smallest change that fixes each identified problem. Do not refactor, rename, or add features beyond that. If a finding needs a decision from the owner or can't be fixed from the code, say so instead of guessing.\n\
+- Verify before finishing: `cd src-tauri && cargo check` (and `cargo test` if you changed Rust logic), `npx tsc --noEmit` and `npm run build` for web changes. For QML, re-read your edit carefully (no runtime available).\n\
+- Commit your repo changes on this branch (`git add -A` then `git commit -m \"fix: ...\"`). Do not push, do not deploy, do not touch anything outside the worktree and the staged sidebar copy.\n\
+- End with a short plain summary: what you changed (file + why), what you verified, and anything you did NOT fix.",
+        staged = staged.display()
+    );
+    let allowed = [
+        "Read", "Grep", "Glob", "Edit", "Write", "Bash(cargo check:*)", "Bash(cargo test:*)", "Bash(cargo build:*)", "Bash(npx tsc:*)",
+        "Bash(npm run build:*)", "Bash(git status:*)", "Bash(git diff:*)", "Bash(git add:*)", "Bash(git commit:*)", "Bash(git log:*)",
+    ];
+    let mut cmd = tokio::process::Command::new("claude");
+    cmd.current_dir(&wt)
+        .env("PATH", tool_path())
+        .env("CARGO_TARGET_DIR", fixes_dir().join("target"))
+        .args(["-p", &prompt, "--output-format", "text", "--setting-sources", "", "--no-session-persistence", "--permission-mode", "acceptEdits", "--tools", "Read,Grep,Glob,Edit,Write,Bash", "--allowedTools"])
+        .args(allowed)
+        .args(["--disallowedTools", "Bash(git push:*)", "WebFetch", "WebSearch", "--add-dir"])
+        .arg(&staged)
+        .kill_on_drop(true);
+    let out = match tokio::time::timeout(std::time::Duration::from_secs(25 * 60), cmd.output()).await {
+        Ok(Ok(o)) => o,
+        Ok(Err(e)) => return fail(format!("couldn't run claude: {e}")),
+        Err(_) => return fail("Claude took longer than 25 minutes; the work so far is in the fix worktree (discard it to clean up)."),
+    };
+    let summary = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    if !out.status.success() && summary.is_empty() {
+        return fail(format!("claude failed: {}", String::from_utf8_lossy(&out.stderr).trim()));
+    }
+    // If Claude left changes uncommitted, commit them so the diff is complete.
+    let _ = git(&wt, &["add", "-A"]);
+    let _ = git(&wt, &["commit", "-q", "-m", &format!("fix: changes from troubleshoot {job_id}")]);
+    let diffstat = git(&repo, &["diff", "--stat", &format!("{base_sha}..{branch}")]).unwrap_or_default();
+    let changed_files = git(&repo, &["diff", "--name-only", &format!("{base_sha}..{branch}")]).unwrap_or_default();
+    let backend = changed_files.lines().any(|f| f.starts_with("src-tauri/"));
+    let frontend = changed_files.lines().any(|f| f.starts_with("src/") || f == "index.html" || f.starts_with("public/"));
+    let sidebar = sidebar_changes(&staged);
+    let meta = json!({ "base_branch": base_branch, "base_sha": base_sha, "branch": branch, "backend": backend, "frontend": frontend, "sidebar": sidebar });
+    std::fs::write(root.join("meta.json"), meta.to_string())?;
+    say(json!({ "status": "done", "result": summary, "diffstat": diffstat, "backend": backend, "frontend": frontend, "sidebar": sidebar, "nothing_changed": changed_files.trim().is_empty() && sidebar.is_empty() }))
+}
+
+async fn fix_apply(job_id: &str) -> anyhow::Result<i32> {
+    if !valid_job_id(job_id) {
+        return fail("bad job id");
+    }
+    let repo = repo_dir();
+    let root = fixes_dir().join(job_id);
+    let meta: Value = serde_json::from_str(&std::fs::read_to_string(root.join("meta.json")).map_err(|_| anyhow::anyhow!("no pending fix with that id"))?)?;
+    let branch = meta["branch"].as_str().unwrap_or_default().to_string();
+    if !git(&repo, &["status", "--porcelain", "--untracked-files=no"])?.is_empty() {
+        return fail("The Loki repo has uncommitted changes — commit or stash them, then apply again.");
+    }
+    if git(&repo, &["branch", "--show-current"])? != meta["base_branch"].as_str().unwrap_or_default() {
+        return fail("The repo is on a different branch than when the fix started — switch back, then apply.");
+    }
+    let mut log = vec![];
+    if git(&repo, &["rev-parse", &branch]).is_ok() && git(&repo, &["rev-list", "--count", &format!("{}..{branch}", meta["base_sha"].as_str().unwrap_or("HEAD"))]).unwrap_or_default() != "0" {
+        if let Err(e) = git(&repo, &["merge", "--no-edit", &branch]) {
+            let _ = git(&repo, &["merge", "--abort"]);
+            return fail(format!("Merge conflict — nothing was applied. {e}"));
+        }
+        log.push(format!("merged {branch}"));
+    }
+    if let Some(files) = meta["sidebar"].as_array().filter(|f| !f.is_empty()) {
+        let bak = home().join(format!(".local/share/loki-fixes/sidebar-backup-{job_id}"));
+        let _ = std::process::Command::new("cp").arg("-a").arg(plugin_dir()).arg(&bak).status();
+        for f in files.iter().filter_map(|f| f.as_str()) {
+            std::fs::copy(root.join("sidebar").join(f), plugin_dir().join(f))?;
+        }
+        if files.iter().any(|f| f == "LokiSidebar.v2.qml") {
+            std::fs::copy(plugin_dir().join("LokiSidebar.v2.qml"), plugin_dir().join("LokiSidebar.qml"))?;
+        }
+        log.push(format!("sidebar updated ({} file(s); backup at {})", files.len(), bak.display()));
+    }
+    let deploy_arg = if meta["backend"] == true { Some(None) } else if meta["frontend"] == true { Some(Some("--frontend")) } else { None };
+    if let Some(arg) = deploy_arg {
+        let mut c = std::process::Command::new(repo.join("ops/deploy.sh"));
+        if let Some(a) = arg {
+            c.arg(a);
+        }
+        let out = c.current_dir(&repo).env("PATH", tool_path()).output()?;
+        if !out.status.success() {
+            return fail(format!("Merged, but deploy failed: {}", String::from_utf8_lossy(&out.stderr).trim()));
+        }
+        log.push(if arg.is_some() { "web app deployed" } else { "server + web app deployed and restarted" }.to_string());
+    }
+    let _ = git(&repo, &["worktree", "remove", "--force", root.join("repo").to_str().unwrap_or_default()]);
+    let _ = git(&repo, &["branch", "-D", &branch]);
+    let _ = std::fs::remove_dir_all(&root);
+    say(json!({ "status": "done", "result": log.join("; "), "sidebar_needs_shell_restart": meta["sidebar"].as_array().map(|a| !a.is_empty()).unwrap_or(false) }))
+}
+
+async fn fix_discard(job_id: &str) -> anyhow::Result<i32> {
+    if !valid_job_id(job_id) {
+        return fail("bad job id");
+    }
+    let repo = repo_dir();
+    let root = fixes_dir().join(job_id);
+    let _ = git(&repo, &["worktree", "remove", "--force", root.join("repo").to_str().unwrap_or_default()]);
+    let _ = git(&repo, &["branch", "-D", &format!("fix/{job_id}")]);
+    let _ = std::fs::remove_dir_all(&root);
+    say(json!({ "status": "done", "result": "Discarded — nothing was changed." }))
+}
+
 /// Sends the conversation plus this machine's screen to Claude for diagnosis and prints the
 /// outcome as one JSON line. `info` is optional JSON the caller knows about its own rendering.
 async fn troubleshoot(session: &str, note: &str, info: Option<&str>) -> anyhow::Result<i32> {
@@ -201,6 +415,9 @@ async fn main() {
                 let ctx = Ctx::new(false)?;
                 print_json(ctx.post("/api/v1/chat/cancel").json(&json!({ "session_id": a(1) }))).await
             }
+            "fix" if args.len() >= 2 => fix(&a(1), &a(2)).await,
+            "fix-apply" if args.len() >= 2 => fix_apply(&a(1)).await,
+            "fix-discard" if args.len() >= 2 => fix_discard(&a(1)).await,
             "commands" => print_json(Ctx::new(false)?.get("/api/v1/commands")).await,
             "lessons" => print_json(Ctx::new(false)?.get("/api/v1/lessons")).await,
             "lesson" if args.len() >= 3 => {
