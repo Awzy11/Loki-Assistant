@@ -12,25 +12,20 @@ pub fn set_num_ctx(n: usize) {
     NUM_CTX.store(n, std::sync::atomic::Ordering::Relaxed);
 }
 
-/// Keeps `model` resident on the Ollama host so nobody pays a cold start. Every few minutes it asks
-/// what is loaded and renews the keep-alive *at the window size currently loaded* — other clients
-/// request their own `num_ctx`, and re-asking with a different one would make Ollama reload the
-/// model. If the model isn't loaded at all it loads it at `preferred_ctx`.
-pub fn spawn_keep_warm(base_url: String, model: String, preferred_ctx: usize) {
+/// Loads `model` on the Ollama host at startup so the first real request isn't a cold start, and
+/// pins it (`keep_alive: -1`). One-shot: staying loaded afterwards is the server's job
+/// (`OLLAMA_KEEP_ALIVE=-1`) plus every client sending `keep_alive: -1`. If the model is already
+/// loaded this adopts its current window size, because asking for a different `num_ctx` would make
+/// Ollama reload it.
+pub fn spawn_preload(base_url: String, model: String, preferred_ctx: usize) {
     if tokio::runtime::Handle::try_current().is_err() {
         return;
     }
     tokio::spawn(async move {
         let http = reqwest::Client::builder().timeout(std::time::Duration::from_secs(300)).build().unwrap_or_default();
-        let mut announced = false;
-        loop {
-            if let Some(note) = keep_warm_once(&http, &base_url, &model, preferred_ctx).await {
-                if !announced || note.starts_with("loaded") {
-                    eprintln!("[loki-debug] keep-warm: {note}");
-                    announced = true;
-                }
-            }
-            tokio::time::sleep(std::time::Duration::from_secs(240)).await;
+        match keep_warm_once(&http, &base_url, &model, preferred_ctx).await {
+            Some(note) => eprintln!("[loki-debug] preload: {note}"),
+            None => eprintln!("[loki-debug] preload: Ollama at {base_url} didn't answer (first request will load the model)"),
         }
     });
 }
@@ -73,7 +68,7 @@ struct ChatRequest<'a> {
     /// Keeps the model resident in memory between calls. Ollama's default unload-after-5min
     /// means every message after a short pause pays a ~45s cold-load penalty (measured against
     /// qwen3.6:35b-a3b on the workstation, 2026-08-06) — 30m keeps it warm for a normal work session.
-    keep_alive: &'a str,
+    keep_alive: i64,
     /// `None` lets the model use its own default (extended "thinking" reasoning enabled, for
     /// the main conversational path — that reasoning is the point there). `Some(false)` is
     /// used only by `chat_low_effort` (see below): measured against real vault content, a
@@ -122,7 +117,7 @@ impl OllamaClient {
     ) -> anyhow::Result<Message> {
         use futures_util::StreamExt;
         let url = format!("{}/api/chat", self.config.base_url());
-        let req = ChatRequest { model: &self.config.model, messages, tools, stream: true, keep_alive: "24h", think: None, options: request_options() };
+        let req = ChatRequest { model: &self.config.model, messages, tools, stream: true, keep_alive: -1, think: None, options: request_options() };
         let resp = self.http.post(&url).json(&req).send().await?;
         if !resp.status().is_success() {
             let status = resp.status();
@@ -162,7 +157,7 @@ impl OllamaClient {
 
     async fn chat_impl(&self, messages: &[Message], tools: &[ToolDef], think: Option<bool>) -> anyhow::Result<Message> {
         let url = format!("{}/api/chat", self.config.base_url());
-        let req = ChatRequest { model: &self.config.model, messages, tools, stream: false, keep_alive: "24h", think, options: request_options() };
+        let req = ChatRequest { model: &self.config.model, messages, tools, stream: false, keep_alive: -1, think, options: request_options() };
 
         let resp = self.http.post(&url).json(&req).send().await?;
         if !resp.status().is_success() {

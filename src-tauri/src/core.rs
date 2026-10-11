@@ -294,7 +294,7 @@ impl Core {
         let agent_cfg = config.agent.clone();
         crate::providers::ollama::set_num_ctx(config.context.num_ctx);
         if let crate::config::LlmBackend::Ollama { host, port, model } = &config.llm {
-            crate::providers::ollama::spawn_keep_warm(format!("http://{host}:{port}"), model.clone(), config.context.num_ctx);
+            crate::providers::ollama::spawn_preload(format!("http://{host}:{port}"), model.clone(), config.context.num_ctx);
         }
         let history_budget_tokens = ((config.context.num_ctx as f32) * config.context.history_fraction.clamp(0.1, 0.9)) as usize;
         let configured_label = engines::backend_label(&config.llm);
