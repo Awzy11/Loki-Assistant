@@ -12,6 +12,44 @@ pub fn set_num_ctx(n: usize) {
     NUM_CTX.store(n, std::sync::atomic::Ordering::Relaxed);
 }
 
+/// Keeps `model` resident on the Ollama host so nobody pays a cold start. Every few minutes it asks
+/// what is loaded and renews the keep-alive *at the window size currently loaded* — other clients
+/// request their own `num_ctx`, and re-asking with a different one would make Ollama reload the
+/// model. If the model isn't loaded at all it loads it at `preferred_ctx`.
+pub fn spawn_keep_warm(base_url: String, model: String, preferred_ctx: usize) {
+    if tokio::runtime::Handle::try_current().is_err() {
+        return;
+    }
+    tokio::spawn(async move {
+        let http = reqwest::Client::builder().timeout(std::time::Duration::from_secs(300)).build().unwrap_or_default();
+        let mut announced = false;
+        loop {
+            if let Some(note) = keep_warm_once(&http, &base_url, &model, preferred_ctx).await {
+                if !announced || note.starts_with("loaded") {
+                    eprintln!("[loki-debug] keep-warm: {note}");
+                    announced = true;
+                }
+            }
+            tokio::time::sleep(std::time::Duration::from_secs(240)).await;
+        }
+    });
+}
+
+async fn keep_warm_once(http: &reqwest::Client, base: &str, model: &str, preferred_ctx: usize) -> Option<String> {
+    let ps: serde_json::Value = http.get(format!("{base}/api/ps")).send().await.ok()?.json().await.ok()?;
+    let loaded_ctx = ps["models"]
+        .as_array()
+        .and_then(|a| a.iter().find(|m| m["name"] == model || m["model"] == model))
+        .and_then(|m| m["context_length"].as_u64());
+    let ctx = loaded_ctx.map(|c| c as usize).unwrap_or(preferred_ctx);
+    let mut body = serde_json::json!({ "model": model, "prompt": "", "stream": false, "keep_alive": -1 });
+    if ctx > 0 {
+        body["options"] = serde_json::json!({ "num_ctx": ctx });
+    }
+    let ok = http.post(format!("{base}/api/generate")).json(&body).send().await.ok()?.status().is_success();
+    ok.then(|| if loaded_ctx.is_some() { format!("{model} stays loaded (window {ctx})") } else { format!("loaded {model} (window {ctx})") })
+}
+
 #[derive(Debug, Serialize)]
 struct RequestOptions {
     num_ctx: usize,
@@ -84,7 +122,7 @@ impl OllamaClient {
     ) -> anyhow::Result<Message> {
         use futures_util::StreamExt;
         let url = format!("{}/api/chat", self.config.base_url());
-        let req = ChatRequest { model: &self.config.model, messages, tools, stream: true, keep_alive: "30m", think: None, options: request_options() };
+        let req = ChatRequest { model: &self.config.model, messages, tools, stream: true, keep_alive: "24h", think: None, options: request_options() };
         let resp = self.http.post(&url).json(&req).send().await?;
         if !resp.status().is_success() {
             let status = resp.status();
@@ -124,7 +162,7 @@ impl OllamaClient {
 
     async fn chat_impl(&self, messages: &[Message], tools: &[ToolDef], think: Option<bool>) -> anyhow::Result<Message> {
         let url = format!("{}/api/chat", self.config.base_url());
-        let req = ChatRequest { model: &self.config.model, messages, tools, stream: false, keep_alive: "30m", think, options: request_options() };
+        let req = ChatRequest { model: &self.config.model, messages, tools, stream: false, keep_alive: "24h", think, options: request_options() };
 
         let resp = self.http.post(&url).json(&req).send().await?;
         if !resp.status().is_success() {
