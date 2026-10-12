@@ -322,14 +322,14 @@ function App() {
   // 60-90s response (this model explores the vault more than Claude would before
   // answering) looks indistinguishable from a hang.
   useEffect(() => {
-    if (!sending) {
+    if (!sending && !remoteBusy) {
       setElapsedSec(0);
       return;
     }
     const start = Date.now();
     const id = setInterval(() => setElapsedSec(Math.floor((Date.now() - start) / 1000)), 1000);
     return () => clearInterval(id);
-  }, [sending]);
+  }, [sending, remoteBusy]);
 
   /** Folds one stream event into the live blocks. Returns the new blocks (immutably). */
   function applyEvent(blocks: Block[], ev: StreamEvent): Block[] {
@@ -707,7 +707,7 @@ function App() {
             {liveStatus && <div className="loki-turn-note">{liveStatus}</div>}
             {live && live.length > 0 && <BlockList blocks={live} onAnswer={answerPermission} />}
             <div className="loki-thinking">
-              <span className="loki-spinner" /> {sending ? `working… ${elapsedSec}s` : "working on another device…"}
+              <span className="loki-spinner" /> {sending ? `working… ${elapsedSec}s` : `working on another device… ${elapsedSec}s`}
               {!sending && (
                 <button type="button" className="loki-stop loki-stop-inline" onClick={stop} title="Stop this reply">
                   ■ Stop

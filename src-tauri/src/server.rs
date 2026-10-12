@@ -436,7 +436,10 @@ async fn v1_chat_stream(
             RUNNING_TURNS.lock().unwrap().remove(&session_id_done);
         })
     };
-    RUNNING_TURNS.lock().unwrap().insert(session_id.clone(), task.abort_handle());
+    // A resend must not orphan a still-running older turn (it could never be cancelled).
+    if let Some(old) = RUNNING_TURNS.lock().unwrap().insert(session_id.clone(), task.abort_handle()) {
+        old.abort();
+    }
 
     // The requester's stream ends with its own turn's terminal event; `sub` keeps it attached.
     let stream = futures_util::stream::unfold((rx, AbortOnDrop(if req_detach { None } else { Some(task.abort_handle()) }), sub, false), |(mut rx, guard, sub, finished)| async move {
