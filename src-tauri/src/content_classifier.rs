@@ -29,8 +29,8 @@ impl Category {
     pub fn label(&self) -> &'static str {
         match self {
             Category::Financial => "financial account/card number",
-            Category::Biometric => "biometric/health reading",
-            Category::Credential => "API key or credential",
+            Category::Biometric => "clinical health reading",
+            Category::Credential => "credential or API key",
             Category::GovernmentId => "government ID number (SSN-shaped)",
         }
     }

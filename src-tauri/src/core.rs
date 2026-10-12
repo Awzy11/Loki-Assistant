@@ -742,18 +742,15 @@ impl Core {
                 local_only = local_reason.is_some();
                 if let Some(why) = &local_reason {
                     eprintln!("[loki-debug] privacy gate held a message local: {why}");
-                    emit(
-                        sink,
-                        ChatEvent::Status {
-                            message: format!("Kept local: {why}. To send this to a cloud model anyway, resend it as /cloud <your message>."),
-                        },
-                    );
+                    let hint = if cloud_override { "" } else { " To send this to a cloud model anyway, resend it as /cloud <your message>." };
+                    emit(sink, ChatEvent::Status { message: format!("Kept local: {why}.{hint}") });
                 }
             }
             if local_only && engine == engines::CLAUDE_CODE {
                 return Err(SendMessageError::Other(anyhow::anyhow!(
-                    "this message was kept local because {}, so it can't go to Claude Code. Resend it as `/cloud <message>` to override, pick a local model (Ollama) from the engine menu, or switch back to Auto.",
-                    local_reason.as_deref().unwrap_or("it looks sensitive")
+                    "this message was kept local because {}, so it can't go to Claude Code. {}Pick a local model (Ollama) from the engine menu, or switch back to Auto.",
+                    local_reason.as_deref().unwrap_or("it looks sensitive"),
+                    if cloud_override { "" } else { "Resend it as `/cloud <message>` to override, or " }
                 )));
             }
             if !local_only && delegated {
@@ -883,9 +880,10 @@ impl Core {
                     .ok_or_else(|| SendMessageError::Other(anyhow::anyhow!("engine '{explicit}' isn't available")))?;
                 if local_only && provider.is_cloud() {
                     return Err(SendMessageError::Other(anyhow::anyhow!(
-                        "this message was kept local because {}, so it can't go to {}. Resend it as `/cloud <message>` to override, or pick a local model (Ollama) from the engine menu.",
+                        "this message was kept local because {}, so it can't go to {}. {}Pick a local model (Ollama) from the engine menu.",
                         local_reason.as_deref().unwrap_or("it looks sensitive"),
-                        explicit
+                        explicit,
+                        if cloud_override { "" } else { "Resend it as `/cloud <message>` to override, or " }
                     )));
                 }
                 chain.push(provider);
@@ -943,7 +941,7 @@ impl Core {
         let mut notes: Vec<String> = claude_skipped.into_iter().collect();
         if !force_local {
             if let Some(why) = &local_reason {
-                notes.push(format!("kept local because {why} (resend as /cloud <message> to send it to a cloud model)"));
+                notes.push(if cloud_override { format!("kept local because {why}") } else { format!("kept local because {why} (resend as /cloud <message> to send it to a cloud model)") });
             }
         }
         notes.extend(outcome.skipped);
