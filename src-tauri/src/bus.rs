@@ -64,6 +64,11 @@ impl Bus {
         (rx, SubGuard { bus: self.clone(), session: session.to_string(), id })
     }
 
+    /// How many clients are attached to `session` right now (0 = nobody is watching).
+    pub fn subscriber_count(&self, session: &str) -> usize {
+        self.subs.lock().unwrap().get(session).map(|l| l.len()).unwrap_or(0)
+    }
+
     /// Delivers `ev` to every client attached to `session`; returns how many received it.
     pub fn publish(&self, session: &str, ev: ChatEvent) -> usize {
         crate::event_log::record(session, &ev);

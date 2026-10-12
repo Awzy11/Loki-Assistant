@@ -304,6 +304,16 @@ pub fn router(core: Arc<Core>, static_dir: Option<PathBuf>) -> Router {
         .route("/api/v1/troubleshoot", post(v1_troubleshoot).layer(axum::extract::DefaultBodyLimit::max(40 * 1024 * 1024)))
         .route("/api/v1/troubleshoot/{id}", get(v1_troubleshoot_status))
         .route("/api/v1/fix", post(v1_fix))
+        .route("/api/v1/push/status", get(v1_push_status))
+        .route("/api/v1/push/subscribe", post(v1_push_subscribe))
+        .route("/api/v1/push/unsubscribe", post(v1_push_unsubscribe))
+        .route("/api/v1/push/test", post(v1_push_test))
+        .route("/api/v1/speech/status", get(v1_speech_status))
+        .route("/api/v1/stt", post(v1_stt).layer(axum::extract::DefaultBodyLimit::max(25 * 1024 * 1024)))
+        .route("/api/v1/tts", post(v1_tts))
+        .route("/api/v1/reports", get(v1_reports))
+        .route("/api/v1/reports/{id}", get(v1_report))
+        .route("/api/v1/reports/{id}/fix-record", post(v1_fix_record))
         .route("/api/v1/mcp", get(v1_mcp_status))
         .route("/api/v1/engines", get(engines_list).post(engines_set))
         .route("/api/v1/permissions/rules", get(rules_list).post(rules_add))
@@ -419,6 +429,20 @@ async fn v1_chat_stream(
                             let _ = core.audit_turn(&sid, n - 1, true).await;
                         }
                     });
+                }
+            }
+            // Nobody watching (the phone left the page, the app was closed)? Tell the phone.
+            if core.bus().subscriber_count(&session_id) == 0 && crate::push::configured() {
+                let payload = match &result {
+                    Ok(turn) if turn.via != "system" => {
+                        let body = if core.last_turn_private(&session_id) { "Loki replied (kept local, so the text isn't shown here).".to_string() } else { crate::push::preview(&turn.reply) };
+                        Some(serde_json::json!({ "title": "Loki replied", "body": body, "url": format!("/?session={session_id}"), "tag": session_id }))
+                    }
+                    Err(e) => Some(serde_json::json!({ "title": "Loki hit a problem", "body": e.to_string().chars().take(120).collect::<String>(), "url": format!("/?session={session_id}"), "tag": session_id })),
+                    _ => None,
+                };
+                if let Some(p) = payload {
+                    crate::push::send_in_background(p);
                 }
             }
             let terminal = match result {
@@ -646,6 +670,7 @@ struct TroubleshootRequest {
 /// client's UI snapshot; poll `GET /api/v1/troubleshoot/{id}`.
 async fn v1_troubleshoot(State(core): State<Arc<Core>>, Json(req): Json<TroubleshootRequest>) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
     let dir = core.build_troubleshoot_bundle(&req.session_id, &req.ui).await.map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    let _ = std::fs::write(dir.join("note.txt"), req.note.chars().take(2000).collect::<String>());
     let id = crate::troubleshoot::new_job(&dir);
     let (core, job, note) = (core.clone(), id.clone(), req.note.clone());
     tokio::spawn(async move {
@@ -714,6 +739,99 @@ async fn v1_fix(Json(req): Json<FixRequest>) -> Result<Json<serde_json::Value>, 
         }
     });
     Ok(Json(serde_json::json!({ "id": job })))
+}
+
+async fn v1_push_status() -> Json<serde_json::Value> {
+    Json(serde_json::json!({ "configured": crate::push::configured(), "key": crate::push::public_key(), "devices": crate::push::count() }))
+}
+
+#[derive(Deserialize)]
+struct PushSubscribeRequest {
+    endpoint: String,
+    keys: crate::push::Keys,
+    #[serde(default)]
+    client_id: String,
+}
+
+async fn v1_push_subscribe(Json(req): Json<PushSubscribeRequest>) -> Result<StatusCode, (StatusCode, String)> {
+    if !crate::push::configured() {
+        return Err((StatusCode::SERVICE_UNAVAILABLE, "push isn't set up on the server (run ops/loki-push-setup.sh)".into()));
+    }
+    if !req.endpoint.starts_with("https://") {
+        return Err((StatusCode::BAD_REQUEST, "bad push endpoint".into()));
+    }
+    crate::push::subscribe(crate::push::Subscription { endpoint: req.endpoint, keys: req.keys, client_id: req.client_id, created: 0 });
+    Ok(StatusCode::OK)
+}
+
+#[derive(Deserialize)]
+struct PushUnsubscribeRequest {
+    endpoint: String,
+}
+
+async fn v1_push_unsubscribe(Json(req): Json<PushUnsubscribeRequest>) -> StatusCode {
+    crate::push::unsubscribe(&req.endpoint);
+    StatusCode::OK
+}
+
+async fn v1_push_test() -> StatusCode {
+    crate::push::send_in_background(serde_json::json!({ "title": "Loki", "body": "Notifications are working on this device.", "url": "/", "tag": "loki-test" }));
+    StatusCode::OK
+}
+
+async fn v1_speech_status(State(core): State<Arc<Core>>) -> Json<serde_json::Value> {
+    Json(serde_json::json!({ "configured": crate::speech::configured(), "voice": core.speech_config().tts_voice }))
+}
+
+/// `POST /api/v1/stt` — the raw recording (webm/ogg/mp4/wav) in the body; answers `{ "text": … }`
+/// from the speech-to-text model on the GPU box. Dictation: the text goes into the input box, not straight
+/// into the conversation.
+async fn v1_stt(State(core): State<Arc<Core>>, headers: axum::http::HeaderMap, body: axum::body::Bytes) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    if body.is_empty() {
+        return Err((StatusCode::BAD_REQUEST, "empty recording".into()));
+    }
+    let ct = headers.get(axum::http::header::CONTENT_TYPE).and_then(|v| v.to_str().ok()).unwrap_or("audio/webm").to_string();
+    match crate::speech::transcribe(core.speech_config(), body.to_vec(), &ct).await {
+        Ok(text) => Ok(Json(serde_json::json!({ "text": text }))),
+        Err(e) if e.contains("isn't set up") => Err((StatusCode::SERVICE_UNAVAILABLE, e)),
+        Err(e) => Err((StatusCode::BAD_GATEWAY, e)),
+    }
+}
+
+#[derive(Deserialize)]
+struct TtsRequest {
+    text: String,
+    #[serde(default)]
+    voice: Option<String>,
+}
+
+/// `POST /api/v1/tts` — `{ text, voice? }` → audio bytes (Kokoro on the GPU box) to play on the client.
+async fn v1_tts(State(core): State<Arc<Core>>, Json(req): Json<TtsRequest>) -> Result<axum::response::Response, (StatusCode, String)> {
+    match crate::speech::synthesize(core.speech_config(), &req.text, req.voice.as_deref()).await {
+        Ok((bytes, ct)) => Ok(([(axum::http::header::CONTENT_TYPE, ct)], bytes).into_response()),
+        Err(e) if e.contains("isn't set up") => Err((StatusCode::SERVICE_UNAVAILABLE, e)),
+        Err(e) => Err((StatusCode::BAD_GATEWAY, e)),
+    }
+}
+
+async fn v1_reports() -> Json<serde_json::Value> {
+    Json(serde_json::json!({ "reports": crate::troubleshoot::list_reports(60) }))
+}
+
+async fn v1_report(axum::extract::Path(id): axum::extract::Path<String>) -> Result<Json<serde_json::Value>, StatusCode> {
+    crate::troubleshoot::report_detail(&id).map(Json).ok_or(StatusCode::NOT_FOUND)
+}
+
+#[derive(Deserialize)]
+struct FixRecordRequest {
+    action: String,
+    outcome: serde_json::Value,
+}
+
+/// `POST /api/v1/reports/{id}/fix-record` — the laptop's `loki-cli` reports what a Fix did, so the
+/// outcome shows up in the past-reports list on every device.
+async fn v1_fix_record(axum::extract::Path(id): axum::extract::Path<String>, Json(req): Json<FixRecordRequest>) -> Result<StatusCode, (StatusCode, String)> {
+    crate::troubleshoot::record_fix(&id, &req.action, req.outcome).map(|_| StatusCode::OK).map_err(|e| (StatusCode::BAD_REQUEST, e))
 }
 
 async fn v1_troubleshoot_status(axum::extract::Path(id): axum::extract::Path<String>) -> Result<Json<crate::troubleshoot::Job>, StatusCode> {

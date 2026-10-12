@@ -186,8 +186,11 @@ fn git(dir: &std::path::Path, args: &[&str]) -> anyhow::Result<String> {
     Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
 }
 
+static LAST_OUTCOME: std::sync::Mutex<Option<Value>> = std::sync::Mutex::new(None);
+
 fn say(v: Value) -> anyhow::Result<i32> {
     let ok = v["status"] == "done";
+    *LAST_OUTCOME.lock().unwrap() = Some(v.clone());
     println!("{v}");
     Ok(if ok { 0 } else { 1 })
 }
@@ -425,9 +428,30 @@ async fn main() {
                 let ctx = Ctx::new(false)?;
                 print_json(ctx.post("/api/v1/chat/cancel").json(&json!({ "session_id": a(1) }))).await
             }
-            "fix" if args.len() >= 2 => fix(&a(1), &a(2)).await,
-            "fix-apply" if args.len() >= 2 => fix_apply(&a(1)).await,
-            "fix-discard" if args.len() >= 2 => fix_discard(&a(1)).await,
+            "fix" | "fix-apply" | "fix-discard" if args.len() >= 2 => {
+                let action = match a(0).as_str() {
+                    "fix" => "fix",
+                    "fix-apply" => "apply",
+                    _ => "discard",
+                };
+                let code = match action {
+                    "fix" => fix(&a(1), &a(2)).await,
+                    "apply" => fix_apply(&a(1)).await,
+                    _ => fix_discard(&a(1)).await,
+                }?;
+                // Tell the server what happened so the report's history is visible on every device.
+                if let (Some(outcome), Ok(ctx)) = (LAST_OUTCOME.lock().unwrap().clone(), Ctx::new(false)) {
+                    let _ = ctx.post(&format!("/api/v1/reports/{}/fix-record", a(1))).json(&json!({ "action": action, "outcome": outcome })).send().await;
+                }
+                Ok(code)
+            }
+            "reports" => {
+                let ctx = Ctx::new(false)?;
+                match args.get(1) {
+                    Some(id) => print_json(ctx.get(&format!("/api/v1/reports/{id}"))).await,
+                    None => print_json(ctx.get("/api/v1/reports")).await,
+                }
+            }
             "commands" => print_json(Ctx::new(false)?.get("/api/v1/commands")).await,
             "lessons" => print_json(Ctx::new(false)?.get("/api/v1/lessons")).await,
             "lesson" if args.len() >= 3 => {

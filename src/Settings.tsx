@@ -284,6 +284,8 @@ function PermissionRulesSettings() {
   );
 }
 
+import NotificationSettings from "./Notifications";
+
 export default function Settings() {
   return (
     <div className="loki-settings">
@@ -293,6 +295,7 @@ export default function Settings() {
         it's not selectable as a chat/embedding backend, that stays BYOK via the sections below.
       </p>
       <ApiTokenSettings />
+      <NotificationSettings />
       <BackendForm section="llm" label="Chat model" />
       <BackendForm section="embedding" label="Embedding model" />
       <ClaudeConfigForm />

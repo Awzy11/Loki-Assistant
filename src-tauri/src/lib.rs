@@ -25,10 +25,12 @@ pub mod obsidian;
 pub mod permission_rules;
 pub mod permissions;
 pub mod providers;
+pub mod push;
 pub mod router;
 pub mod secrets;
 pub mod server;
 pub mod skills;
+pub mod speech;
 pub mod tool_policy;
 pub mod session_store;
 

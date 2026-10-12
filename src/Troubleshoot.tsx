@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Markdown } from "./Blocks";
-import { parseFixOutcome, startFix, startTroubleshoot, troubleshootStatus, type FixOutcome, type TroubleshootJob } from "./transport";
+import FixPanel from "./FixPanel";
+import { startTroubleshoot, troubleshootStatus } from "./transport";
 
 // Remember recent console errors so Claude can see them.
 const recentErrors: string[] = [];
@@ -47,40 +48,8 @@ export default function Troubleshoot({ onClose }: { onClose: () => void }) {
   const [phase, setPhase] = useState<"idle" | "capturing" | "waiting" | "done" | "error">("idle");
   const [result, setResult] = useState("");
   const [reportId, setReportId] = useState("");
-  const [fixNote, setFixNote] = useState("");
-  const [fixPhase, setFixPhase] = useState<"idle" | "working" | "review" | "applying" | "applied" | "discarded" | "error">("idle");
-  const [fix, setFix] = useState<FixOutcome | null>(null);
   const alive = useRef(true);
   useEffect(() => () => void (alive.current = false), []);
-
-  async function waitJob(id: string, maxMinutes: number): Promise<TroubleshootJob | null> {
-    for (let i = 0; i < maxMinutes * 20 && alive.current; i++) {
-      await new Promise((r) => setTimeout(r, 3000));
-      try {
-        const job = await troubleshootStatus(id);
-        if (job.status !== "running") return job;
-      } catch {
-        // a dropped connection (phone sleeping) just retries
-      }
-    }
-    return null;
-  }
-
-  async function runFix(action: "fix" | "apply" | "discard") {
-    setFixPhase(action === "fix" ? "working" : action === "apply" ? "applying" : "working");
-    try {
-      const jobId = await startFix(reportId, action, fixNote);
-      const job = await waitJob(jobId, action === "apply" ? 20 : 40);
-      if (!job) return;
-      const out = parseFixOutcome(job);
-      setFix(out);
-      if (out.status !== "done") setFixPhase("error");
-      else setFixPhase(action === "fix" ? "review" : action === "apply" ? "applied" : "discarded");
-    } catch (e) {
-      setFix({ status: "error", result: String(e instanceof Error ? e.message : e) });
-      setFixPhase("error");
-    }
-  }
 
   async function go() {
     setPhase("capturing");
@@ -142,69 +111,7 @@ export default function Troubleshoot({ onClose }: { onClose: () => void }) {
             <button type="button" onClick={() => navigator.clipboard?.writeText(result)}>
               Copy
             </button>
-            {phase === "done" && reportId && (
-              <div className="loki-fix">
-                <h3>Fix these issues</h3>
-                {fixPhase === "idle" && (
-                  <>
-                    <p className="loki-lessons-hint">
-                      Claude edits an isolated copy of Loki's code on your laptop and checks that it builds. Nothing goes live until you press Apply.
-                    </p>
-                    <textarea rows={2} value={fixNote} onChange={(e) => setFixNote(e.currentTarget.value)} placeholder="Optional: which findings to fix, or anything to leave alone" />
-                    <button type="button" className="loki-primary" onClick={() => runFix("fix")}>
-                      Fix with Claude
-                    </button>
-                  </>
-                )}
-                {fixPhase === "working" && (
-                  <div className="loki-thinking">
-                    <span className="loki-spinner" /> Claude is making the changes on your laptop… (a few minutes)
-                  </div>
-                )}
-                {fixPhase === "applying" && (
-                  <div className="loki-thinking">
-                    <span className="loki-spinner" /> Applying and deploying… (a server change takes about 3 minutes and restarts Loki)
-                  </div>
-                )}
-                {fixPhase === "review" && fix && (
-                  <>
-                    <Markdown text={fix.result} />
-                    {fix.nothing_changed ? (
-                      <p className="loki-lessons-hint">Claude didn't change any files.</p>
-                    ) : (
-                      <>
-                        {fix.diffstat && <pre className="loki-diffstat">{fix.diffstat}</pre>}
-                        <ul className="loki-fix-impact">
-                          {fix.backend && <li>Server change — applying rebuilds Loki on loki-host and restarts it (~3 min).</li>}
-                          {fix.frontend && <li>Web app change — takes effect after you reload.</li>}
-                          {fix.sidebar && fix.sidebar.length > 0 && <li>Sidebar change — your laptop's sidebar reloads.</li>}
-                        </ul>
-                      </>
-                    )}
-                    <div className="loki-fix-actions">
-                      {!fix.nothing_changed && (
-                        <button type="button" className="loki-primary" onClick={() => runFix("apply")}>
-                          Apply &amp; deploy
-                        </button>
-                      )}
-                      <button type="button" onClick={() => runFix("discard")}>
-                        Discard
-                      </button>
-                    </div>
-                  </>
-                )}
-                {fixPhase === "applied" && fix && <div className="loki-fix-done">✅ {fix.result}</div>}
-                {fixPhase === "discarded" && <div className="loki-fix-done">Discarded — nothing was changed.</div>}
-                {fixPhase === "error" && fix && (
-                  <>
-                    <div className="loki-error">{fix.result}</div>
-                    <button type="button" onClick={() => setFixPhase("idle")}>
-                      Try again
-                    </button>
-                  </>
-                )}
-              </div>
-            )}
+            {phase === "done" && reportId && <FixPanel reportId={reportId} />}
           </>
         )}
       </div>

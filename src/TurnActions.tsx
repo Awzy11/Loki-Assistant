@@ -1,6 +1,6 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Markdown } from "./Blocks";
-import { auditTurn, rateTurn, type EngineList, type Turn } from "./transport";
+import { auditTurn, rateTurn, synthesizeSpeech, type EngineList, type Turn } from "./transport";
 
 /** Copy / thumbs / redo / audit row under an assistant message, plus the audit result panel. */
 export default function TurnActions({
@@ -24,6 +24,38 @@ export default function TurnActions({
   const [auditing, setAuditing] = useState(false);
   const [auditError, setAuditError] = useState<string | null>(null);
   const [open, setOpen] = useState(false);
+  const [speech, setSpeech] = useState<"idle" | "loading" | "playing">("idle");
+  const audio = useRef<HTMLAudioElement | null>(null);
+  const speechRun = useRef(0);
+
+  /** Read the reply aloud (Kokoro on the GPU box). Press again to stop. */
+  async function toggleSpeech() {
+    const run = ++speechRun.current;
+    if (speech !== "idle") {
+      audio.current?.pause();
+      setSpeech("idle");
+      return;
+    }
+    setSpeech("loading");
+    setAuditError(null);
+    try {
+      const blob = await synthesizeSpeech(turn.content);
+      if (run !== speechRun.current) return; // stopped while it was being generated
+      const url = URL.createObjectURL(blob);
+      const a = new Audio(url);
+      audio.current = a;
+      a.onended = () => {
+        setSpeech("idle");
+        URL.revokeObjectURL(url);
+      };
+      a.onerror = () => setSpeech("idle");
+      await a.play();
+      setSpeech("playing");
+    } catch (e) {
+      setSpeech("idle");
+      setAuditError(String(e instanceof Error ? e.message : e));
+    }
+  }
 
   async function copy() {
     try {
@@ -68,6 +100,9 @@ export default function TurnActions({
       <div className="loki-actions">
         <button type="button" onClick={copy} title="Copy response" aria-label="Copy response">
           {copied ? "✓" : "⧉"}
+        </button>
+        <button type="button" className={speech !== "idle" ? "loki-act-on" : ""} onClick={toggleSpeech} title={speech === "idle" ? "Read this aloud" : "Stop reading"} aria-label="Read aloud">
+          {speech === "loading" ? "…" : speech === "playing" ? "■" : "🔊"}
         </button>
         <button type="button" className={turn.feedback === "up" ? "loki-act-on" : ""} onClick={() => rate("up")} title="Good response" aria-label="Good response">
           👍

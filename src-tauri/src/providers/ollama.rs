@@ -6,6 +6,20 @@ use serde::{Deserialize, Serialize};
 
 /// Context window (tokens) sent with every chat request, set once at startup from `[context]
 /// num_ctx`. Every Loki call uses the same value, so Ollama never reloads the model to change it.
+/// Whether the main chat path lets the model reason before answering (`[agent] local_reasoning`).
+/// Off by default: with a 35B reasoning model, agent turns spent minutes per tool round thinking
+/// (re-deriving the date, second-guessing file names). Hard problems go through the sequential-
+/// thinking MCP tool instead, which keeps reasoning visible and bounded.
+static REASONING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn set_reasoning(on: bool) {
+    REASONING.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
+fn chat_think() -> Option<bool> {
+    if REASONING.load(std::sync::atomic::Ordering::Relaxed) { None } else { Some(false) }
+}
+
 static NUM_CTX: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
 pub fn set_num_ctx(n: usize) {
@@ -117,7 +131,7 @@ impl OllamaClient {
     ) -> anyhow::Result<Message> {
         use futures_util::StreamExt;
         let url = format!("{}/api/chat", self.config.base_url());
-        let req = ChatRequest { model: &self.config.model, messages, tools, stream: true, keep_alive: -1, think: None, options: request_options() };
+        let req = ChatRequest { model: &self.config.model, messages, tools, stream: true, keep_alive: -1, think: chat_think(), options: request_options() };
         let resp = self.http.post(&url).json(&req).send().await?;
         if !resp.status().is_success() {
             let status = resp.status();

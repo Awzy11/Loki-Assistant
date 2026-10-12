@@ -140,6 +140,7 @@ pub struct Core {
     claude_cfg: crate::config::ClaudeConfig,
     agy_cfg: crate::config::AgyConfig,
     agent_cfg: crate::config::AgentConfig,
+    speech_cfg: crate::speech::SpeechConfig,
     /// Tokens of conversation history sent verbatim to the local model (see `context_window`).
     history_budget_tokens: usize,
     /// CLI sessions used as cache vehicles by the inference provider (see `providers::claude_cli`).
@@ -292,7 +293,9 @@ impl Core {
         let claude_cfg = config.claude.clone();
         let agy_cfg = config.agy.clone();
         let agent_cfg = config.agent.clone();
+        let speech_cfg = config.speech.clone();
         crate::providers::ollama::set_num_ctx(config.context.num_ctx);
+        crate::providers::ollama::set_reasoning(config.agent.local_reasoning);
         if let crate::config::LlmBackend::Ollama { host, port, model } = &config.llm {
             crate::providers::ollama::spawn_preload(format!("http://{host}:{port}"), model.clone(), config.context.num_ctx);
         }
@@ -329,6 +332,7 @@ impl Core {
             claude_cfg,
             agy_cfg,
             agent_cfg,
+            speech_cfg,
             history_budget_tokens,
             claude_sessions: Arc::new(Default::default()),
             configured_label,
@@ -621,6 +625,17 @@ impl Core {
     ) -> Result<SentTurn, SendMessageError> {
         let sink = sink.as_ref();
         self.ensure_session_seeded(session_id).await;
+        // `/cloud <message>`: the owner explicitly sends this one message past the privacy gate (credentials
+        // and ID numbers still never leave the machine).
+        let (message, cloud_override) = match message.trim_start().strip_prefix("/cloud") {
+            Some(rest) if rest.is_empty() || rest.starts_with(char::is_whitespace) => {
+                if rest.trim().is_empty() {
+                    return Err(SendMessageError::Other(anyhow::anyhow!("type your message after /cloud, e.g. `/cloud summarize my workout`")));
+                }
+                (rest.trim().to_string(), true)
+            }
+            _ => (message, false),
+        };
         if allow_routines && message.trim().eq_ignore_ascii_case("/compact") {
             let reply = match self.compact_session(session_id).await {
                 Ok(text) => text,
@@ -683,6 +698,8 @@ impl Core {
         // Set when this turn must not reach a cloud model: the `/exit` override, or the
         // pre-turn classifier flagging the message. Restricts the fallback chain below.
         let mut local_only = force_local;
+        // Why this turn stays local (shown to the owner whenever the privacy gate holds a message back).
+        let mut local_reason: Option<String> = None;
         // Why Claude was skipped, if it was — becomes `SentTurn::note`.
         let mut claude_skipped: Option<String> = None;
         // Which engine this conversation uses (the picker); `auto` = normal routing.
@@ -716,11 +733,27 @@ impl Core {
             // `content_classifier::should_stay_local`'s doc comment for why that has to be
             // the case for the check to mean anything.
             if !force_local {
-                local_only = content_classifier::should_stay_local(self.llm.as_ref(), &message).await;
+                local_reason = if cloud_override {
+                    content_classifier::hard_category(&message)
+                        .map(|c| format!("it contains a {} (never sent to a cloud model, not even with /cloud)", c.label()))
+                } else {
+                    content_classifier::assess(self.llm.as_ref(), &message).await
+                };
+                local_only = local_reason.is_some();
+                if let Some(why) = &local_reason {
+                    eprintln!("[loki-debug] privacy gate held a message local: {why}");
+                    emit(
+                        sink,
+                        ChatEvent::Status {
+                            message: format!("Kept local: {why}. To send this to a cloud model anyway, resend it as /cloud <your message>."),
+                        },
+                    );
+                }
             }
             if local_only && engine == engines::CLAUDE_CODE {
                 return Err(SendMessageError::Other(anyhow::anyhow!(
-                    "this message looks sensitive, so it can't go to Claude Code. Pick a local model (Ollama) from the engine menu, or switch back to Auto."
+                    "this message was kept local because {}, so it can't go to Claude Code. Resend it as `/cloud <message>` to override, pick a local model (Ollama) from the engine menu, or switch back to Auto.",
+                    local_reason.as_deref().unwrap_or("it looks sensitive")
                 )));
             }
             if !local_only && delegated {
@@ -850,7 +883,8 @@ impl Core {
                     .ok_or_else(|| SendMessageError::Other(anyhow::anyhow!("engine '{explicit}' isn't available")))?;
                 if local_only && provider.is_cloud() {
                     return Err(SendMessageError::Other(anyhow::anyhow!(
-                        "this message looks sensitive, so it can't go to {}. Pick a local model (Ollama) from the engine menu, or switch back to Auto.",
+                        "this message was kept local because {}, so it can't go to {}. Resend it as `/cloud <message>` to override, or pick a local model (Ollama) from the engine menu.",
+                        local_reason.as_deref().unwrap_or("it looks sensitive"),
                         explicit
                     )));
                 }
@@ -907,6 +941,11 @@ impl Core {
         self.log_conversation_turn(session_id, &message, &reply);
 
         let mut notes: Vec<String> = claude_skipped.into_iter().collect();
+        if !force_local {
+            if let Some(why) = &local_reason {
+                notes.push(format!("kept local because {why} (resend as /cloud <message> to send it to a cloud model)"));
+            }
+        }
         notes.extend(outcome.skipped);
         let note = (!notes.is_empty()).then(|| format!("{} — answered by {}.", notes.join("; "), outcome.provider));
         Ok(SentTurn { reply, via: outcome.provider, note })
@@ -1356,6 +1395,20 @@ impl Core {
     /// Whether `session_id` currently has the `/exit` local-only override active — see
     /// `ROUTINE_EXIT_COMMAND`'s doc comment. Surfaced alongside `is_in_routine_mode` so the
     /// frontend can distinguish "never talked to Claude yet" from "deliberately forced local."
+    /// Whether the conversation's newest exchange stayed local for privacy (its text must never be
+    /// put in a push notification, which travels through Google's push service).
+    pub fn last_turn_private(&self, session_id: &str) -> bool {
+        let guard = self.sessions.lock().unwrap();
+        guard.get(session_id).map(|s| {
+            let n = router::convo_len(&s.history);
+            n > 0 && (s.private_turns.contains(&(n - 1)) || s.force_local)
+        }).unwrap_or(false)
+    }
+
+    pub fn speech_config(&self) -> &crate::speech::SpeechConfig {
+        &self.speech_cfg
+    }
+
     pub fn is_busy(&self, session_id: &str) -> bool {
         self.sessions.lock().unwrap().get(session_id).map(|s| s.busy).unwrap_or(false)
     }

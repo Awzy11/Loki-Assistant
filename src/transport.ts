@@ -668,3 +668,86 @@ export function parseFixOutcome(job: TroubleshootJob): FixOutcome {
     return { status: "error", result: job.result || "No answer from the laptop." };
   }
 }
+
+
+// ---- speech (STT/TTS through the GPU box's worker) ----
+
+export async function getSpeechStatus(): Promise<{ configured: boolean; voice: string }> {
+  try {
+    const res = await fetch("/api/v1/speech/status", { headers: authHeaderIfPresent() });
+    return res.ok ? res.json() : { configured: false, voice: "" };
+  } catch {
+    return { configured: false, voice: "" };
+  }
+}
+
+/** Sends a recording to the speech-to-text model on the GPU box; resolves to the transcript. */
+export async function transcribeAudio(blob: Blob): Promise<string> {
+  const res = await fetch("/api/v1/stt", {
+    method: "POST",
+    headers: { "Content-Type": blob.type || "audio/webm", ...authHeaderIfPresent() },
+    body: blob,
+  });
+  if (!res.ok) throw new Error(await res.text());
+  return (await res.json()).text as string;
+}
+
+/** Asks the text-to-speech model on the GPU box to read `text`; resolves to the audio. */
+export async function synthesizeSpeech(text: string): Promise<Blob> {
+  const res = await fetch("/api/v1/tts", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...authHeaderIfPresent() },
+    body: JSON.stringify({ text }),
+  });
+  if (!res.ok) throw new Error(await res.text());
+  return res.blob();
+}
+
+// ---- past troubleshoot reports ----
+
+export type FixState = "staged" | "applied" | "discarded" | "error";
+export type ReportSummary = {
+  id: string;
+  created: number;
+  status: "done" | "error" | "running";
+  client: string;
+  note: string;
+  summary: string;
+  fix: { state: FixState; at: number } | null;
+};
+export type ReportDetail = Omit<ReportSummary, "fix"> & {
+  result: string;
+  fix: { state: FixState; at: number; outcome?: FixOutcome; last?: FixOutcome } | null;
+};
+
+export async function listReports(): Promise<ReportSummary[]> {
+  const res = await fetch("/api/v1/reports", { headers: authHeaderIfPresent() });
+  if (!res.ok) throw new Error(await res.text());
+  return (await res.json()).reports;
+}
+
+export async function getReport(id: string): Promise<ReportDetail> {
+  const res = await fetch(`/api/v1/reports/${encodeURIComponent(id)}`, { headers: authHeaderIfPresent() });
+  if (!res.ok) throw new Error(await res.text());
+  return res.json();
+}
+
+// ---- push notifications ----
+
+export async function getPushStatus(): Promise<{ configured: boolean; key: string | null; devices: number }> {
+  const res = await fetch("/api/v1/push/status", { headers: authHeaderIfPresent() });
+  if (!res.ok) throw new Error(await res.text());
+  return res.json();
+}
+
+export async function sendPushSubscription(sub: PushSubscriptionJSON): Promise<void> {
+  await postJson("/api/v1/push/subscribe", { endpoint: sub.endpoint, keys: sub.keys, client_id: getClientId() });
+}
+
+export async function removePushSubscription(endpoint: string): Promise<void> {
+  await postJson("/api/v1/push/unsubscribe", { endpoint });
+}
+
+export async function sendTestPush(): Promise<void> {
+  await postJson("/api/v1/push/test", {});
+}

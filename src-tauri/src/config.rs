@@ -303,6 +303,10 @@ pub struct AgentConfig {
     /// Rounds for a named routine (`/eod`, `/bod`, … — many reads, then the writes).
     #[serde(default = "default_routine_tool_rounds")]
     pub routine_tool_rounds: usize,
+    /// Let the local model reason (think) before answering. Off by default — see
+    /// `providers::ollama::set_reasoning`.
+    #[serde(default)]
+    pub local_reasoning: bool,
 }
 
 fn default_max_tool_rounds() -> usize {
@@ -315,7 +319,7 @@ fn default_routine_tool_rounds() -> usize {
 
 impl Default for AgentConfig {
     fn default() -> Self {
-        Self { max_tool_rounds: default_max_tool_rounds(), routine_tool_rounds: default_routine_tool_rounds() }
+        Self { max_tool_rounds: default_max_tool_rounds(), routine_tool_rounds: default_routine_tool_rounds(), local_reasoning: false }
     }
 }
 
@@ -352,6 +356,8 @@ pub struct Config {
     pub agy: AgyConfig,
     #[serde(default)]
     pub agent: AgentConfig,
+    #[serde(default)]
+    pub speech: crate::speech::SpeechConfig,
 }
 
 impl Config {

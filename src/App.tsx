@@ -34,6 +34,8 @@ import {
 } from "./transport";
 import Settings from "./Settings";
 import Lessons from "./Lessons";
+import Mic from "./Mic";
+import Reports from "./Reports";
 import Troubleshoot from "./Troubleshoot";
 import TurnActions from "./TurnActions";
 import Login from "./Login";
@@ -87,13 +89,17 @@ class DroppedStream extends Error {
   }
 }
 
+function isTouchDevice(): boolean {
+  return typeof window !== "undefined" && window.matchMedia("(pointer: coarse)").matches;
+}
+
 function isNarrowScreen(): boolean {
   return typeof window !== "undefined" && window.matchMedia("(max-width: 700px)").matches;
 }
 
 function App() {
   const [loggedIn, setLoggedIn] = useState(() => !!getStoredApiToken());
-  const [view, setView] = useState<"chat" | "settings" | "lessons">("chat");
+  const [view, setView] = useState<"chat" | "settings" | "lessons" | "reports">("chat");
   const [showTroubleshoot, setShowTroubleshoot] = useState(false);
   const [commands, setCommands] = useState<SlashCommand[]>([]);
   const [slashIndex, setSlashIndex] = useState(0);
@@ -193,6 +199,20 @@ function App() {
     refreshSessions();
     refreshEngines();
     listCommands().then(setCommands).catch(() => {});
+    // A tapped notification opens /?session=<id>: jump straight to that conversation.
+    try {
+      const target = new URLSearchParams(window.location.search).get("session");
+      if (target) {
+        window.history.replaceState({}, "", window.location.pathname);
+        if (target !== getCurrentSessionId()) {
+          switchSession(target);
+          setCurrentId(target);
+          reloadHistory();
+        }
+      }
+    } catch {
+      // not a browser context
+    }
     canCaptureScreen().then(setScreenCaptureAvailable);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -623,6 +643,9 @@ function App() {
             <button type="button" className={view === "lessons" ? "loki-nav-active" : ""} onClick={() => setView("lessons")}>
               Lessons
             </button>
+            <button type="button" className={view === "reports" ? "loki-nav-active" : ""} onClick={() => setView("reports")}>
+              Reports
+            </button>
             <button type="button" onClick={() => setShowTroubleshoot(true)} title="Have Claude look at this chat, its logs and this screen">
               Troubleshoot
             </button>
@@ -635,7 +658,9 @@ function App() {
       </header>
 
       {showTroubleshoot && <Troubleshoot onClose={() => setShowTroubleshoot(false)} />}
-      {view === "lessons" ? (
+      {view === "reports" ? (
+        <Reports />
+      ) : view === "lessons" ? (
         <Lessons />
       ) : view === "settings" ? (
         <Settings />
@@ -796,6 +821,14 @@ function App() {
             {capturing ? "Capturing…" : "📷"}
           </button>
         )}
+        <Mic
+          disabled={sending || remoteBusy}
+          onError={(m) => setError(m)}
+          onText={(t) => {
+            setInput((cur) => (cur.trim() ? `${cur.trimEnd()} ${t}` : t));
+            textareaRef.current?.focus();
+          }}
+        />
         <textarea
           ref={textareaRef}
           autoFocus
@@ -829,15 +862,19 @@ function App() {
             }
             // Enter sends; Shift+Enter inserts a newline (the browser does that on its own —
             // only intercept the plain-Enter case, don't preventDefault the shifted one).
-            if (e.key === "Enter" && !e.shiftKey) {
+            // On a phone (coarse pointer) Enter is a newline and the Send button is the only way to
+            // send; there's no Shift key to lean on.
+            if (e.key === "Enter" && !e.shiftKey && !isTouchDevice()) {
               e.preventDefault();
               send();
             }
           }}
           placeholder={
             forceLocal
-              ? "Local-only — type /exit to go back to Claude, or /clear for a new conversation... (Shift+Enter for a new line)"
-              : "Message Loki, or type /exit to force local-only, /clear to start over... (Shift+Enter for a new line)"
+              ? `Local-only — type /exit to go back to Claude, or /clear for a new conversation...${isTouchDevice() ? "" : " (Shift+Enter for a new line)"}`
+              : isTouchDevice()
+                ? "Message Loki… (type / for commands)"
+                : "Message Loki, or type /exit to force local-only, /clear to start over... (Shift+Enter for a new line)"
           }
           disabled={sending || remoteBusy}
         />

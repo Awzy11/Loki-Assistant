@@ -829,3 +829,21 @@ html, body { max-width: 100%; overflow-x: hidden; }
 .loki-fix-impact { margin: 0; padding-left: 1.1rem; font-size: 0.8rem; color: #c9b36b; }
 .loki-fix-actions { display: flex; gap: 0.5rem; flex-wrap: wrap; }
 .loki-fix-done { font-size: 0.85rem; }
+
+/* ---- voice input, reports, notifications ---- */
+.loki-mic { flex: none; min-width: 2.6rem; }
+.loki-mic-on { background: #5a2830 !important; color: #fff !important; border-color: #a03a46 !important; animation: loki-pulse 1.4s ease-in-out infinite; }
+@keyframes loki-pulse { 50% { opacity: 0.7; } }
+.loki-reports { padding: 1rem; overflow-y: auto; flex: 1; max-width: 46rem; display: flex; flex-direction: column; gap: 0.5rem; }
+.loki-reports h2 { margin: 0.4rem 0 0; font-size: 1.1rem; }
+.loki-report-card { text-align: left; display: flex; flex-direction: column; gap: 0.25rem; background: #17181f; border: 1px solid #2b2d38; border-radius: 10px; padding: 0.6rem 0.75rem; color: #d8d8e0; cursor: pointer; }
+.loki-report-card:hover { border-color: #4a6fd6; }
+.loki-report-top { display: flex; gap: 0.5rem; flex-wrap: wrap; align-items: center; font-size: 0.75rem; color: #8a8a96; }
+.loki-report-client { background: #232532; border-radius: 4px; padding: 0 0.35rem; }
+.loki-report-fix { border-radius: 4px; padding: 0 0.4rem; background: #2b2d38; color: #c7c7d0; }
+.loki-report-fix-staged { background: #5a4a20; color: #f0dca0; }
+.loki-report-fix-applied { background: #1f4a2c; color: #b6efc6; }
+.loki-report-fix-error { background: #5a2830; color: #f3b9c0; }
+.loki-report-summary { font-size: 0.88rem; }
+.loki-report-note { font-size: 0.78rem; color: #8a8a96; font-style: italic; }
+.loki-settings-section { margin-bottom: 1.2rem; }
