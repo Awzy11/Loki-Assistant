@@ -109,6 +109,7 @@ pub fn send_in_background(payload: serde_json::Value) {
     if subs.is_empty() {
         return;
     }
+    eprintln!("[loki-debug] push: sending '{}' to {} device(s)", payload["title"].as_str().unwrap_or(""), subs.len());
     tokio::task::spawn_blocking(move || {
         let (Some(py), Some(helper), Some(conf)) = (python(), helper(), conf_dir()) else { return };
         let req = serde_json::json!({

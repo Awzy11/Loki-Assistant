@@ -307,6 +307,13 @@ pub struct AgentConfig {
     /// `providers::ollama::set_reasoning`.
     #[serde(default)]
     pub local_reasoning: bool,
+    /// How long an approval prompt waits for an answer before being denied.
+    #[serde(default = "default_approval_timeout")]
+    pub approval_timeout_secs: u64,
+}
+
+fn default_approval_timeout() -> u64 {
+    3600
 }
 
 fn default_max_tool_rounds() -> usize {
@@ -319,7 +326,7 @@ fn default_routine_tool_rounds() -> usize {
 
 impl Default for AgentConfig {
     fn default() -> Self {
-        Self { max_tool_rounds: default_max_tool_rounds(), routine_tool_rounds: default_routine_tool_rounds(), local_reasoning: false }
+        Self { max_tool_rounds: default_max_tool_rounds(), routine_tool_rounds: default_routine_tool_rounds(), local_reasoning: false, approval_timeout_secs: default_approval_timeout() }
     }
 }
 

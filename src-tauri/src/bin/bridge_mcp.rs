@@ -92,8 +92,9 @@ impl Bridge {
             .http
             .post(format!("{}{path}", self.url))
             .bearer_auth(&self.token)
-            // Approvals wait on a human; the server enforces its own (shorter) timeouts.
-            .timeout(std::time::Duration::from_secs(600))
+            // Approvals wait on a human, possibly for a long time (the server's own limit applies,
+            // default 1 hour); this must outlast it or the helper would deny first.
+            .timeout(std::time::Duration::from_secs(3700))
             .json(&body)
             .send()
             .await

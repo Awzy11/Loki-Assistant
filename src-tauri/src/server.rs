@@ -526,12 +526,16 @@ async fn v1_watch(
         .json_data(serde_json::json!({ "type": "hello", "session_id": q.session_id, "attached": core.bus().attached(&q.session_id) }))
         .unwrap_or_else(|_| Event::default().data("{}"));
     let first = futures_util::stream::once(async move { Ok::<_, std::convert::Infallible>(hello) });
+    // Approvals still waiting for an answer are shown again to whoever attaches (the phone coming
+    // back to the app), so a prompt never silently disappears.
+    let replay: Vec<Result<Event, std::convert::Infallible>> = core.bridge().pending_events(&q.session_id).iter().map(|ev| Ok(sse_event(ev))).collect();
+    let replay = futures_util::stream::iter(replay);
     let rest = futures_util::stream::unfold((rx, sub), |(mut rx, sub)| async move {
         let ev = rx.recv().await?;
         Some((Ok(sse_event(&ev)), (rx, sub)))
     });
     use futures_util::StreamExt;
-    Sse::new(first.chain(rest)).keep_alive(KeepAlive::default())
+    Sse::new(first.chain(replay).chain(rest)).keep_alive(KeepAlive::default())
 }
 
 #[derive(Deserialize)]

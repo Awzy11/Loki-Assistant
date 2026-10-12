@@ -296,6 +296,7 @@ impl Core {
         let speech_cfg = config.speech.clone();
         crate::providers::ollama::set_num_ctx(config.context.num_ctx);
         crate::providers::ollama::set_reasoning(config.agent.local_reasoning);
+        crate::bridge::set_approval_timeout(config.agent.approval_timeout_secs);
         if let crate::config::LlmBackend::Ollama { host, port, model } = &config.llm {
             crate::providers::ollama::spawn_preload(format!("http://{host}:{port}"), model.clone(), config.context.num_ctx);
         }

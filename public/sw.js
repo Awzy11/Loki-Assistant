@@ -43,6 +43,7 @@ self.addEventListener("push", (event) => {
       tag: d.tag || "loki",
       icon: "/icon-192.png",
       badge: "/icon-192.png",
+      requireInteraction: !!d.sticky, // approvals stay on screen until you act on them
       data: { url: d.url || "/" },
     }),
   );

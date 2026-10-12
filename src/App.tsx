@@ -452,6 +452,8 @@ function App() {
             refreshSessions();
           }
         } else {
+          // An approval replayed on reconnect means a turn is still waiting on us.
+          if (ev.type === "permission_request") setRemoteBusy(true);
           if (liveRef.current.length === 0 && live === null) setLiveBlocks([]);
           handleLiveEvent(ev);
         }

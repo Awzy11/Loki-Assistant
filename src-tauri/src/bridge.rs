@@ -36,7 +36,21 @@ pub fn device_tool_needs_confirmation(name: &str) -> bool {
     matches!(name, "device_write_file" | "device_edit_file" | "device_run_command")
 }
 
-const PERMISSION_TIMEOUT: Duration = Duration::from_secs(300);
+/// How long an approval waits for an answer before being denied (`[agent] approval_timeout_secs`).
+/// Long on purpose: a request raised while you're away from the screen waits for you (and sends a
+/// push notification) instead of being denied or vanishing.
+static APPROVAL_TIMEOUT_SECS: AtomicU64 = AtomicU64::new(3600);
+
+pub fn set_approval_timeout(secs: u64) {
+    APPROVAL_TIMEOUT_SECS.store(secs.clamp(30, 6 * 3600), Ordering::Relaxed);
+}
+
+fn approval_timeout() -> Duration {
+    Duration::from_secs(APPROVAL_TIMEOUT_SECS.load(Ordering::Relaxed))
+}
+
+/// If a screen is attached but nobody answers within this long, nudge the phone as well.
+const PUSH_DELAY_WHEN_ATTACHED: Duration = Duration::from_secs(20);
 const DEVICE_TIMEOUT: Duration = Duration::from_secs(150);
 
 #[derive(Debug, thiserror::Error, PartialEq)]
@@ -49,12 +63,20 @@ pub enum BridgeError {
     Cancelled,
 }
 
+/// One request waiting for an answer.
+struct Pending {
+    session: String,
+    tx: oneshot::Sender<Value>,
+    /// The approval event, kept so a client that attaches later (the phone coming back) is shown
+    /// the prompt again instead of it having silently vanished.
+    replay: Option<ChatEvent>,
+}
+
 pub struct Bridge {
     rules: Arc<PermissionRules>,
     bus: Arc<Bus>,
     next_id: AtomicU64,
-    /// request id -> (conversation, where the answer goes)
-    pending: Mutex<HashMap<String, (String, oneshot::Sender<Value>)>>,
+    pending: Arc<Mutex<HashMap<String, Pending>>>,
 }
 
 impl Default for Bridge {
@@ -88,7 +110,7 @@ impl Drop for PendingGuard<'_> {
 
 impl Bridge {
     pub fn new(rules: Arc<PermissionRules>, bus: Arc<Bus>) -> Self {
-        Self { rules, bus, next_id: AtomicU64::new(0), pending: Mutex::new(HashMap::new()) }
+        Self { rules, bus, next_id: AtomicU64::new(0), pending: Arc::new(Mutex::new(HashMap::new())) }
     }
 
     pub fn rules(&self) -> &Arc<PermissionRules> {
@@ -100,25 +122,43 @@ impl Bridge {
     }
 
     /// Publishes the event built by `make_event` (given a fresh request id) to `target` on
-    /// `session_id` and waits for the answer.
+    /// `session_id` and waits for the answer. Approvals (`Target::All`) wait even when no client is
+    /// attached — the prompt is replayed to whoever attaches next, and `push` (if given) is sent to
+    /// the phone; a device request (`Target::Capable`) can only be served by an attached client, so
+    /// without one it fails at once.
     async fn ask(
         &self,
         session_id: &str,
         target: Target<'_>,
         make_event: impl FnOnce(String) -> ChatEvent,
         timeout: Duration,
+        push: Option<serde_json::Value>,
     ) -> Result<Value, BridgeError> {
         let id = format!("req-{}", self.next_id.fetch_add(1, Ordering::Relaxed));
+        let event = make_event(id.clone());
+        let is_approval = matches!(target, Target::All);
         let (tx, rx) = oneshot::channel();
-        self.pending.lock().unwrap().insert(id.clone(), (session_id.to_string(), tx));
+        self.pending.lock().unwrap().insert(id.clone(), Pending { session: session_id.to_string(), tx, replay: is_approval.then(|| event.clone()) });
         let _guard = PendingGuard { bridge: self, id: id.clone(), session_id: session_id.to_string() };
-        let event = make_event(id);
         let delivered = match target {
             Target::All => self.bus.publish(session_id, event) > 0,
             Target::Capable(cap) => self.bus.publish_to_capable(session_id, cap, event),
         };
-        if !delivered {
+        if !delivered && !is_approval {
             return Err(BridgeError::NoClient);
+        }
+        if let Some(payload) = push {
+            // Nobody attached: tell the phone now. Someone attached: give them a moment to answer
+            // before pinging the phone too.
+            let delay = if delivered { PUSH_DELAY_WHEN_ATTACHED } else { Duration::ZERO };
+            let pending = self.pending.clone();
+            let watch_id = id.clone();
+            tokio::spawn(async move {
+                tokio::time::sleep(delay).await;
+                if pending.lock().unwrap().contains_key(&watch_id) {
+                    crate::push::send_in_background(payload);
+                }
+            });
         }
         match tokio::time::timeout(timeout, rx).await {
             Ok(Ok(v)) => Ok(v),
@@ -131,9 +171,14 @@ impl Bridge {
     /// another client, timed out, or the turn is gone).
     pub fn respond(&self, id: &str, value: Value) -> bool {
         match self.pending.lock().unwrap().remove(id) {
-            Some((_, tx)) => tx.send(value).is_ok(),
+            Some(p) => p.tx.send(value).is_ok(),
             None => false,
         }
+    }
+
+    /// Approval prompts still waiting in `session_id`, for a client that has just attached.
+    pub fn pending_events(&self, session_id: &str) -> Vec<ChatEvent> {
+        self.pending.lock().unwrap().values().filter(|p| p.session == session_id).filter_map(|p| p.replay.clone()).collect()
     }
 
     /// Asks the user to approve `tool` with `input` (any attached client may answer). Any
@@ -146,18 +191,34 @@ impl Bridge {
         }
         let tool_owned = tool.to_string();
         let input_owned = input.clone();
+        let push = serde_json::json!({
+            "title": "Loki needs your approval",
+            "body": approval_body(tool, input),
+            "url": format!("/?session={session_id}"),
+            "tag": format!("approval-{session_id}"),
+            "sticky": true,
+        });
         let answer = self
             .ask(
                 session_id,
                 Target::All,
                 move |id| ChatEvent::PermissionRequest { id, tool: tool_owned, input: input_owned },
-                PERMISSION_TIMEOUT,
+                approval_timeout(),
+                Some(push),
             )
             .await;
         match answer {
             Ok(v) => v["allow"].as_bool().unwrap_or(false),
             Err(e) => {
                 eprintln!("[loki-debug] permission request for '{tool}' denied: {e}");
+                if e == BridgeError::Timeout {
+                    crate::push::send_in_background(serde_json::json!({
+                        "title": "Loki's approval request timed out",
+                        "body": format!("Nobody answered in time, so {} was denied.", pretty_tool(tool)),
+                        "url": format!("/?session={session_id}"),
+                        "tag": format!("approval-{session_id}"),
+                    }));
+                }
                 false
             }
         }
@@ -182,6 +243,7 @@ impl Bridge {
                 Target::Capable("device_fs"),
                 move |id| ChatEvent::DeviceRequest { id, name: name_owned, input: input_owned },
                 DEVICE_TIMEOUT,
+                None,
             )
             .await
             .map_err(|e| match e {
@@ -200,6 +262,24 @@ impl Bridge {
 }
 
 /// JSON a Claude Code `--permission-prompt-tool` must return.
+/// "mcp__github__push_files" → "github · push_files".
+fn pretty_tool(tool: &str) -> String {
+    match tool.strip_prefix("mcp__").and_then(|r| r.split_once("__")) {
+        Some((server, name)) => format!("{server} · {name}"),
+        None => tool.to_string(),
+    }
+}
+
+/// Notification text for an approval: which tool and, if it names one, the file or page it targets.
+/// Never the content being written or the command being run.
+fn approval_body(tool: &str, input: &Value) -> String {
+    let target = ["file_path", "path", "filepath", "title", "url"].iter().find_map(|k| input.get(*k).and_then(|v| v.as_str())).map(|s| s.chars().take(80).collect::<String>());
+    match target {
+        Some(t) => format!("{} → {t}. Tap to approve or deny.", pretty_tool(tool)),
+        None => format!("{}. Tap to approve or deny.", pretty_tool(tool)),
+    }
+}
+
 pub fn permission_decision(allow: bool, input: &Value) -> Value {
     if allow {
         json!({ "behavior": "allow", "updatedInput": input })
@@ -264,10 +344,43 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn no_client_is_denied() {
+    async fn device_calls_without_a_client_fail_at_once() {
         let bridge = Bridge::default();
-        assert!(!bridge.request_permission("nobody", "x", &json!({})).await);
         assert!(bridge.device_call("nobody", "device_read_file", &json!({}), false).await.unwrap_err().contains("no device"));
+    }
+
+    #[tokio::test]
+    async fn an_approval_waits_for_a_client_that_attaches_later() {
+        let bridge = Arc::new(Bridge::default());
+        let b = bridge.clone();
+        let t = tokio::spawn(async move { b.request_permission("away", "obsidian_delete_file", &json!({"path": "x.md"})).await });
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert!(!t.is_finished(), "must wait, not deny, when nobody is attached");
+        // The phone comes back: the prompt is replayed to it.
+        let replay = bridge.pending_events("away");
+        let [ChatEvent::PermissionRequest { id, tool, .. }] = replay.as_slice() else { panic!("expected one pending approval, got {replay:?}") };
+        assert_eq!(tool, "obsidian_delete_file");
+        assert!(bridge.pending_events("another-session").is_empty());
+        assert!(bridge.respond(id, json!({"allow": true})));
+        assert!(t.await.unwrap());
+        assert!(bridge.pending_events("away").is_empty());
+    }
+
+    #[tokio::test]
+    async fn an_unanswered_approval_is_denied_after_the_timeout() {
+        let bridge = Bridge::default();
+        let r = bridge.ask("s", Target::All, |id| ChatEvent::PermissionRequest { id, tool: "x".into(), input: json!({}) }, Duration::from_millis(40), None).await;
+        assert_eq!(r.unwrap_err(), BridgeError::Timeout);
+        assert!(bridge.pending_events("s").is_empty());
+    }
+
+    #[test]
+    fn approval_notifications_name_the_tool_and_target_but_never_content() {
+        let b = approval_body("mcp__obsidian__obsidian_append_content", &json!({"filepath": "10 - Daily/2026-10-12.md", "content": "secret text"}));
+        assert!(b.contains("obsidian · obsidian_append_content"));
+        assert!(b.contains("10 - Daily/2026-10-12.md"));
+        assert!(!b.contains("secret"));
+        assert!(approval_body("Bash", &json!({"command": "rm -rf /"})).starts_with("Bash."));
     }
 
     #[tokio::test]
@@ -296,13 +409,6 @@ mod tests {
         t.abort();
         let _ = t.await;
         assert!(!bridge.respond(&id, json!({"allow": true})));
-    }
-
-    #[tokio::test]
-    async fn detaching_the_last_client_means_no_client() {
-        let (bridge, guard, _rx) = setup();
-        drop(guard);
-        assert!(!bridge.request_permission("s", "x", &json!({})).await);
     }
 
     #[tokio::test]
