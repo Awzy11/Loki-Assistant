@@ -580,7 +580,7 @@ impl Tool for CallTool {
     fn def(&self) -> ToolDef {
         ToolDef::function(
             "call_tool",
-            "Run an MCP tool found with search_tools. Pass its full name and its arguments object. To feed one tool's output into another WITHOUT retyping it, use the string \"{{result:tool_name}}\" (or \"{{result:tool_name.field}}\" for a JSON field, e.g. \"{{result:get_transcript.transcript}}\") as an argument value — the full earlier result is substituted for you. Tools outside the pre-approved set ask the owner to approve first.",
+            "Run an MCP tool found with search_tools. Pass its full name and its arguments object. To feed one tool's output into another WITHOUT retyping it, use \"{{result:tool_name}}\" (alone or inside other text; or \"{{result:tool_name.field}}\" for a JSON field, e.g. \"{{result:get_transcript.transcript}}\") as an argument value — the full earlier result is substituted for you. Tools outside the pre-approved set ask the owner to approve first.",
             json!({"type":"object","properties":{
                 "name":{"type":"string","description":"Full tool name, e.g. mcp__osint__submarine_cables_in_area"},
                 "arguments":{"type":"object","description":"Arguments for that tool"}},"required":["name"]}),
