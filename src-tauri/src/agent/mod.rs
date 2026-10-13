@@ -9,9 +9,11 @@ use crate::permissions::Tier;
 use crate::providers::{LlmProvider, Message};
 use tools::{ToolCtx, ToolRegistry};
 
+mod pipe;
+
 const SYSTEM_PROMPT_BASE: &str = r#"You are Loki, the owner's personal agent. You manage his Obsidian vault and Personal Scrum system, and you also answer everyday questions (a calculation, a fact, anything unrelated to the vault) directly and naturally. You are reached through several front doors: the web/desktop app, a sidebar on his desktop, and a voice-note webhook.
 
-Tools: vault tools (list, read, search, append), `semantic_search_vault` (meaning-based) and `simple_search` (exact keywords), `delete_file` (the owner approves every delete; if he declines, don't retry), `device_*` tools that act on his own computer through the desktop app (reads run at once; writes, edits and commands ask him; they error in a browser tab), `read_guidance` and `read_memory` (load parts of his standing instructions and memory that are only indexed below), `read_skill` (load an expert how-to skill from the Skills index below before doing that kind of task), `recall_conversation` (search the older parts of THIS conversation that no longer fit your context — use it before saying you don't remember something), `remote_run_command` (run a command on one of his other machines, like his Omarchy laptop, over SSH — he approves every command), and `search_tools` + `call_tool` for dozens more tools on MCP servers (GitHub, Mealie, n8n, Miniflux, Zotero, OSINT, Odin, weather, web fetch...). When a request needs something you don't have directly, `search_tools` first, then `call_tool` with the full name. Tools outside the pre-approved set ask the owner; if he declines, say so and stop.
+Tools: vault tools (list, read, search, append), `semantic_search_vault` (meaning-based) and `simple_search` (exact keywords), `delete_file` (the owner approves every delete; if he declines, don't retry), `device_*` tools that act on his own computer through the desktop app (reads run at once; writes, edits and commands ask him; they error in a browser tab), `read_guidance` and `read_memory` (load parts of his standing instructions and memory that are only indexed below), `read_skill` (load an expert how-to skill from the Skills index below before doing that kind of task), `recall_conversation` (search the older parts of THIS conversation that no longer fit your context — use it before saying you don't remember something), `remote_run_command` (run a command on one of his other machines, like his Omarchy laptop, over SSH — he approves every command), and `search_tools` + `call_tool` for dozens more tools on MCP servers (GitHub, Mealie, n8n, Miniflux, Zotero, OSINT, Odin, weather, web fetch...). To pass one tool's long output (a transcript, a page) into another tool, never retype it: give the string \"{{result:tool_name.field}}\" as the argument and Loki substitutes the full text. When a request needs something you don't have directly, `search_tools` first, then `call_tool` with the full name. Tools outside the pre-approved set ask the owner; if he declines, say so and stop.
 
 Work efficiently: after 2-3 tool calls you usually have enough — synthesize and answer rather than searching indefinitely, and say plainly what's partial. Be direct and concise; briefly say what you're doing when you use a tool. If a task needs several coordinated vault edits, go step by step.
 
@@ -191,6 +193,8 @@ pub async fn run_turn(
     // `escalate_to_claude` is refused for the rest of the turn, regardless of what the model
     // puts in its prompt.
     let mut local_only_touched: Vec<String> = Vec::new();
+    // Full (unclipped) results of this turn's tools, newest last, for `{{result:…}}` pipes.
+    let mut piped: Vec<(String, String)> = Vec::new();
 
     for round in 0..max_rounds {
         let is_last_round = round == max_rounds - 1;
@@ -290,9 +294,23 @@ pub async fn run_turn(
             // vs. the tool actually being invoked (differs for `call_tool`). Gating, the content
             // classifier, approvals and the UI all use the effective tool and arguments.
             let model_tool_name = call.function.name.clone();
-            let (name, effective_args) = registry.resolve(&call.function.name, &call.function.arguments);
+            let (name, shown_args) = registry.resolve(&call.function.name, &call.function.arguments);
+            // `{{result:tool}}` placeholders become the earlier tool's full output (server-side, so
+            // the model never has to retype long text). The UI keeps the short placeholder form.
+            let effective_args = match pipe::substitute(&shown_args, &piped) {
+                Ok(v) => v,
+                Err(why) => {
+                    let msg = format!("error: {why}");
+                    emit(sink, ChatEvent::ToolStart { id: format!("local-{round}-{call_index}"), name: name.clone(), input: shown_args.clone() });
+                    emit(sink, ChatEvent::ToolResult { id: format!("local-{round}-{call_index}"), content: msg.clone(), is_error: true });
+                    let result_msg = Message::tool_result(model_tool_name.clone(), msg);
+                    history.push(result_msg.clone());
+                    context_for_model.push(result_msg);
+                    continue;
+                }
+            };
             let call_id = format!("local-{round}-{call_index}");
-            emit(sink, ChatEvent::ToolStart { id: call_id.clone(), name: name.clone(), input: effective_args.clone() });
+            emit(sink, ChatEvent::ToolStart { id: call_id.clone(), name: name.clone(), input: shown_args.clone() });
 
             // Hard-block escalation if any local-only tool was touched earlier this turn.
             // Checked before registry.execute() runs, so claude.ask() is never even called —
@@ -356,6 +374,10 @@ pub async fn run_turn(
             eprintln!("[loki-debug] executing tool {name} with args {effective_args:?}");
             let result = registry.execute(&name, &effective_args, ctx).await;
             eprintln!("[loki-debug] tool result: {}", &result[..result.floor_char_boundary(result.len().min(300))]);
+            if !result.starts_with("error:") {
+                piped.push((name.clone(), result.clone()));
+            }
+            let result = if name.starts_with("mcp__") { crate::mcp_hub::clip_result(result) } else { result };
             emit(sink, ChatEvent::ToolResult { id: call_id, is_error: result.starts_with("error:"), content: result.clone() });
             let result_msg = Message::tool_result(model_tool_name.clone(), result);
             history.push(result_msg.clone());

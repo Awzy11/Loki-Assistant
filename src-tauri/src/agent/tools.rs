@@ -165,6 +165,7 @@ impl ToolRegistry {
         Tier::LocalOnly
     }
 
+    /// Runs a tool and returns its full, unclipped result. `clip` is for what the model reads.
     pub async fn execute(&self, name: &str, args: &Value, ctx: &ToolCtx<'_>) -> String {
         match self.tools.get(name) {
             Some(tool) => match tool.execute(args, ctx).await {
@@ -579,7 +580,7 @@ impl Tool for CallTool {
     fn def(&self) -> ToolDef {
         ToolDef::function(
             "call_tool",
-            "Run an MCP tool found with search_tools. Pass its full name and its arguments object. Tools outside the pre-approved set ask the owner to approve first.",
+            "Run an MCP tool found with search_tools. Pass its full name and its arguments object. To feed one tool's output into another WITHOUT retyping it, use the string \"{{result:tool_name}}\" (or \"{{result:tool_name.field}}\" for a JSON field, e.g. \"{{result:get_transcript.transcript}}\") as an argument value — the full earlier result is substituted for you. Tools outside the pre-approved set ask the owner to approve first.",
             json!({"type":"object","properties":{
                 "name":{"type":"string","description":"Full tool name, e.g. mcp__osint__submarine_cables_in_area"},
                 "arguments":{"type":"object","description":"Arguments for that tool"}},"required":["name"]}),

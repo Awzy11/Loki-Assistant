@@ -272,6 +272,16 @@ impl McpHub {
     }
 }
 
+/// Clips a tool result to what a model should read; the full text stays available to `{{result:…}}`
+/// pipes (see `agent::pipe`).
+pub fn clip_result(text: String) -> String {
+    if text.chars().count() > MAX_RESULT_CHARS {
+        text.chars().take(MAX_RESULT_CHARS).collect::<String>() + "\n… [result truncated — pipe the full text on with {{result:tool_name}}]"
+    } else {
+        text
+    }
+}
+
 /// Flattens a `CallToolResult` (as JSON) into text for a model: text blocks joined, other block
 /// types noted, structured content as a fallback, errors prefixed.
 pub fn result_text(result: &Value) -> String {
@@ -288,9 +298,6 @@ pub fn result_text(result: &Value) -> String {
         if let Some(sc) = result.get("structuredContent").filter(|v| !v.is_null()) {
             text = sc.to_string();
         }
-    }
-    if text.chars().count() > MAX_RESULT_CHARS {
-        text = text.chars().take(MAX_RESULT_CHARS).collect::<String>() + "\n… [result truncated]";
     }
     if result["isError"].as_bool().unwrap_or(false) {
         format!("error: {text}")
@@ -354,7 +361,8 @@ mod tests {
         assert_eq!(result_text(&json!({"content":[{"type":"text","text":"boom"}],"isError":true})), "error: boom");
         assert_eq!(result_text(&json!({"content":[],"structuredContent":{"n":1}})), "{\"n\":1}");
         let big = json!({"content":[{"type":"text","text":"x".repeat(40_000)}]});
-        assert!(result_text(&big).ends_with("[result truncated]"));
+        assert!(result_text(&big).chars().count() > MAX_RESULT_CHARS);
+        assert!(clip_result(result_text(&big)).contains("[result truncated"));
     }
 
     #[test]
