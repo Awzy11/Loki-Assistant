@@ -453,7 +453,9 @@ pub fn parse_reply(text: &str, tools: &[ToolDef]) -> Result<Message, String> {
         return Ok(Message::assistant(text[..idx].trim().to_string()));
     }
     let before = text[..idx].trim().to_string();
-    let mut json_part = text[idx + TOOL_SENTINEL.len()..].trim();
+    // If the model re-issued the block ("Wait — re-issuing cleanly"), the last one wins.
+    let last = text.rfind(TOOL_SENTINEL).unwrap_or(idx);
+    let mut json_part = text[last + TOOL_SENTINEL.len()..].trim();
     // Tolerate a code fence around the JSON.
     json_part = json_part.trim_start_matches("```json").trim_start_matches("```").trim_end_matches("```").trim();
     let value: Value = serde_json::from_str(json_part).map_err(|e| format!("the JSON after {TOOL_SENTINEL} didn't parse ({e})"))?;
@@ -504,29 +506,49 @@ enum GateState {
 impl StreamGate {
     /// Returns text to emit now, if any.
     pub fn push(&mut self, delta: &str) -> Option<String> {
-        match self.state {
-            GateState::Prose => Some(delta.to_string()),
-            GateState::ToolCall => None,
-            GateState::Undecided => {
-                self.buf.push_str(delta);
-                let t = self.buf.trim_start();
-                if t.starts_with(TOOL_SENTINEL) {
-                    self.state = GateState::ToolCall;
-                    self.buf.clear();
-                    None
-                } else if t.len() >= TOOL_SENTINEL.len() || !TOOL_SENTINEL.starts_with(t) {
-                    self.state = GateState::Prose;
-                    Some(std::mem::take(&mut self.buf))
-                } else {
-                    None
-                }
+        if self.state == GateState::ToolCall {
+            return None;
+        }
+        self.buf.push_str(delta);
+        if self.state == GateState::Undecided {
+            let t = self.buf.trim_start();
+            if t.starts_with(TOOL_SENTINEL) {
+                self.state = GateState::ToolCall;
+                self.buf.clear();
+                return None;
+            } else if t.len() >= TOOL_SENTINEL.len() || !TOOL_SENTINEL.starts_with(t) {
+                self.state = GateState::Prose;
+            } else {
+                return None;
             }
         }
+        // Prose: emit up to the first sentinel (then swallow the rest), holding back a trailing
+        // partial prefix of the sentinel until the next chunk resolves it.
+        if let Some(i) = self.buf.find(TOOL_SENTINEL) {
+            let out = self.buf[..i].to_string();
+            self.state = GateState::ToolCall;
+            self.buf.clear();
+            return if out.is_empty() { None } else { Some(out) };
+        }
+        let mut keep = 0;
+        for n in (1..TOOL_SENTINEL.len().min(self.buf.len() + 1)).rev() {
+            if self.buf.ends_with(&TOOL_SENTINEL[..n]) {
+                keep = n;
+                break;
+            }
+        }
+        let cut = self.buf.len() - keep;
+        if cut == 0 {
+            return None;
+        }
+        let out = self.buf[..cut].to_string();
+        self.buf.drain(..cut);
+        Some(out)
     }
 
     /// Anything still held back when the stream ends (a very short reply).
     pub fn finish(&mut self) -> Option<String> {
-        if self.state == GateState::Undecided && !self.buf.is_empty() {
+        if self.state != GateState::ToolCall && !self.buf.is_empty() {
             self.state = GateState::Prose;
             Some(std::mem::take(&mut self.buf))
         } else {
@@ -700,6 +722,37 @@ mod tests {
         // Prose that merely starts like the sentinel is released once it diverges.
         let mut g = StreamGate::default();
         assert_eq!(g.push("<<not a call").as_deref(), Some("<<not a call"));
+    }
+
+    #[test]
+    fn gate_stops_at_sentinel_after_prose() {
+        let mut g = StreamGate::default();
+        let mut out = String::new();
+        for d in ["Let me check. <<TOOL", "_CALLS>>[{\"name\"", ":\"x\"}]", " more"] {
+            if let Some(t) = g.push(d) {
+                out.push_str(&t);
+            }
+        }
+        assert_eq!(out, "Let me check. ");
+        assert!(g.finish().is_none());
+
+        // A partial sentinel prefix that turns out to be prose is released.
+        let mut g = StreamGate::default();
+        let mut out = String::new();
+        for d in ["a <<TO", "day is fine"] {
+            if let Some(t) = g.push(d) {
+                out.push_str(&t);
+            }
+        }
+        assert_eq!(out, "a <<TOday is fine");
+    }
+
+    #[test]
+    fn parse_reply_uses_last_block() {
+        let tools = [tool("a")];
+        let m = parse_reply("Hi.\n<<TOOL_CALLS>>[{\"name\":\"a\"}]\nWait — redo:\n<<TOOL_CALLS>>[{\"name\":\"a\",\"arguments\":{\"k\":1}}]", &tools).unwrap();
+        assert_eq!(m.content, "Hi.");
+        assert_eq!(m.tool_calls.unwrap()[0].function.arguments["k"], 1);
     }
 
     #[test]
