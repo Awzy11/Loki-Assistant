@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Markdown } from "./Blocks";
-import { parseFixOutcome, startFix, troubleshootStatus, type FixOutcome, type FixState, type TroubleshootJob } from "./transport";
+import { parseFixOutcome, startFix, troubleshootStatus, getReport, type FixOutcome, type FixState, type TroubleshootJob } from "./transport";
 
 type Phase = "idle" | "working" | "review" | "applying" | "applied" | "discarded" | "error";
 
@@ -19,6 +19,10 @@ export default function FixPanel({ reportId, initial }: { reportId: string; init
     if (initial.state === "staged" && initial.outcome) {
       setFix(initial.outcome);
       setPhase("review");
+    } else if (initial.state === "applying") {
+      setFix(initial.outcome ?? null);
+      setPhase("applying");
+      void followApply();
     } else if (initial.state === "applied") {
       setFix(initial.last ?? initial.outcome ?? null);
       setPhase("applied");
@@ -29,6 +33,23 @@ export default function FixPanel({ reportId, initial }: { reportId: string; init
       setPhase("error");
     }
   }, [initial]);
+
+  /** Watches a deploy that is already running (or was started elsewhere) until the report says how it ended. */
+  async function followApply() {
+    for (let i = 0; i < 400 && alive.current; i++) {
+      await new Promise((r) => setTimeout(r, 3000));
+      try {
+        const f = (await getReport(reportId)).fix;
+        if (f && f.state !== "applying") {
+          setFix(f.last ?? f.outcome ?? null);
+          setPhase(f.state === "applied" ? "applied" : f.state === "error" ? "error" : f.state === "staged" ? "review" : "discarded");
+          return;
+        }
+      } catch {
+        // the server restarts during a deploy; keep trying
+      }
+    }
+  }
 
   async function waitJob(id: string, maxMinutes: number): Promise<TroubleshootJob | null> {
     for (let i = 0; i < maxMinutes * 20 && alive.current; i++) {
@@ -47,11 +68,16 @@ export default function FixPanel({ reportId, initial }: { reportId: string; init
     setPhase(action === "apply" ? "applying" : "working");
     try {
       const jobId = await startFix(reportId, action, note);
-      const job = await waitJob(jobId, action === "apply" ? 20 : 40);
+      if (action === "apply") {
+        void jobId;
+        await followApply();
+        return;
+      }
+      const job = await waitJob(jobId, 40);
       if (!job) return;
       const out = parseFixOutcome(job);
       setFix(out);
-      setPhase(out.status !== "done" ? "error" : action === "fix" ? "review" : action === "apply" ? "applied" : "discarded");
+      setPhase(out.status !== "done" ? "error" : action === "fix" ? "review" : "discarded");
     } catch (e) {
       setFix({ status: "error", result: String(e instanceof Error ? e.message : e) });
       setPhase("error");

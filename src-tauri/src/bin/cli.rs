@@ -434,14 +434,27 @@ async fn main() {
                     "fix-apply" => "apply",
                     _ => "discard",
                 };
+                if action == "apply" {
+                    // Applying restarts the server, so mark it up front: devices show "applying".
+                    if let Ok(ctx) = Ctx::new(false) {
+                        let _ = ctx.post(&format!("/api/v1/reports/{}/fix-record", a(1))).json(&json!({ "action": "applying", "outcome": { "status": "done" } })).send().await;
+                    }
+                }
                 let code = match action {
                     "fix" => fix(&a(1), &a(2)).await,
                     "apply" => fix_apply(&a(1)).await,
                     _ => fix_discard(&a(1)).await,
                 }?;
                 // Tell the server what happened so the report's history is visible on every device.
+                // The deploy restarts the server, so retry until it is back (up to ~3 min).
                 if let (Some(outcome), Ok(ctx)) = (LAST_OUTCOME.lock().unwrap().clone(), Ctx::new(false)) {
-                    let _ = ctx.post(&format!("/api/v1/reports/{}/fix-record", a(1))).json(&json!({ "action": action, "outcome": outcome })).send().await;
+                    for _ in 0..36 {
+                        let sent = ctx.post(&format!("/api/v1/reports/{}/fix-record", a(1))).json(&json!({ "action": action, "outcome": outcome })).send().await;
+                        if sent.map(|r| r.status().is_success()).unwrap_or(false) {
+                            break;
+                        }
+                        tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+                    }
                 }
                 Ok(code)
             }

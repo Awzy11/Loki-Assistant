@@ -705,7 +705,7 @@ export async function synthesizeSpeech(text: string): Promise<Blob> {
 
 // ---- past troubleshoot reports ----
 
-export type FixState = "staged" | "applied" | "discarded" | "error";
+export type FixState = "staged" | "applying" | "applied" | "discarded" | "error";
 export type ReportSummary = {
   id: string;
   created: number;

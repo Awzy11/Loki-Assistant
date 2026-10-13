@@ -14,6 +14,7 @@ function when(unix: number): string {
 
 const FIX_LABEL: Record<string, string> = {
   staged: "Fix ready to review",
+  applying: "Applying and deploying…",
   applied: "Fix applied",
   discarded: "Fix discarded",
   error: "Fix failed",
