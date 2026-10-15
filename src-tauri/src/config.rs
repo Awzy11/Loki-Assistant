@@ -229,7 +229,7 @@ fn default_agy_models() -> Vec<String> {
 }
 
 fn default_agy_timeout() -> u64 {
-    180
+    120
 }
 
 impl Default for AgyConfig {

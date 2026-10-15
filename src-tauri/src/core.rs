@@ -887,7 +887,13 @@ impl Core {
                         if cloud_override { "" } else { "Resend it as `/cloud <message>` to override, or " }
                     )));
                 }
+                // A cloud engine you picked still falls back to the local model if it stalls or
+                // fails, so the turn is answered (and the note says why) instead of dying.
+                let fall_back = provider.is_cloud();
                 chain.push(provider);
+                if fall_back {
+                    chain.push(self.llm.clone());
+                }
             }
         }
 
