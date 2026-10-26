@@ -1,7 +1,7 @@
 import { useState } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
-import { canAlwaysAllow, type Block, type PermissionBlock, type ToolBlock } from "./transport";
+import { canAlwaysAllow, grantHost, type Block, type PermissionBlock, type ToolBlock } from "./transport";
 
 /** One-line description of a tool call's arguments for the collapsed card header: the first
  * string-valued argument that looks like what the tool is acting on. */
@@ -98,6 +98,15 @@ export function PermissionCard({
           <button type="button" className="loki-perm-yes" onClick={() => onAnswer(block.id, true, false)}>
             Yes
           </button>
+          {block.tool.endsWith("remote_run_command") && typeof (block.input as { host?: unknown })?.host === "string" && (
+            <button
+              type="button"
+              title="Stop asking for non-destructive commands on this host for 2 hours"
+              onClick={() => grantHost((block.input as { host: string }).host, 120).then(() => onAnswer(block.id, true, false)).catch(() => onAnswer(block.id, true, false))}
+            >
+              Yes, trust host 2h
+            </button>
+          )}
           {canAlwaysAllow(block.tool) && (
             <button type="button" onClick={() => onAnswer(block.id, true, true)} title="Stop asking for this kind of action">
               Yes, always

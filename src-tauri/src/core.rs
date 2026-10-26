@@ -318,7 +318,7 @@ impl Core {
         )
         .with_remote(config.remote.hosts.clone(), config.remote.preludes.clone());
         let routine_working_dir = config.claude.routine_working_dir.clone();
-        let claude = ClaudeClient::new(config.claude).with_mcp_servers(mcp.claude_servers());
+        let claude = ClaudeClient::new(config.claude).with_mcp_servers(mcp.claude_servers()).with_activity_log(obsidian.clone());
         let mut local_context = crate::local_context::build(routine_working_dir.as_deref(), &config.context);
         let skills = crate::skills::Skills::load(&config.skills.dirs);
         local_context.prompt_block.push_str(&skills.prompt_block());

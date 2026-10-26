@@ -78,16 +78,34 @@ pub struct ClaudeClient {
     config: ClaudeConfig,
     /// MCP servers handed to every delegated turn — Loki's own server set (see `McpHub::claude_servers`).
     mcp_servers: serde_json::Map<String, Value>,
+    /// When set, vault writes made inside a delegated turn are auto-logged to the daily note.
+    activity: Option<std::sync::Arc<crate::obsidian::ObsidianClient>>,
 }
 
 impl ClaudeClient {
     pub fn new(config: ClaudeConfig) -> Self {
-        Self { config, mcp_servers: Default::default() }
+        Self { config, mcp_servers: Default::default(), activity: None }
     }
 
     pub fn with_mcp_servers(mut self, servers: serde_json::Map<String, Value>) -> Self {
         self.mcp_servers = servers;
         self
+    }
+
+    /// Auto-log vault writes made by delegated turns (see `activity_log`).
+    pub fn with_activity_log(mut self, obsidian: std::sync::Arc<crate::obsidian::ObsidianClient>) -> Self {
+        self.activity = Some(obsidian);
+        self
+    }
+
+    /// Spawns best-effort log appends for vault writes that finished since the last call.
+    fn log_finished_writes(&self, state: &mut StreamState) {
+        let done = std::mem::take(&mut state.done_writes);
+        let Some(obsidian) = &self.activity else { return };
+        for (tool, path, ok, args) in done {
+            let o = obsidian.clone();
+            tokio::spawn(async move { crate::activity_log::record(&o, &tool, &path, ok, &args).await });
+        }
     }
 
     /// Spawns `claude` with `args`, optionally in `cwd`, and returns trimmed stdout. Shared
@@ -305,7 +323,10 @@ impl ClaudeClient {
                 Err(_) => anyhow::bail!("claude CLI timed out after {}s of silence", self.config.timeout_secs),
                 Ok(Err(e)) => anyhow::bail!("reading claude output failed: {e}"),
                 Ok(Ok(None)) => break,
-                Ok(Ok(Some(line))) => state.handle_line(&line, sink),
+                Ok(Ok(Some(line))) => {
+                    state.handle_line(&line, sink);
+                    self.log_finished_writes(&mut state);
+                }
             }
         }
         let status = child.wait().await?;
@@ -323,6 +344,10 @@ struct StreamState {
     error_text: Option<String>,
     /// Text seen via deltas, used only if the CLI never sent a `result`.
     streamed_text: String,
+    /// Vault writes seen starting, by tool-use id: (short tool, path, arguments).
+    pending_writes: std::collections::HashMap<String, (String, String, Value)>,
+    /// Vault writes that have finished: (short tool, path, succeeded, arguments).
+    done_writes: Vec<(String, String, bool, Value)>,
 }
 
 impl StreamState {
@@ -341,6 +366,9 @@ impl StreamState {
             Some("assistant") => {
                 for block in v["message"]["content"].as_array().into_iter().flatten() {
                     if block["type"] == "tool_use" {
+                        if let Some((tool, path)) = crate::activity_log::vault_write(block["name"].as_str().unwrap_or_default(), &block["input"]) {
+                            self.pending_writes.insert(block["id"].as_str().unwrap_or_default().to_string(), (tool, path, block["input"].clone()));
+                        }
                         emit(
                             sink,
                             ChatEvent::ToolStart {
@@ -355,6 +383,11 @@ impl StreamState {
             Some("user") => {
                 for block in v["message"]["content"].as_array().into_iter().flatten() {
                     if block["type"] == "tool_result" {
+                        if let Some((tool, path, args)) = self.pending_writes.remove(block["tool_use_id"].as_str().unwrap_or_default()) {
+                            let text = tool_result_text(&block["content"]);
+                            let ok = !(block["is_error"].as_bool().unwrap_or(false) || text.starts_with("error:"));
+                            self.done_writes.push((tool, path, ok, args));
+                        }
                         emit(
                             sink,
                             ChatEvent::ToolResult {
@@ -463,5 +496,30 @@ mod tests {
     fn tool_result_array_content() {
         let v: Value = serde_json::from_str(r#"[{"type":"text","text":"a"},{"type":"text","text":"b"}]"#).unwrap();
         assert_eq!(tool_result_text(&v), "a\nb");
+    }
+}
+
+#[cfg(test)]
+mod activity_tests {
+    use super::*;
+
+    #[test]
+    fn pairs_vault_writes_with_their_results() {
+        let mut st = StreamState::default();
+        st.handle_line(r#"{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t1","name":"mcp__obsidian__obsidian_put_content","input":{"filepath":"a/b.md","content":"x"}},{"type":"tool_use","id":"t2","name":"Read","input":{"file_path":"/x"}}]}}"#, None);
+        st.handle_line(r#"{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t1","content":"ok"},{"type":"tool_result","tool_use_id":"t2","content":"hi"}]}}"#, None);
+        assert_eq!(st.done_writes.len(), 1);
+        assert_eq!(st.done_writes[0].0, "put_content");
+        assert_eq!(st.done_writes[0].1, "a/b.md");
+        assert!(st.done_writes[0].2);
+        assert!(st.pending_writes.is_empty());
+    }
+
+    #[test]
+    fn failed_write_is_marked_failed() {
+        let mut st = StreamState::default();
+        st.handle_line(r#"{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t1","name":"mcp__obsidian__obsidian_delete_file","input":{"filepath":"a.md"}}]}}"#, None);
+        st.handle_line(r#"{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t1","is_error":true,"content":"nope"}]}}"#, None);
+        assert!(!st.done_writes[0].2);
     }
 }
