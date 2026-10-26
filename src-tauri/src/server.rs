@@ -301,6 +301,9 @@ pub fn router(core: Arc<Core>, static_dir: Option<PathBuf>) -> Router {
         .route("/api/v1/lessons", get(v1_lessons))
         .route("/api/v1/lessons/update", post(v1_lessons_update))
         .route("/api/v1/audit/settings", post(v1_audit_settings))
+        .route("/api/v1/permissions/workspaces", get(ws_list))
+        .route("/api/v1/permissions/workspaces/grant", post(ws_grant))
+        .route("/api/v1/permissions/workspaces/revoke", post(ws_revoke))
         .route("/api/v1/context", get(v1_context))
         .route("/api/v1/context/settings", post(v1_context_settings))
         .route("/api/v1/troubleshoot", post(v1_troubleshoot).layer(axum::extract::DefaultBodyLimit::max(40 * 1024 * 1024)))
@@ -919,6 +922,51 @@ struct HostRevokeRequest {
 
 async fn hosts_revoke(State(core): State<Arc<Core>>, Json(req): Json<HostRevokeRequest>) -> StatusCode {
     if core.bridge().rules().revoke_host(&req.host) { StatusCode::OK } else { StatusCode::NOT_FOUND }
+}
+
+/// `GET /api/v1/permissions/workspaces` — trusted folders (per host, with minutes left or permanent)
+/// and the hosts a folder can be trusted on.
+async fn ws_list(State(core): State<Arc<Core>>) -> Json<serde_json::Value> {
+    let list: Vec<serde_json::Value> = core
+        .bridge()
+        .rules()
+        .trusted_workspaces()
+        .into_iter()
+        .map(|(host, path, left)| serde_json::json!({ "host": host, "path": path, "seconds_left": left }))
+        .collect();
+    let mut hosts = vec![crate::permission_rules::DEVICE_HOST.to_string()];
+    hosts.extend(core.remote_hosts().iter().cloned());
+    Json(serde_json::json!({ "workspaces": list, "hosts": hosts }))
+}
+
+#[derive(Deserialize)]
+struct WsGrantRequest {
+    host: String,
+    path: String,
+    /// Minutes of trust (1..=1440, default 120); ignored when `permanent`.
+    #[serde(default)]
+    minutes: Option<u64>,
+    #[serde(default)]
+    permanent: bool,
+}
+
+/// `POST /api/v1/permissions/workspaces/grant` — trust a folder on `device` or a configured remote host.
+async fn ws_grant(State(core): State<Arc<Core>>, Json(req): Json<WsGrantRequest>) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    if req.host != crate::permission_rules::DEVICE_HOST && !core.remote_hosts().iter().any(|h| *h == req.host) {
+        return Err((StatusCode::BAD_REQUEST, format!("'{}' is neither the desktop device nor a configured remote host", req.host)));
+    }
+    let ttl = (!req.permanent).then(|| std::time::Duration::from_secs(req.minutes.unwrap_or(120).clamp(1, 1440) * 60));
+    core.bridge().rules().trust_workspace(&req.host, &req.path, ttl).map(|path| Json(serde_json::json!({ "host": req.host, "path": path }))).map_err(|e| (StatusCode::BAD_REQUEST, e))
+}
+
+#[derive(Deserialize)]
+struct WsRevokeRequest {
+    host: String,
+    path: String,
+}
+
+async fn ws_revoke(State(core): State<Arc<Core>>, Json(req): Json<WsRevokeRequest>) -> StatusCode {
+    if core.bridge().rules().untrust_workspace(&req.host, &req.path) { StatusCode::OK } else { StatusCode::NOT_FOUND }
 }
 
 /// `GET /api/v1/mcp` — which MCP servers Loki is connected to and how many tools each gave it.

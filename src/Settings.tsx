@@ -6,6 +6,10 @@ import {
   listPermissionRules,
   removePermissionRule,
   listHostGrants,
+  listWorkspaces,
+  trustFolder,
+  untrustFolder,
+  type TrustedFolder,
   grantHost,
   revokeHost,
   type HostGrants,
@@ -331,6 +335,70 @@ function TrustedHostsSettings() {
 
 import NotificationSettings from "./Notifications";
 
+function TrustedFoldersSettings() {
+  const [data, setData] = useState<{ workspaces: TrustedFolder[]; hosts: string[] } | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [host, setHost] = useState("device");
+  const [path, setPath] = useState("");
+  const [how, setHow] = useState("120");
+  const refresh = () => listWorkspaces().then(setData).catch((e) => setError(String(e)));
+  useEffect(() => {
+    refresh();
+  }, []);
+  function add() {
+    setError(null);
+    trustFolder(host, path, how === "always" ? { permanent: true } : { minutes: Number(how) })
+      .then(() => {
+        setPath("");
+        return refresh();
+      })
+      .catch((e) => setError(String(e)));
+  }
+  return (
+    <div className="loki-settings-section">
+      <h2>Trusted folders</h2>
+      <p className="loki-settings-note">
+        Trust a project folder and Loki stops asking before file edits and non-destructive commands inside it —
+        on this computer ("device", the desktop app) or on any configured remote host. Deletes, redirects,
+        anything touching keys or tokens, and anything outside the folder still ask. Whole home folders and system
+        folders can't be trusted. Also available in chat: <code>/trust</code>, <code>/untrust</code>, <code>/trusted</code>.
+      </p>
+      {error && <div className="loki-settings-status">{error}</div>}
+      {data?.workspaces.length === 0 && <div className="loki-settings-status">No trusted folders.</div>}
+      {data?.workspaces.map((w) => (
+        <div key={`${w.host}:${w.path}`} className="loki-rule-row">
+          <code>
+            {w.host}: {w.path}
+          </code>
+          <span>{w.seconds_left === null ? "always" : `${Math.ceil(w.seconds_left / 60)} min left`}</span>
+          <button type="button" onClick={() => untrustFolder(w.host, w.path).then(refresh).catch((e) => setError(String(e)))}>
+            Remove
+          </button>
+        </div>
+      ))}
+      <div className="loki-rule-row">
+        <select value={host} onChange={(e) => setHost(e.target.value)}>
+          {(data?.hosts ?? ["device"]).map((h) => (
+            <option key={h} value={h}>
+              {h}
+            </option>
+          ))}
+        </select>
+        <input value={path} onChange={(e) => setPath(e.target.value)} placeholder="/home/user/projects/thing or ~/projects/thing" style={{ flex: 1, minWidth: "12rem" }} />
+        <select value={how} onChange={(e) => setHow(e.target.value)}>
+          <option value="60">1 hour</option>
+          <option value="120">2 hours</option>
+          <option value="480">8 hours</option>
+          <option value="always">Always</option>
+        </select>
+        <button type="button" disabled={!path.trim()} onClick={add}>
+          Trust folder
+        </button>
+      </div>
+    </div>
+  );
+}
+
 export default function Settings() {
   return (
     <div className="loki-settings">
@@ -346,6 +414,7 @@ export default function Settings() {
       <ClaudeConfigForm />
       <PermissionRulesSettings />
       <TrustedHostsSettings />
+      <TrustedFoldersSettings />
     </div>
   );
 }

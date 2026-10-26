@@ -643,17 +643,18 @@ impl Core {
             }
             _ => (message, false),
         };
-        if allow_routines && message.trim().eq_ignore_ascii_case("/context") {
-            let reply = crate::context_stats::render(&self.context_report(session_id));
-            let (history, force_local) = {
-                let sessions = self.sessions.lock().unwrap();
-                sessions.get(session_id).map(|s| (s.history.clone(), s.force_local)).unwrap_or_default()
-            };
-            let mut history = history;
-            let mut user = Message::user(message.clone());
-            user.at = Some(conversation_log::now_local());
-            history.push(user);
-            return self.finish_toggle_turn(session_id, history, reply, force_local, &message).await.map(|reply| SentTurn { reply, via: "system".to_string(), note: None });
+        if allow_routines {
+            if let Some(reply) = self.info_command(session_id, &message) {
+                let (history, force_local) = {
+                    let sessions = self.sessions.lock().unwrap();
+                    sessions.get(session_id).map(|s| (s.history.clone(), s.force_local)).unwrap_or_default()
+                };
+                let mut history = history;
+                let mut user = Message::user(message.clone());
+                user.at = Some(conversation_log::now_local());
+                history.push(user);
+                return self.finish_toggle_turn(session_id, history, reply, force_local, &message).await.map(|reply| SentTurn { reply, via: "system".to_string(), note: None });
+            }
         }
         if allow_routines && message.trim().eq_ignore_ascii_case("/compact") {
             let reply = match self.compact_session(session_id).await {
@@ -1352,6 +1353,57 @@ impl Core {
             content: format!("the owner: {}\n\nLoki: {}", asked.chars().take(2000).collect::<String>(), answer.content.chars().take(6000).collect::<String>()),
             tags: Vec::new(), // auto-tagged by the store
             session_id: Some(session_id.to_string()),
+        })
+    }
+
+    /// Slash commands Loki answers itself without a model: `/context`, `/trusted`,
+    /// `/trust <device|host> <folder> [always|<minutes>]`, `/untrust <device|host> <folder>`.
+    fn info_command(&self, session_id: &str, message: &str) -> Option<String> {
+        let m = message.trim();
+        if m.eq_ignore_ascii_case("/context") {
+            return Some(crate::context_stats::render(&self.context_report(session_id)));
+        }
+        let rules = self.bridge.rules();
+        if m.eq_ignore_ascii_case("/trusted") {
+            let list = rules.trusted_workspaces();
+            if list.is_empty() {
+                return Some("No trusted folders. `/trust device ~/projects/x` (this computer's desktop app) or `/trust laptop ~/projects/x` trusts one for 2 hours; add `always` to keep it.".into());
+            }
+            let lines: Vec<String> = list
+                .into_iter()
+                .map(|(h, p, left)| format!("- {h}: {p} — {}", left.map(|s| format!("{} min left", s / 60 + 1)).unwrap_or_else(|| "always".into())))
+                .collect();
+            return Some(format!("Trusted folders (edits and non-destructive commands inside them stop asking):\n{}\n\n`/untrust <host> <folder>` removes one.", lines.join("\n")));
+        }
+        let (verb, rest) = m.split_once(char::is_whitespace).map(|(v, r)| (v, r.trim())).unwrap_or((m, ""));
+        let trust = verb.eq_ignore_ascii_case("/trust");
+        if !trust && !verb.eq_ignore_ascii_case("/untrust") {
+            return None;
+        }
+        let usage = "Usage: `/trust <device|host> <folder> [always|minutes]` or `/untrust <device|host> <folder>`. Hosts: device (the desktop app's computer), ".to_string() + &self.remote_hosts.join(", ");
+        let mut words = rest.split_whitespace();
+        let (Some(host), Some(path)) = (words.next(), words.next()) else { return Some(usage) };
+        let host = if matches!(host, "here" | "desktop" | "local") { crate::permission_rules::DEVICE_HOST } else { host };
+        if host != crate::permission_rules::DEVICE_HOST && !self.remote_hosts.iter().any(|h| h == host) {
+            return Some(format!("'{host}' isn't one I can reach. {usage}"));
+        }
+        if !trust {
+            return Some(if rules.untrust_workspace(host, path) { format!("No longer trusting {path} on {host}.") } else { format!("{path} wasn't trusted on {host}.") });
+        }
+        let ttl = match words.next() {
+            Some("always") | Some("permanent") => None,
+            Some(n) => match n.parse::<u64>() {
+                Ok(min) => Some(std::time::Duration::from_secs(min.clamp(1, 1440) * 60)),
+                Err(_) => return Some(usage),
+            },
+            None => Some(std::time::Duration::from_secs(120 * 60)),
+        };
+        Some(match rules.trust_workspace(host, path, ttl) {
+            Ok(p) => format!(
+                "Trusting {p} on {host} {}. File edits and non-destructive commands inside it won't ask; deletes, redirects, secrets and anything outside it still do.",
+                if ttl.is_none() { "until you remove it".to_string() } else { format!("for {} min", ttl.unwrap().as_secs() / 60) }
+            ),
+            Err(e) => e,
         })
     }
 

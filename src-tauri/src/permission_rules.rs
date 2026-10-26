@@ -52,11 +52,15 @@ pub struct PermissionRules {
     rules: Mutex<BTreeSet<String>>,
     /// host -> expiry of an in-memory session trust (never persisted).
     session_grants: Mutex<std::collections::HashMap<String, std::time::Instant>>,
+    /// Where permanent workspace trust is saved (`workspace_trust.json`); `None` = memory only.
+    ws_path: Option<PathBuf>,
+    /// Trusted folders: (host, path, expiry). `None` expiry = permanent (saved to `ws_path`).
+    workspaces: Mutex<Vec<(String, String, Option<std::time::Instant>)>>,
 }
 
 impl PermissionRules {
     pub fn in_memory() -> Self {
-        Self { path: None, rules: Mutex::new(BTreeSet::new()), session_grants: Mutex::default() }
+        Self { path: None, rules: Mutex::new(BTreeSet::new()), session_grants: Mutex::default(), ws_path: None, workspaces: Mutex::default() }
     }
 
     pub fn load(path: PathBuf) -> Self {
@@ -65,7 +69,15 @@ impl PermissionRules {
             .and_then(|raw| serde_json::from_str::<Vec<String>>(&raw).ok())
             .map(|v| v.into_iter().collect())
             .unwrap_or_default();
-        Self { path: Some(path), rules: Mutex::new(rules), session_grants: Mutex::default() }
+        let ws_path = path.with_file_name("workspace_trust.json");
+        let workspaces: Vec<(String, String, Option<std::time::Instant>)> = std::fs::read_to_string(&ws_path)
+            .ok()
+            .and_then(|raw| serde_json::from_str::<Vec<(String, String)>>(&raw).ok())
+            .unwrap_or_default()
+            .into_iter()
+            .map(|(h, p)| (h, p, None))
+            .collect();
+        Self { path: Some(path), rules: Mutex::new(rules), session_grants: Mutex::default(), ws_path: Some(ws_path), workspaces: Mutex::new(workspaces) }
     }
 
     fn save(&self, rules: &BTreeSet<String>) {
@@ -99,6 +111,9 @@ impl PermissionRules {
                     }
                 }
             }
+        }
+        if self.workspace_covers(tool, input) {
+            return true;
         }
         self.rules.lock().unwrap().contains(&rule_key(tool, input))
     }
@@ -300,6 +315,217 @@ impl PermissionRules {
         let mut g = self.session_grants.lock().unwrap();
         g.retain(|_, until| *until > std::time::Instant::now());
         g.contains_key(host)
+    }
+}
+
+/// Host name used for the desktop app's machine in workspace trust.
+pub const DEVICE_HOST: &str = "device";
+
+/// Folders that can never be trusted, and the secret-looking words that disqualify a path.
+const NEVER_TRUST_ROOTS: &[&str] = &["etc", "usr", "bin", "sbin", "boot", "dev", "proc", "sys", "var", "lib", "lib64", "root", "run", "opt"];
+
+/// A trusted folder in one comparable form: absolute, no `.`/`..`, no trailing slash, `~/` expanded
+/// to this server's home (the machines share the user name, so `~/x` means the same everywhere).
+/// `None` if it isn't a path.
+pub fn normalize_path(raw: &str) -> Option<String> {
+    let raw = raw.trim().trim_matches(|c| c == '"' || c == '\'');
+    let expanded = if raw == "~" {
+        dirs::home_dir()?.display().to_string()
+    } else if let Some(rest) = raw.strip_prefix("~/") {
+        format!("{}/{rest}", dirs::home_dir()?.display())
+    } else {
+        raw.to_string()
+    };
+    if !expanded.starts_with('/') {
+        return None;
+    }
+    let mut parts: Vec<&str> = Vec::new();
+    for c in expanded.split('/') {
+        match c {
+            "" => {}
+            "." | ".." => return None,
+            other => parts.push(other),
+        }
+    }
+    if parts.is_empty() {
+        return None;
+    }
+    Some(format!("/{}", parts.join("/")))
+}
+
+/// Why `path` is too broad or too sensitive to trust as a workspace (`Ok` carries the normalized form).
+pub fn check_trustable(raw: &str) -> Result<String, String> {
+    let path = normalize_path(raw).ok_or("give an absolute path (or ~/something) without .. in it")?;
+    let parts: Vec<&str> = path.trim_start_matches('/').split('/').collect();
+    let home = dirs::home_dir().map(|h| h.display().to_string()).unwrap_or_default();
+    if path == home || parts.len() < 2 || NEVER_TRUST_ROOTS.contains(&parts[0]) {
+        return Err(format!("{path} is too broad to trust — pick a project folder inside it"));
+    }
+    let lower = path.to_lowercase();
+    if SENSITIVE.iter().any(|w| lower.contains(w)) || parts.iter().any(|p| p.starts_with('.')) {
+        return Err(format!("{path} looks like it holds secrets or settings, so it can't be trusted as a workspace"));
+    }
+    Ok(path)
+}
+
+fn inside(folder: &str, path: &str) -> bool {
+    path == folder || path.strip_prefix(folder).is_some_and(|rest| rest.starts_with('/'))
+}
+
+/// Absolute-path-looking words in a shell command (`~/x`, `/a/b`, quotes stripped), normalized.
+fn command_paths(command: &str) -> Option<Vec<String>> {
+    let mut out = Vec::new();
+    for word in command.split_whitespace() {
+        let w = word.trim_matches(|c| c == '"' || c == '\'' || c == ';' || c == '(' || c == ')');
+        if w.starts_with('/') || w.starts_with("~/") || w == "~" {
+            out.push(normalize_path(w)?); // a path with .. in it is not covered
+        }
+    }
+    Some(out)
+}
+
+impl PermissionRules {
+    fn save_workspaces(&self, list: &[(String, String, Option<std::time::Instant>)]) {
+        let Some(path) = &self.ws_path else { return };
+        let perm: Vec<(&String, &String)> = list.iter().filter(|(_, _, u)| u.is_none()).map(|(h, p, _)| (h, p)).collect();
+        if let Some(parent) = path.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        if let Err(e) = std::fs::write(path, serde_json::to_vec_pretty(&perm).unwrap_or_default()) {
+            eprintln!("[loki-debug] couldn't save workspace trust (non-fatal): {e}");
+        }
+    }
+
+    /// Trusts a folder on `host` (`device` or a remote host): non-destructive edits and commands
+    /// inside it stop asking. `ttl: None` = permanent (saved). Returns the normalized path.
+    pub fn trust_workspace(&self, host: &str, raw_path: &str, ttl: Option<std::time::Duration>) -> Result<String, String> {
+        let path = check_trustable(raw_path)?;
+        let mut list = self.workspaces.lock().unwrap();
+        list.retain(|(h, p, _)| !(h == host && *p == path));
+        list.push((host.to_string(), path.clone(), ttl.map(|t| std::time::Instant::now() + t)));
+        self.save_workspaces(&list);
+        Ok(path)
+    }
+
+    pub fn untrust_workspace(&self, host: &str, raw_path: &str) -> bool {
+        let Some(path) = normalize_path(raw_path) else { return false };
+        let mut list = self.workspaces.lock().unwrap();
+        let before = list.len();
+        list.retain(|(h, p, _)| !(h == host && *p == path));
+        let removed = list.len() != before;
+        if removed {
+            self.save_workspaces(&list);
+        }
+        removed
+    }
+
+    /// (host, path, seconds left or None = permanent) for every live grant.
+    pub fn trusted_workspaces(&self) -> Vec<(String, String, Option<u64>)> {
+        let now = std::time::Instant::now();
+        let mut list = self.workspaces.lock().unwrap();
+        list.retain(|(_, _, u)| u.map(|u| u > now).unwrap_or(true));
+        let mut v: Vec<_> = list.iter().map(|(h, p, u)| (h.clone(), p.clone(), u.map(|u| u.saturating_duration_since(now).as_secs()))).collect();
+        v.sort();
+        v
+    }
+
+    fn workspace_trusted(&self, host: &str, path: &str) -> bool {
+        let now = std::time::Instant::now();
+        let mut list = self.workspaces.lock().unwrap();
+        list.retain(|(_, _, u)| u.map(|u| u > now).unwrap_or(true));
+        list.iter().any(|(h, folder, _)| h == host && inside(folder, path))
+    }
+
+    /// Whether a trusted folder covers this call: file writes/edits whose path is inside it, and
+    /// non-destructive commands that run in or only touch it. Anything with a redirect,
+    /// substitution, destructive word or secret-looking text still asks.
+    fn workspace_covers(&self, tool: &str, input: &Value) -> bool {
+        match tool.rsplit("__").next().unwrap_or(tool) {
+            "device_write_file" | "device_edit_file" => str_field(input, &["path", "file_path"]).and_then(normalize_path).is_some_and(|p| self.workspace_trusted(DEVICE_HOST, &p)),
+            "device_run_command" => {
+                let (Some(cmd), Some(cwd)) = (str_field(input, &["command"]), str_field(input, &["cwd"]).and_then(normalize_path)) else { return false };
+                grant_covers(cmd) && self.workspace_trusted(DEVICE_HOST, &cwd) && command_paths(cmd).is_some_and(|ps| ps.iter().all(|p| self.workspace_trusted(DEVICE_HOST, p)))
+            }
+            "remote_run_command" => {
+                let (Some(host), Some(cmd)) = (str_field(input, &["host"]), str_field(input, &["command"])) else { return false };
+                if !grant_covers(cmd) {
+                    return false;
+                }
+                let Some(paths) = command_paths(cmd) else { return false };
+                // Runs "in" a folder when it starts with `cd <folder>` ...
+                let cd_dir = cmd.trim().strip_prefix("cd ").and_then(|r| r.split(['&', ';']).next()).and_then(|d| normalize_path(d.trim()));
+                match cd_dir {
+                    Some(dir) => self.workspace_trusted(host, &dir) && paths.iter().all(|p| self.workspace_trusted(host, p)),
+                    // ... otherwise every path it names must be inside trusted folders (and it names at least one).
+                    None => !paths.is_empty() && paths.iter().all(|p| self.workspace_trusted(host, p)),
+                }
+            }
+            _ => false,
+        }
+    }
+}
+
+#[cfg(test)]
+mod workspace_tests {
+    use super::*;
+    use serde_json::json;
+
+    fn r() -> PermissionRules {
+        let r = PermissionRules::in_memory();
+        r.trust_workspace("laptop", "/home/user/Work/proj", None).unwrap();
+        r.trust_workspace(DEVICE_HOST, "/home/user/Desktop/Loki", Some(std::time::Duration::from_secs(60))).unwrap();
+        r
+    }
+
+    #[test]
+    fn broad_or_secret_folders_cannot_be_trusted() {
+        let r = PermissionRules::in_memory();
+        for bad in ["/", "/etc", "/usr/local/bin", "~", "relative/dir", "/home/user/a/../b", "~/.ssh", "/home/user/.config/loki", "/srv/keys.env"] {
+            assert!(r.trust_workspace("device", bad, None).is_err(), "{bad}");
+        }
+        assert!(r.trust_workspace("device", "/home/user/projects/x/", None).is_ok());
+    }
+
+    #[test]
+    fn device_edits_inside_the_folder_are_covered() {
+        let r = r();
+        assert!(r.is_allowed("device_write_file", &json!({"path": "/home/user/Desktop/Loki/src/a.rs", "content": "x"})));
+        assert!(!r.is_allowed("device_write_file", &json!({"path": "/home/user/Desktop/Loki2/a.rs"})));
+        assert!(!r.is_allowed("device_write_file", &json!({"path": "/home/user/Desktop/Loki/../x"})));
+        assert!(r.is_allowed("device_run_command", &json!({"command": "cargo test", "cwd": "/home/user/Desktop/Loki/src-tauri"})));
+        assert!(!r.is_allowed("device_run_command", &json!({"command": "rm -rf target", "cwd": "/home/user/Desktop/Loki"})));
+        assert!(!r.is_allowed("device_run_command", &json!({"command": "cat /etc/passwd", "cwd": "/home/user/Desktop/Loki"})));
+        assert!(!r.is_allowed("device_run_command", &json!({"command": "cargo test"})));
+    }
+
+    #[test]
+    fn remote_commands_must_run_in_or_only_touch_the_folder() {
+        let r = r();
+        let run = |c: &str| json!({"host": "laptop", "command": c});
+        assert!(r.is_allowed("remote_run_command", &run("cd /home/user/Work/proj && make build")));
+        assert!(r.is_allowed("remote_run_command", &run("touch /home/user/Work/proj/a.txt")));
+        assert!(!r.is_allowed("remote_run_command", &run("touch /home/user/Work/other/a.txt")));
+        assert!(!r.is_allowed("remote_run_command", &run("cd /home/user/Work/proj && cp x /tmp/y")));
+        assert!(!r.is_allowed("remote_run_command", &run("make build")), "no folder named, so it asks");
+        assert!(!r.is_allowed("remote_run_command", &run("cd /home/user/Work/proj && rm -rf build")));
+        assert!(!r.is_allowed("remote_run_command", &json!({"host": "hub", "command": "touch /home/user/Work/proj/a"})), "other host");
+    }
+
+    #[test]
+    fn grants_expire_revoke_and_permanent_ones_persist() {
+        let r = PermissionRules::in_memory();
+        r.trust_workspace(DEVICE_HOST, "/home/user/x/y", Some(std::time::Duration::ZERO)).unwrap();
+        assert!(r.trusted_workspaces().is_empty());
+        r.trust_workspace(DEVICE_HOST, "/home/user/x/y", None).unwrap();
+        assert!(r.untrust_workspace(DEVICE_HOST, "/home/user/x/y/"));
+        let dir = std::env::temp_dir().join(format!("loki-ws-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let a = PermissionRules::load(dir.join("always_allow.json"));
+        a.trust_workspace("hub", "/home/user/p/q", None).unwrap();
+        a.trust_workspace("hub", "/home/user/p/s", Some(std::time::Duration::from_secs(60))).unwrap();
+        let b = PermissionRules::load(dir.join("always_allow.json"));
+        assert_eq!(b.trusted_workspaces(), vec![("hub".to_string(), "/home/user/p/q".to_string(), None)]);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
 

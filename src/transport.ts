@@ -807,3 +807,31 @@ export async function setContextSettings(patch: Partial<ContextReport["settings"
   });
   if (!res.ok) throw new Error(await res.text());
 }
+
+// ---- workspace trust ----
+
+export type TrustedFolder = { host: string; path: string; seconds_left: number | null };
+
+export async function listWorkspaces(): Promise<{ workspaces: TrustedFolder[]; hosts: string[] }> {
+  const res = await fetch("/api/v1/permissions/workspaces", { headers: authHeaderIfPresent() });
+  if (!res.ok) throw new Error(await res.text());
+  return res.json();
+}
+
+export async function trustFolder(host: string, path: string, opts: { minutes?: number; permanent?: boolean }): Promise<void> {
+  const res = await fetch("/api/v1/permissions/workspaces/grant", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...authHeaderIfPresent() },
+    body: JSON.stringify({ host, path, ...opts }),
+  });
+  if (!res.ok) throw new Error(await res.text());
+}
+
+export async function untrustFolder(host: string, path: string): Promise<void> {
+  const res = await fetch("/api/v1/permissions/workspaces/revoke", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...authHeaderIfPresent() },
+    body: JSON.stringify({ host, path }),
+  });
+  if (!res.ok && res.status !== 404) throw new Error(await res.text());
+}
