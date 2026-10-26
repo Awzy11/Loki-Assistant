@@ -835,3 +835,41 @@ export async function untrustFolder(host: string, path: string): Promise<void> {
   });
   if (!res.ok && res.status !== 404) throw new Error(await res.text());
 }
+
+// ---- needs you ----
+
+export type NeedsItem = {
+  id: string;
+  title: string;
+  why: string;
+  source: string;
+  source_path: string;
+  kind: string;
+  score: number;
+  when: string | null;
+  next_action: string | null;
+};
+export type NeedsYou = {
+  date: string;
+  weekday: string;
+  state: { starting_state: string; mode: string; note: string };
+  items: NeedsItem[];
+  hidden_by_capacity: number;
+  snoozed: number;
+  focus: { current: { start: string; end: string; type: string; what: string } | null; next: { start: string; end: string; type: string; what: string } | null };
+};
+
+export async function getNeedsYou(): Promise<NeedsYou> {
+  const res = await fetch("/api/v1/needs-you", { headers: authHeaderIfPresent() });
+  if (!res.ok) throw new Error(await res.text());
+  return res.json();
+}
+
+export async function decideNeedsYou(item: Pick<NeedsItem, "id" | "title">, action: "done" | "defer" | "not_now" | "rate", opts: { days?: number; reason?: string; rating?: "up" | "down" } = {}): Promise<void> {
+  const res = await fetch("/api/v1/needs-you/decision", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...authHeaderIfPresent() },
+    body: JSON.stringify({ id: item.id, title: item.title, action, days: opts.days, reason: opts.reason ?? "", rating: opts.rating ?? "" }),
+  });
+  if (!res.ok) throw new Error(await res.text());
+}

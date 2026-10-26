@@ -39,6 +39,8 @@ import Lessons from "./Lessons";
 import Mic from "./Mic";
 import ContextPanel, { ContextChip } from "./ContextPanel";
 import Reports from "./Reports";
+import NeedsYouPage from "./NeedsYou";
+import { getNeedsYou } from "./transport";
 import Troubleshoot from "./Troubleshoot";
 import TurnActions from "./TurnActions";
 import Login from "./Login";
@@ -102,7 +104,8 @@ function isNarrowScreen(): boolean {
 
 function App() {
   const [loggedIn, setLoggedIn] = useState(() => !!getStoredApiToken());
-  const [view, setView] = useState<"chat" | "settings" | "lessons" | "reports">("chat");
+  const [view, setView] = useState<"chat" | "settings" | "lessons" | "reports" | "needs">("chat");
+  const [needsCount, setNeedsCount] = useState<number | null>(null);
   const [showTroubleshoot, setShowTroubleshoot] = useState(false);
   const [commands, setCommands] = useState<SlashCommand[]>([]);
   const [slashIndex, setSlashIndex] = useState(0);
@@ -120,6 +123,13 @@ function App() {
   const [liveStatus, setLiveStatus] = useState<string | null>(null);
   const [usage, setUsage] = useState<UsageInfo | null>(null);
   const [ctxReport, setCtxReport] = useState<ContextReport | null>(null);
+  useEffect(() => {
+    if (!loggedIn) return;
+    const load = () => getNeedsYou().then((d) => setNeedsCount(d.items.length)).catch(() => {});
+    load();
+    const t = window.setInterval(load, 10 * 60 * 1000);
+    return () => window.clearInterval(t);
+  }, [loggedIn]);
   const [showCtx, setShowCtx] = useState(false);
   const [sessions, setSessions] = useState<SessionSummary[]>([]);
   const [engineList, setEngineList] = useState<EngineList | null>(null);
@@ -652,6 +662,9 @@ function App() {
             >
               Settings
             </button>
+            <button type="button" className={view === "needs" ? "loki-nav-active" : ""} onClick={() => setView("needs")}>
+              Needs you{needsCount ? ` (${needsCount})` : ""}
+            </button>
             <button type="button" className={view === "lessons" ? "loki-nav-active" : ""} onClick={() => setView("lessons")}>
               Lessons
             </button>
@@ -674,7 +687,9 @@ function App() {
       {showCtx && ctxReport && currentId && (
         <ContextPanel sessionId={currentId} report={ctxReport} onClose={() => setShowCtx(false)} onChanged={setCtxReport} onCompact={() => void send("/compact")} />
       )}
-      {view === "reports" ? (
+      {view === "needs" ? (
+        <NeedsYouPage onCount={setNeedsCount} />
+      ) : view === "reports" ? (
         <Reports />
       ) : view === "lessons" ? (
         <Lessons />

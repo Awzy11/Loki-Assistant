@@ -644,7 +644,12 @@ impl Core {
             _ => (message, false),
         };
         if allow_routines {
-            if let Some(reply) = self.info_command(session_id, &message) {
+            let info_reply = if message.trim().eq_ignore_ascii_case("/needsyou") {
+                Some(crate::needs_you::render(&crate::needs_you::build(&self.obsidian).await))
+            } else {
+                self.info_command(session_id, &message)
+            };
+            if let Some(reply) = info_reply {
                 let (history, force_local) = {
                     let sessions = self.sessions.lock().unwrap();
                     sessions.get(session_id).map(|s| (s.history.clone(), s.force_local)).unwrap_or_default()
@@ -1354,6 +1359,24 @@ impl Core {
             tags: Vec::new(), // auto-tagged by the store
             session_id: Some(session_id.to_string()),
         })
+    }
+
+    /// The "Needs you" list (see `needs_you.rs`).
+    pub async fn needs_you(&self) -> serde_json::Value {
+        crate::needs_you::build(&self.obsidian).await
+    }
+
+    /// Records a decision on a "Needs you" item and appends it to the vault's findings file.
+    pub async fn needs_you_decide(&self, id: &str, title: &str, action: &str, days: Option<i64>, reason: &str, rating: &str) -> Result<(), String> {
+        let today = crate::needs_you::clock().date;
+        let line = crate::needs_you::record(id, title, action, days, reason, rating, &today)?;
+        // Plain decisions stay in the local store; only ones with a reason or rating are worth a vault line.
+        if reason.trim().is_empty() && rating.is_empty() && action != "defer" {
+            return Ok(());
+        }
+        let path = "AI Infrastructure/findings/needs-you-findings.md";
+        let text = if self.obsidian.read_file(path).await.is_ok() { format!("{line}\n") } else { format!("{}{line}\n", crate::needs_you::FINDINGS_HEADER) };
+        self.obsidian.append_content(path, &text).await.map_err(|e| e.to_string())
     }
 
     /// Slash commands Loki answers itself without a model: `/context`, `/trusted`,

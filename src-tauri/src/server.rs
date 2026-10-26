@@ -304,6 +304,8 @@ pub fn router(core: Arc<Core>, static_dir: Option<PathBuf>) -> Router {
         .route("/api/v1/permissions/workspaces", get(ws_list))
         .route("/api/v1/permissions/workspaces/grant", post(ws_grant))
         .route("/api/v1/permissions/workspaces/revoke", post(ws_revoke))
+        .route("/api/v1/needs-you", get(v1_needs_you))
+        .route("/api/v1/needs-you/decision", post(v1_needs_you_decision))
         .route("/api/v1/context", get(v1_context))
         .route("/api/v1/context/settings", post(v1_context_settings))
         .route("/api/v1/troubleshoot", post(v1_troubleshoot).layer(axum::extract::DefaultBodyLimit::max(40 * 1024 * 1024)))
@@ -677,6 +679,33 @@ struct AuditSettingsRequest {
 
 async fn v1_audit_settings(Json(req): Json<AuditSettingsRequest>) -> Result<StatusCode, (StatusCode, String)> {
     crate::lessons::set_auto(&req.auto).map(|_| StatusCode::OK).map_err(|e| (StatusCode::BAD_REQUEST, e))
+}
+
+/// `GET /api/v1/needs-you` — the ranked "Needs you" list (see `needs_you.rs`).
+async fn v1_needs_you(State(core): State<Arc<Core>>) -> Json<serde_json::Value> {
+    Json(core.needs_you().await)
+}
+
+#[derive(Deserialize)]
+struct NeedsYouDecision {
+    id: String,
+    #[serde(default)]
+    title: String,
+    /// done | defer | not_now | rate
+    action: String,
+    #[serde(default)]
+    days: Option<i64>,
+    #[serde(default)]
+    reason: String,
+    /// up | down | ""
+    #[serde(default)]
+    rating: String,
+}
+
+/// `POST /api/v1/needs-you/decision` — mark an item done, defer it N days, or set it aside for today;
+/// optionally with a reason and a thumbs rating (those also go to the vault's findings file).
+async fn v1_needs_you_decision(State(core): State<Arc<Core>>, Json(req): Json<NeedsYouDecision>) -> Result<StatusCode, (StatusCode, String)> {
+    core.needs_you_decide(&req.id, &req.title, &req.action, req.days, &req.reason, &req.rating).await.map(|_| StatusCode::OK).map_err(|e| (StatusCode::BAD_REQUEST, e))
 }
 
 /// `GET /api/v1/context?session_id=…` — what fills this conversation's context window, how close

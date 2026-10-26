@@ -874,3 +874,28 @@ html, body { max-width: 100%; overflow-x: hidden; }
 .loki-collapsible > summary::before { content: "▸"; opacity: 0.6; }
 .loki-collapsible[open] > summary::before { content: "▾"; }
 .loki-collapsible > summary h2 { margin: 0.5rem 0; }
+
+/* needs you */
+.loki-ny { padding: 1rem 0; display: grid; gap: 0.8rem; overflow-y: auto; }
+.loki-ny-head { display: flex; justify-content: space-between; align-items: center; }
+.loki-ny-head h2 { margin: 0; font-size: 1.05rem; }
+.loki-ny-head button, .loki-ny-actions button { padding: 0.25rem 0.65rem; border-radius: 6px; border: 1px solid #33333d; background: transparent; color: #a3a3ad; font-size: 0.78rem; cursor: pointer; }
+.loki-ny-head button:hover, .loki-ny-actions button:hover:not(:disabled) { border-color: #4a6fd6; color: #e6e6ea; }
+.loki-ny-actions button:disabled { opacity: 0.5; cursor: default; }
+.loki-ny-card { background: #1f2028; border: 1px solid #26262e; border-radius: 10px; padding: 0.8rem 0.95rem; display: grid; gap: 0.35rem; }
+.loki-ny-card h3 { margin: 0; font-size: 0.98rem; font-weight: 600; }
+.loki-ny-meta { display: flex; gap: 0.5rem; align-items: center; font-size: 0.7rem; }
+.loki-ny-kind { text-transform: uppercase; letter-spacing: 0.05em; padding: 0.05rem 0.45rem; border-radius: 999px; border: 1px solid #33333d; color: #a3a3ad; }
+.loki-ny-kind-event { color: #e6c76b; border-color: #6b5a22; }
+.loki-ny-kind-task { color: #7ed6a0; border-color: #2c6b45; }
+.loki-ny-kind-loki { color: #8aa4ff; border-color: #34498f; }
+.loki-ny-when { color: #a3a3ad; font-variant-numeric: tabular-nums; }
+.loki-ny-why { margin: 0; color: #a3a3ad; font-size: 0.82rem; }
+.loki-ny-next { margin: 0; font-size: 0.82rem; }
+.loki-ny-reason { padding: 0.35rem 0.6rem; border-radius: 8px; border: 1px solid #33333d; background: #1c1d24; color: #e6e6ea; font: inherit; font-size: 0.8rem; margin-top: 0.2rem; }
+.loki-ny-actions { display: flex; flex-wrap: wrap; gap: 0.35rem; align-items: center; }
+.loki-ny-rate { margin-left: auto; display: inline-flex; gap: 0.25rem; }
+.loki-ny-on { border-color: #4a6fd6 !important; background: rgba(74, 111, 214, 0.2) !important; }
+.loki-ny-note, .loki-ny-focus, .loki-ny-foot { margin: 0; font-size: 0.82rem; color: #a3a3ad; }
+.loki-ny-err { margin: 0; color: #e0605c; font-size: 0.8rem; }
+.loki-ny-chip { background: none; border: 0; padding: 0; margin-left: 0.4rem; font: inherit; color: inherit; cursor: pointer; text-decoration: underline dotted; }

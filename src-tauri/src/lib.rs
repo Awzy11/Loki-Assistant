@@ -21,6 +21,7 @@ pub mod troubleshoot;
 pub mod knowledge;
 pub mod local_context;
 pub mod mcp_hub;
+pub mod needs_you;
 pub mod mcp_server;
 pub mod obsidian;
 pub mod activity_log;

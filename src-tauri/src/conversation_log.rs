@@ -42,6 +42,11 @@ fn local_date_today() -> String {
     run_date(&["+%Y-%m-%d"]).unwrap_or_else(|| format_utc_date(now_unix_secs()))
 }
 
+/// `date +<fmt>` for the server's local time zone (e.g. `"%Y-%m-%d"`); `None` if `date` fails.
+pub fn date_format(fmt: &str) -> Option<String> {
+    run_date(&[&format!("+{fmt}")])
+}
+
 fn run_date(args: &[&str]) -> Option<String> {
     let output = std::process::Command::new("date").args(args).output().ok()?;
     if !output.status.success() {

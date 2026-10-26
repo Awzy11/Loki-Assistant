@@ -18,7 +18,7 @@ fn commands_dir() -> Option<PathBuf> {
 }
 
 /// Names reserved for Loki's own handling.
-const RESERVED: &[&str] = &["exit", "clear", "compact", "context", "trust", "untrust", "trusted", "cloud"];
+const RESERVED: &[&str] = &["exit", "clear", "compact", "context", "needsyou", "trust", "untrust", "trusted", "cloud"];
 
 pub fn expand(message: &str) -> Option<Expanded> {
     expand_in(message, &commands_dir()?)
@@ -60,6 +60,7 @@ pub fn list() -> Vec<CommandInfo> {
     let mut out = vec![
         CommandInfo { name: "clear".into(), description: "Start a new conversation".into() },
         CommandInfo { name: "context".into(), description: "Show what fills the context window and how close autocompact is".into() },
+        CommandInfo { name: "needsyou".into(), description: "What needs you now: a short ranked list from today's note, the week and Upcoming Events".into() },
         CommandInfo { name: "trust".into(), description: "Trust a folder on this computer or another host: /trust <device|host> <folder> [always|minutes]".into() },
         CommandInfo { name: "untrust".into(), description: "Stop trusting a folder: /untrust <device|host> <folder>".into() },
         CommandInfo { name: "trusted".into(), description: "List the trusted folders".into() },
