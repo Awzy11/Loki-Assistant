@@ -272,8 +272,10 @@ function PermissionRulesSettings() {
     refresh();
   }, []);
   return (
-    <div className="loki-settings-section">
-      <h2>Always-allowed actions</h2>
+    <details className="loki-settings-section loki-collapsible">
+      <summary>
+        <h2>Always-allowed actions{rules ? ` (${rules.length})` : ""}</h2>
+      </summary>
       <p className="loki-settings-note">
         Saved on the server, so they apply on every device. Each is as narrow as the action you approved
         (the exact command, the file, the website). Deletes and other outward-facing actions always ask.
@@ -288,7 +290,7 @@ function PermissionRulesSettings() {
           </button>
         </div>
       ))}
-    </div>
+    </details>
   );
 }
 

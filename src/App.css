@@ -868,3 +868,9 @@ html, body { max-width: 100%; overflow-x: hidden; }
 .loki-ctx-controls label { display: flex; gap: 0.5rem; align-items: center; flex-wrap: wrap; }
 .loki-ctx-controls input[type="number"] { width: 4.5rem; }
 .loki-ctx-actions { margin-top: 0.6rem; display: flex; justify-content: flex-end; }
+
+.loki-collapsible > summary { cursor: pointer; list-style: none; display: flex; align-items: center; gap: 0.4rem; }
+.loki-collapsible > summary::-webkit-details-marker { display: none; }
+.loki-collapsible > summary::before { content: "▸"; opacity: 0.6; }
+.loki-collapsible[open] > summary::before { content: "▾"; }
+.loki-collapsible > summary h2 { margin: 0.5rem 0; }
