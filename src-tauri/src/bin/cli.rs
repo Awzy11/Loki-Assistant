@@ -466,6 +466,12 @@ async fn main() {
                 }
             }
             "commands" => print_json(Ctx::new(false)?.get("/api/v1/commands")).await,
+            "needs" => print_json(Ctx::new(false)?.get("/api/v1/needs-you")).await,
+            "needs-decide" if args.len() >= 4 => {
+                let ctx = Ctx::new(false)?;
+                let days: Option<i64> = args.get(5).and_then(|d| d.parse().ok());
+                print_json(ctx.post("/api/v1/needs-you/decision").json(&json!({ "id": a(1), "title": a(2), "action": a(3), "days": days, "reason": args.get(4).cloned().unwrap_or_default() }))).await
+            }
             "context" => print_json(Ctx::new(false)?.get(&format!("/api/v1/context?session_id={}", a(1)))).await,
             "lessons" => print_json(Ctx::new(false)?.get("/api/v1/lessons")).await,
             "lesson" if args.len() >= 3 => {

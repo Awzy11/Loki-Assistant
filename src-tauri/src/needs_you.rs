@@ -209,7 +209,18 @@ fn fnv(s: &str) -> String {
     format!("{h:016x}")
 }
 
+/// Titles stay one readable line: cut at a word boundary near 110 characters.
+fn shorten(title: &str) -> String {
+    if title.chars().count() <= 110 {
+        return title.to_string();
+    }
+    let cut: String = title.chars().take(110).collect();
+    let cut = cut.rsplit_once(' ').map(|(a, _)| a.to_string()).unwrap_or(cut);
+    format!("{}…", cut.trim_end_matches([':', ',', ' ', '·', '—', '-']))
+}
+
 fn item(kind: &str, title: &str, why: String, source: &str, path: &str, score: i32) -> Item {
+    let title = &shorten(title);
     Item {
         id: fnv(&format!("{path}|{title}")),
         title: title.to_string(),
