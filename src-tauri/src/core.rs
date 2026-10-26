@@ -123,6 +123,8 @@ pub struct Core {
     /// calling scope.
     obsidian: Arc<ObsidianClient>,
     claude: ClaudeClient,
+    /// `[remote] hosts` from config, for the session host-grant route.
+    remote_hosts: Vec<String>,
     tools: ToolRegistry,
     /// Loki's own MCP client; connected in the background by `spawn_mcp_connect`.
     mcp: Arc<crate::mcp_hub::McpHub>,
@@ -308,6 +310,7 @@ impl Core {
             _ => None,
         });
         let mcp = crate::mcp_hub::McpHub::from_config(&config.mcp);
+        let remote_hosts = config.remote.hosts.clone();
         let tools = ToolRegistry::with_mcp(
             mcp.clone(),
             crate::tool_policy::ToolPolicy::new(&config.claude.extra_allowed_tools),
@@ -324,6 +327,7 @@ impl Core {
             knowledge,
             obsidian,
             claude,
+            remote_hosts,
             tools,
             mcp,
             sessions: Arc::new(StdMutex::new(HashMap::new())),
@@ -562,6 +566,11 @@ impl Core {
     /// Called once from `loki-server`'s startup; other binaries that embed a `Core` skip it.
     pub fn spawn_mcp_connect(&self) {
         self.mcp.spawn_connect_all();
+    }
+
+    /// SSH hosts Loki may run commands on (`[remote] hosts`).
+    pub fn remote_hosts(&self) -> &[String] {
+        &self.remote_hosts
     }
 
     pub fn mcp_status(&self) -> Vec<crate::mcp_hub::ServerStatus> {

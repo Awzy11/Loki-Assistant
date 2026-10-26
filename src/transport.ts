@@ -540,6 +540,34 @@ export async function removePermissionRule(rule: string): Promise<void> {
 }
 
 
+// ---- Session host trust: non-destructive remote commands on a host stop asking for a while ----
+
+export type HostGrants = { hosts: { host: string; seconds_left: number }[]; configured: string[] };
+
+export async function listHostGrants(): Promise<HostGrants> {
+  const res = await fetch("/api/v1/permissions/hosts", { headers: authHeaderIfPresent() });
+  if (!res.ok) throw new Error(await res.text());
+  return res.json();
+}
+
+export async function grantHost(host: string, minutes = 120): Promise<void> {
+  const res = await fetch("/api/v1/permissions/hosts/grant", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...authHeaderIfPresent() },
+    body: JSON.stringify({ host, minutes }),
+  });
+  if (!res.ok) throw new Error(await res.text());
+}
+
+export async function revokeHost(host: string): Promise<void> {
+  const res = await fetch("/api/v1/permissions/hosts/revoke", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...authHeaderIfPresent() },
+    body: JSON.stringify({ host }),
+  });
+  if (!res.ok && res.status !== 404) throw new Error(await res.text());
+}
+
 // ---- engine picker ----
 
 export type Engine = { id: string; label: string; kind: string; cloud: boolean };

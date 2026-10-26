@@ -373,6 +373,10 @@ pub async fn run_turn(
 
             eprintln!("[loki-debug] executing tool {name} with args {effective_args:?}");
             let result = registry.execute(&name, &effective_args, ctx).await;
+            // Automatic activity log: one line per vault write, in code (best effort, never fails the call).
+            if let Some((tool, path)) = crate::activity_log::vault_write(&name, &effective_args) {
+                crate::activity_log::record(ctx.obsidian, &tool, &path, !result.starts_with("error:"), &effective_args).await;
+            }
             eprintln!("[loki-debug] tool result: {}", &result[..result.floor_char_boundary(result.len().min(300))]);
             if !result.starts_with("error:") {
                 piped.push((name.clone(), result.clone()));

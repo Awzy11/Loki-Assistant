@@ -5,6 +5,10 @@ import {
   getStoredApiToken,
   listPermissionRules,
   removePermissionRule,
+  listHostGrants,
+  grantHost,
+  revokeHost,
+  type HostGrants,
   saveClaudeConfig,
   saveLlmConfig,
   setStoredApiToken,
@@ -284,6 +288,47 @@ function PermissionRulesSettings() {
   );
 }
 
+function TrustedHostsSettings() {
+  const [data, setData] = useState<HostGrants | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const refresh = () => listHostGrants().then(setData).catch((e) => setError(String(e)));
+  useEffect(() => {
+    refresh();
+  }, []);
+  return (
+    <div className="loki-settings-section">
+      <h2>Trusted remote hosts</h2>
+      <p className="loki-settings-note">
+        Trust a host for a while and Loki stops asking before non-destructive commands there. Read-only commands
+        already run without asking. Deletes, sudo, redirects, command substitution and anything touching keys or
+        tokens still ask. Held in server memory only: it expires on its own and is cleared when Loki restarts.
+      </p>
+      {error && <div className="loki-settings-status">{error}</div>}
+      {data?.configured.length === 0 && <div className="loki-settings-status">No remote hosts configured.</div>}
+      {data?.configured.map((host) => {
+        const grant = data.hosts.find((g) => g.host === host);
+        return (
+          <div key={host} className="loki-rule-row">
+            <code>{host}</code>
+            {grant ? (
+              <>
+                <span>trusted, {Math.ceil(grant.seconds_left / 60)} min left</span>
+                <button type="button" onClick={() => revokeHost(host).then(refresh).catch((e) => setError(String(e)))}>
+                  Revoke
+                </button>
+              </>
+            ) : (
+              <button type="button" onClick={() => grantHost(host, 120).then(refresh).catch((e) => setError(String(e)))}>
+                Trust for 2 hours
+              </button>
+            )}
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
 import NotificationSettings from "./Notifications";
 
 export default function Settings() {
@@ -300,6 +345,7 @@ export default function Settings() {
       <BackendForm section="embedding" label="Embedding model" />
       <ClaudeConfigForm />
       <PermissionRulesSettings />
+      <TrustedHostsSettings />
     </div>
   );
 }

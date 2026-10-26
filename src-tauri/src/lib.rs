@@ -22,6 +22,7 @@ pub mod local_context;
 pub mod mcp_hub;
 pub mod mcp_server;
 pub mod obsidian;
+pub mod activity_log;
 pub mod permission_rules;
 pub mod permissions;
 pub mod providers;

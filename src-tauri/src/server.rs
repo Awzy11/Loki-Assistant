@@ -318,6 +318,9 @@ pub fn router(core: Arc<Core>, static_dir: Option<PathBuf>) -> Router {
         .route("/api/v1/engines", get(engines_list).post(engines_set))
         .route("/api/v1/permissions/rules", get(rules_list).post(rules_add))
         .route("/api/v1/permissions/rules/remove", post(rules_remove))
+        .route("/api/v1/permissions/hosts", get(hosts_list))
+        .route("/api/v1/permissions/hosts/grant", post(hosts_grant))
+        .route("/api/v1/permissions/hosts/revoke", post(hosts_revoke))
         .route_layer(middleware::from_fn(crate::auth::require_bearer_token))
         .with_state(core.clone());
 
@@ -867,6 +870,41 @@ struct RuleRemoveRequest {
 
 async fn rules_remove(State(core): State<Arc<Core>>, Json(req): Json<RuleRemoveRequest>) -> StatusCode {
     if core.bridge().rules().remove(&req.rule) { StatusCode::OK } else { StatusCode::NOT_FOUND }
+}
+
+/// `GET /api/v1/permissions/hosts` — hosts currently trusted for this server session, with seconds left.
+async fn hosts_list(State(core): State<Arc<Core>>) -> Json<serde_json::Value> {
+    let hosts: Vec<serde_json::Value> = core.bridge().rules().granted_hosts().into_iter().map(|(h, s)| serde_json::json!({ "host": h, "seconds_left": s })).collect();
+    Json(serde_json::json!({ "hosts": hosts, "configured": core.remote_hosts() }))
+}
+
+#[derive(Deserialize)]
+struct HostGrantRequest {
+    host: String,
+    /// Minutes of trust; clamped to 1..=240, default 120.
+    #[serde(default)]
+    minutes: Option<u64>,
+}
+
+/// `POST /api/v1/permissions/hosts/grant` — trust a configured remote host for a while: non-destructive
+/// commands there stop asking. In memory only (never saved), gone on restart. Destructive words, redirects,
+/// command substitution and secret-looking paths still ask.
+async fn hosts_grant(State(core): State<Arc<Core>>, Json(req): Json<HostGrantRequest>) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    if !core.remote_hosts().iter().any(|h| *h == req.host) {
+        return Err((StatusCode::BAD_REQUEST, format!("'{}' is not a configured remote host", req.host)));
+    }
+    let minutes = req.minutes.unwrap_or(120).clamp(1, 240);
+    core.bridge().rules().grant_host(&req.host, std::time::Duration::from_secs(minutes * 60));
+    Ok(Json(serde_json::json!({ "host": req.host, "minutes": minutes })))
+}
+
+#[derive(Deserialize)]
+struct HostRevokeRequest {
+    host: String,
+}
+
+async fn hosts_revoke(State(core): State<Arc<Core>>, Json(req): Json<HostRevokeRequest>) -> StatusCode {
+    if core.bridge().rules().revoke_host(&req.host) { StatusCode::OK } else { StatusCode::NOT_FOUND }
 }
 
 /// `GET /api/v1/mcp` — which MCP servers Loki is connected to and how many tools each gave it.
