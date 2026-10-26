@@ -31,10 +31,13 @@ import {
   type StreamEvent,
   type Turn,
   type UsageInfo,
+  type ContextReport,
+  getContext,
 } from "./transport";
 import Settings from "./Settings";
 import Lessons from "./Lessons";
 import Mic from "./Mic";
+import ContextPanel, { ContextChip } from "./ContextPanel";
 import Reports from "./Reports";
 import Troubleshoot from "./Troubleshoot";
 import TurnActions from "./TurnActions";
@@ -116,9 +119,16 @@ function App() {
   const [live, setLive] = useState<Block[] | null>(null);
   const [liveStatus, setLiveStatus] = useState<string | null>(null);
   const [usage, setUsage] = useState<UsageInfo | null>(null);
+  const [ctxReport, setCtxReport] = useState<ContextReport | null>(null);
+  const [showCtx, setShowCtx] = useState(false);
   const [sessions, setSessions] = useState<SessionSummary[]>([]);
   const [engineList, setEngineList] = useState<EngineList | null>(null);
   const [currentId, setCurrentId] = useState<string | null>(getCurrentSessionId());
+  // Refreshed when the conversation changes and after every turn (sending flips back to false).
+  useEffect(() => {
+    if (!loggedIn || !currentId || sending) return;
+    getContext(currentId).then(setCtxReport).catch(() => {});
+  }, [loggedIn, currentId, sending, history.length]);
   const [sidebarOpen, setSidebarOpen] = useState(() => {
     // On a phone the sidebar is an overlay drawer: never start with it covering the chat.
     if (isNarrowScreen()) return false;
@@ -656,10 +666,14 @@ function App() {
         <span className="loki-subtitle">
           Auto: Claude when it helps, a local model for anything sensitive
           {usageChip(usage)}
+          <ContextChip report={ctxReport} onClick={() => setShowCtx(true)} />
         </span>
       </header>
 
       {showTroubleshoot && <Troubleshoot onClose={() => setShowTroubleshoot(false)} />}
+      {showCtx && ctxReport && currentId && (
+        <ContextPanel sessionId={currentId} report={ctxReport} onClose={() => setShowCtx(false)} onChanged={setCtxReport} onCompact={() => void send("/compact")} />
+      )}
       {view === "reports" ? (
         <Reports />
       ) : view === "lessons" ? (

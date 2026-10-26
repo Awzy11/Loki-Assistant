@@ -779,3 +779,31 @@ export async function removePushSubscription(endpoint: string): Promise<void> {
 export async function sendTestPush(): Promise<void> {
   await postJson("/api/v1/push/test", {});
 }
+
+// ---- context controls ----
+
+export type ContextReport = {
+  window: number;
+  used: number;
+  breakdown: { system: number; tools: number; summary: number; history: number };
+  history_budget: number;
+  turns: { total: number; summarized: number; verbatim: number };
+  autocompact: { enabled: boolean; at_tokens: number; at_turns: number; unsummarized_tokens: number; unsummarized_turns: number; percent: number };
+  last_measured: { promptTokens: number; completionTokens: number } | null;
+  settings: { autocompact: boolean; history_fraction: number; num_ctx: number; max_turns: number };
+};
+
+export async function getContext(sessionId: string): Promise<ContextReport> {
+  const res = await fetch(`/api/v1/context?session_id=${encodeURIComponent(sessionId)}`, { headers: authHeaderIfPresent() });
+  if (!res.ok) throw new Error(await res.text());
+  return res.json();
+}
+
+export async function setContextSettings(patch: Partial<ContextReport["settings"]>): Promise<void> {
+  const res = await fetch("/api/v1/context/settings", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...authHeaderIfPresent() },
+    body: JSON.stringify(patch),
+  });
+  if (!res.ok) throw new Error(await res.text());
+}

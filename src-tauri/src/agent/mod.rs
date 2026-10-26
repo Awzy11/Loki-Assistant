@@ -141,7 +141,7 @@ async fn build_context_window(
 }
 
 /// Fewest recent messages ever sent verbatim, however small the token budget.
-const MIN_WINDOW_MESSAGES: usize = 4;
+pub(crate) const MIN_WINDOW_MESSAGES: usize = 4;
 
 /// Runs one full turn: takes the conversation so far (already including the new user
 /// message), loops through tool calls until the model produces a plain reply, and
@@ -257,7 +257,11 @@ pub async fn run_turn(
             })
             .await?;
         if let Some(info) = llm.take_usage() {
-            emit(sink, ChatEvent::Usage { info });
+            if info["kind"] == "context" {
+                crate::context_stats::record_measured(session_id, &info);
+            } else {
+                emit(sink, ChatEvent::Usage { info });
+            }
         }
         if !reply.thinking.trim().is_empty() {
             emit(sink, ChatEvent::Thinking { text: reply.thinking.chars().take(6000).collect() });

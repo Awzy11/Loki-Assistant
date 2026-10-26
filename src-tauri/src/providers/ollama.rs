@@ -97,6 +97,11 @@ struct ChatRequest<'a> {
 #[derive(Debug, Deserialize)]
 struct ChatResponse {
     message: Message,
+    /// Final chunk only: tokens the model read for this request / wrote in its answer.
+    #[serde(default)]
+    prompt_eval_count: Option<u64>,
+    #[serde(default)]
+    eval_count: Option<u64>,
 }
 
 #[derive(Debug, serde::Serialize)]
@@ -113,11 +118,13 @@ struct EmbedResponse {
 pub struct OllamaClient {
     http: reqwest::Client,
     config: OllamaConfig,
+    /// Token counts from the last chat call, handed to the agent loop by `take_usage`.
+    last_usage: std::sync::Mutex<Option<serde_json::Value>>,
 }
 
 impl OllamaClient {
     pub fn new(config: OllamaConfig) -> Self {
-        Self { http: reqwest::Client::new(), config }
+        Self { http: reqwest::Client::new(), config, last_usage: std::sync::Mutex::new(None) }
     }
 
     /// Streaming variant of `chat_impl`: Ollama's `stream: true` mode returns NDJSON, one
@@ -146,6 +153,9 @@ impl OllamaClient {
                 return Ok(());
             }
             let chunk: ChatResponse = serde_json::from_slice(line)?;
+            if let Some(prompt) = chunk.prompt_eval_count {
+                *self.last_usage.lock().unwrap() = Some(serde_json::json!({ "kind": "context", "promptTokens": prompt, "completionTokens": chunk.eval_count.unwrap_or(0) }));
+            }
             if !chunk.message.content.is_empty() {
                 on_delta(&chunk.message.content);
                 out.content.push_str(&chunk.message.content);
@@ -211,6 +221,10 @@ impl LlmProvider for OllamaClient {
     /// Ollama runs locally — never sends data off this machine.
     fn is_cloud(&self) -> bool {
         false
+    }
+
+    fn take_usage(&self) -> Option<serde_json::Value> {
+        self.last_usage.lock().unwrap().take()
     }
 
     fn name(&self) -> &str {

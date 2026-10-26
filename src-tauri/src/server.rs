@@ -301,6 +301,8 @@ pub fn router(core: Arc<Core>, static_dir: Option<PathBuf>) -> Router {
         .route("/api/v1/lessons", get(v1_lessons))
         .route("/api/v1/lessons/update", post(v1_lessons_update))
         .route("/api/v1/audit/settings", post(v1_audit_settings))
+        .route("/api/v1/context", get(v1_context))
+        .route("/api/v1/context/settings", post(v1_context_settings))
         .route("/api/v1/troubleshoot", post(v1_troubleshoot).layer(axum::extract::DefaultBodyLimit::max(40 * 1024 * 1024)))
         .route("/api/v1/troubleshoot/{id}", get(v1_troubleshoot_status))
         .route("/api/v1/fix", post(v1_fix))
@@ -662,6 +664,18 @@ struct AuditSettingsRequest {
 
 async fn v1_audit_settings(Json(req): Json<AuditSettingsRequest>) -> Result<StatusCode, (StatusCode, String)> {
     crate::lessons::set_auto(&req.auto).map(|_| StatusCode::OK).map_err(|e| (StatusCode::BAD_REQUEST, e))
+}
+
+/// `GET /api/v1/context?session_id=…` — what fills this conversation's context window, how close
+/// autocompact is, and the live context settings (see `Core::context_report`).
+async fn v1_context(State(core): State<Arc<Core>>, Query(params): Query<HashMap<String, String>>) -> Json<serde_json::Value> {
+    Json(core.context_report(params.get("session_id").map(String::as_str).unwrap_or("")))
+}
+
+/// `POST /api/v1/context/settings` — any of `autocompact`, `history_fraction`, `num_ctx`,
+/// `max_turns`; applies from the next turn and is saved across restarts.
+async fn v1_context_settings(Json(patch): Json<serde_json::Value>) -> Result<Json<crate::context_stats::ContextSettings>, (StatusCode, String)> {
+    crate::context_stats::update(&patch).map(Json).map_err(|e| (StatusCode::BAD_REQUEST, e))
 }
 
 #[derive(Deserialize)]

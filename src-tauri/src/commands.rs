@@ -18,7 +18,7 @@ fn commands_dir() -> Option<PathBuf> {
 }
 
 /// Names reserved for Loki's own handling.
-const RESERVED: &[&str] = &["exit", "clear", "compact", "cloud"];
+const RESERVED: &[&str] = &["exit", "clear", "compact", "context", "cloud"];
 
 pub fn expand(message: &str) -> Option<Expanded> {
     expand_in(message, &commands_dir()?)
@@ -59,6 +59,7 @@ pub struct CommandInfo {
 pub fn list() -> Vec<CommandInfo> {
     let mut out = vec![
         CommandInfo { name: "clear".into(), description: "Start a new conversation".into() },
+        CommandInfo { name: "context".into(), description: "Show what fills the context window and how close autocompact is".into() },
         CommandInfo { name: "compact".into(), description: "Fold older turns into a summary and file them for recall (frees context)".into() },
         CommandInfo { name: "cloud".into(), description: "Send this one message to a cloud model even if the privacy check held it back: /cloud <message>".into() },
         CommandInfo { name: "exit".into(), description: "Keep this conversation local-only (nothing goes to Claude)".into() },

@@ -144,7 +144,6 @@ pub struct Core {
     agent_cfg: crate::config::AgentConfig,
     speech_cfg: crate::speech::SpeechConfig,
     /// Tokens of conversation history sent verbatim to the local model (see `context_window`).
-    history_budget_tokens: usize,
     /// CLI sessions used as cache vehicles by the inference provider (see `providers::claude_cli`).
     claude_sessions: Arc<crate::providers::claude_cli::ClaudeSessions>,
     /// Display labels for `llm` and each fallback, in order (engine picker).
@@ -296,13 +295,12 @@ impl Core {
         let agy_cfg = config.agy.clone();
         let agent_cfg = config.agent.clone();
         let speech_cfg = config.speech.clone();
-        crate::providers::ollama::set_num_ctx(config.context.num_ctx);
+        crate::context_stats::init(&config.context);
         crate::providers::ollama::set_reasoning(config.agent.local_reasoning);
         crate::bridge::set_approval_timeout(config.agent.approval_timeout_secs);
         if let crate::config::LlmBackend::Ollama { host, port, model } = &config.llm {
             crate::providers::ollama::spawn_preload(format!("http://{host}:{port}"), model.clone(), config.context.num_ctx);
         }
-        let history_budget_tokens = ((config.context.num_ctx as f32) * config.context.history_fraction.clamp(0.1, 0.9)) as usize;
         let configured_label = engines::backend_label(&config.llm);
         let fallback_labels = config.fallbacks.iter().map(engines::backend_label).collect();
         let ollama_endpoint = std::iter::once(&config.llm).chain(config.fallbacks.iter()).find_map(|b| match b {
@@ -338,7 +336,6 @@ impl Core {
             agy_cfg,
             agent_cfg,
             speech_cfg,
-            history_budget_tokens,
             claude_sessions: Arc::new(Default::default()),
             configured_label,
             fallback_labels,
@@ -646,6 +643,18 @@ impl Core {
             }
             _ => (message, false),
         };
+        if allow_routines && message.trim().eq_ignore_ascii_case("/context") {
+            let reply = crate::context_stats::render(&self.context_report(session_id));
+            let (history, force_local) = {
+                let sessions = self.sessions.lock().unwrap();
+                sessions.get(session_id).map(|s| (s.history.clone(), s.force_local)).unwrap_or_default()
+            };
+            let mut history = history;
+            let mut user = Message::user(message.clone());
+            user.at = Some(conversation_log::now_local());
+            history.push(user);
+            return self.finish_toggle_turn(session_id, history, reply, force_local, &message).await.map(|reply| SentTurn { reply, via: "system".to_string(), note: None });
+        }
         if allow_routines && message.trim().eq_ignore_ascii_case("/compact") {
             let reply = match self.compact_session(session_id).await {
                 Ok(text) => text,
@@ -926,7 +935,7 @@ impl Core {
             let tools = &self.tools;
             let local_context = self.local_context.prompt_block.as_str();
             async move {
-                let r = agent::run_turn(provider.as_ref(), tools, ctx, session_id, history, local_context, summary_ref, sink, max_rounds, crate::context_window::ContextPolicy { budget_tokens: self.history_budget_tokens, summarized_upto }).await;
+                let r = agent::run_turn(provider.as_ref(), tools, ctx, session_id, history, local_context, summary_ref, sink, max_rounds, crate::context_window::ContextPolicy { budget_tokens: crate::context_stats::get().budget_tokens(), summarized_upto }).await;
                 if let Err(e) = &r {
                     emit(sink, ChatEvent::Reset);
                     if provider.name() == "claude-inference" && router::is_limit_error(&e.to_string()) {
@@ -1261,8 +1270,12 @@ impl Core {
             if state.summarizing {
                 return;
             }
+            let settings = crate::context_stats::get();
+            if !settings.autocompact {
+                return;
+            }
             let turn_tokens: Vec<usize> = state.history.iter().filter(|m| router::is_turn(m)).map(crate::context_window::msg_tokens).collect();
-            let Some(target) = crate::context_window::compaction_target(&turn_tokens, state.summarized_upto, self.history_budget_tokens, session_store::SUMMARY_TRIGGER, 4) else {
+            let Some(target) = crate::context_window::compaction_target(&turn_tokens, state.summarized_upto, settings.budget_tokens(), settings.max_turns, 4) else {
                 return;
             };
             let _ = total;
@@ -1339,6 +1352,55 @@ impl Core {
             content: format!("the owner: {}\n\nLoki: {}", asked.chars().take(2000).collect::<String>(), answer.content.chars().take(6000).collect::<String>()),
             tags: Vec::new(), // auto-tagged by the store
             session_id: Some(session_id.to_string()),
+        })
+    }
+
+    /// What fills this conversation's context window, how close autocompact is, and the live
+    /// settings — for the context bar/panel in every UI and for `/context`. Token figures are
+    /// estimates (`context_window::est_tokens`); `last_measured` is what the model itself counted.
+    pub fn context_report(&self, session_id: &str) -> serde_json::Value {
+        use crate::context_window::{est_tokens, msg_tokens, window_start, ContextPolicy};
+        let settings = crate::context_stats::get();
+        let budget = settings.budget_tokens();
+        let (history, summary, summarized_upto) = {
+            let sessions = self.sessions.lock().unwrap();
+            match sessions.get(session_id) {
+                Some(s) => (s.history.clone(), s.summary.clone(), s.summarized_upto),
+                None => (Vec::new(), String::new(), 0),
+            }
+        };
+        let system = history.first().filter(|m| m.role == "system").map(|m| est_tokens(&m.content)).unwrap_or_else(|| est_tokens(&self.local_context.prompt_block) + 1_500);
+        let tools = est_tokens(&serde_json::to_string(&self.tools.definitions()).unwrap_or_default());
+        let summary_tokens = if summary.is_empty() { 0 } else { est_tokens(&summary) + 20 };
+        let policy = ContextPolicy { budget_tokens: budget, summarized_upto };
+        let start = if history.len() > 1 { window_start(&history, &policy, agent::MIN_WINDOW_MESSAGES) } else { history.len() };
+        let verbatim: Vec<&Message> = history.iter().skip(start.max(1)).collect();
+        let history_tokens: usize = verbatim.iter().map(|m| msg_tokens(m)).sum();
+        let verbatim_turns = verbatim.iter().filter(|m| router::is_turn(m)).count();
+        let turn_tokens: Vec<usize> = history.iter().filter(|m| router::is_turn(m)).map(msg_tokens).collect();
+        let total_turns = turn_tokens.len();
+        let unsum_tokens: usize = turn_tokens.iter().skip(summarized_upto).sum();
+        let unsum_turns = total_turns.saturating_sub(summarized_upto);
+        let at_tokens = budget * 9 / 10;
+        let percent = (unsum_tokens * 100 / at_tokens.max(1)).max(unsum_turns * 100 / settings.max_turns.max(1)).min(100);
+        let used = system + tools + summary_tokens + history_tokens;
+        serde_json::json!({
+            "session_id": session_id,
+            "window": settings.num_ctx,
+            "used": used,
+            "breakdown": { "system": system, "tools": tools, "summary": summary_tokens, "history": history_tokens },
+            "history_budget": budget,
+            "turns": { "total": total_turns, "summarized": summarized_upto, "verbatim": verbatim_turns },
+            "autocompact": {
+                "enabled": settings.autocompact,
+                "at_tokens": at_tokens,
+                "at_turns": settings.max_turns,
+                "unsummarized_tokens": unsum_tokens,
+                "unsummarized_turns": unsum_turns,
+                "percent": percent,
+            },
+            "last_measured": crate::context_stats::last_measured(session_id),
+            "settings": settings,
         })
     }
 

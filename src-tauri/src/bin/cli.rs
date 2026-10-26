@@ -466,6 +466,7 @@ async fn main() {
                 }
             }
             "commands" => print_json(Ctx::new(false)?.get("/api/v1/commands")).await,
+            "context" => print_json(Ctx::new(false)?.get(&format!("/api/v1/context?session_id={}", a(1)))).await,
             "lessons" => print_json(Ctx::new(false)?.get("/api/v1/lessons")).await,
             "lesson" if args.len() >= 3 => {
                 let ctx = Ctx::new(false)?;
