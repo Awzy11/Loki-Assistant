@@ -364,7 +364,17 @@ pub fn router(core: Arc<Core>, static_dir: Option<PathBuf>) -> Router {
         Some(dir) => {
             let index = dir.join("index.html");
             let serve_dir = ServeDir::new(&dir).not_found_service(ServeFile::new(index));
-            combined.fallback_service(serve_dir)
+            // Without a Cache-Control header browsers guess how long to keep index.html from its
+            // age, so a webview (the desktop app) kept showing the pre-deploy UI for hours. The
+            // shell and service worker always revalidate; hashed build files never change.
+            let static_service = Router::new().fallback_service(serve_dir).layer(axum::middleware::from_fn(|req: axum::extract::Request, next: axum::middleware::Next| async move {
+                let path = req.uri().path().to_string();
+                let mut res = next.run(req).await;
+                let value = if path.starts_with("/assets/") { "public, max-age=31536000, immutable" } else { "no-cache" };
+                res.headers_mut().insert(axum::http::header::CACHE_CONTROL, axum::http::HeaderValue::from_static(value));
+                res
+            }));
+            combined.fallback_service(static_service)
         }
         None => combined,
     }
