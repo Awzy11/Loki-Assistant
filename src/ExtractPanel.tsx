@@ -4,29 +4,8 @@ import { extractApply, extractRun, type ExtractProposal, type ExtractSource } fr
 type Row = ExtractProposal & { on: boolean };
 const AREAS = ["", "Home", "School", "Self", "Tech"];
 
-const ics = (s: string) => s.replace(/\\/g, "\\\\").replace(/;/g, "\\;").replace(/,/g, "\\,").replace(/\r?\n/g, "\\n");
-const compact = (d: string, t = "") => d.replace(/-/g, "") + (t ? `T${t.replace(":", "")}00` : "");
-function nextDay(d: string): string {
-  const [y, m, day] = d.split("-").map(Number);
-  return new Date(Date.UTC(y, m - 1, day + 1)).toISOString().slice(0, 10);
-}
-function icsFile(rows: Row[]): string {
-  const stamp = new Date().toISOString().replace(/[-:]/g, "").replace(/\.\d+/, "");
-  const ev = rows.filter((r) => r.date).map((r, i) => {
-    const timed = r.kind === "event" && r.start;
-    const endT = r.end || (r.start ? `${String((parseInt(r.start.slice(0, 2), 10) + 1) % 24).padStart(2, "0")}${r.start.slice(2)}` : "");
-    return [
-      "BEGIN:VEVENT", `UID:loki-${Date.now()}-${i}@loki`, `DTSTAMP:${stamp}`,
-      timed ? `DTSTART:${compact(r.date, r.start)}` : `DTSTART;VALUE=DATE:${compact(r.date)}`,
-      timed ? `DTEND:${compact(r.date, endT)}` : `DTEND;VALUE=DATE:${compact(nextDay(r.date))}`,
-      `SUMMARY:${ics(r.kind === "action" ? `Due: ${r.title}` : r.title)}`,
-      ...(r.place ? [`LOCATION:${ics(r.place)}`] : []),
-      ...(r.next_action || r.note ? [`DESCRIPTION:${ics([r.next_action && `First step: ${r.next_action}`, r.note].filter(Boolean).join(" "))}`] : []),
-      "END:VEVENT",
-    ].join("\r\n");
-  });
-  return ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//Loki//Extract//EN", ...ev, "END:VCALENDAR", ""].join("\r\n");
-}
+/** Obsidian's own link to the calendar note, so you can open it straight after adding. */
+const EVENTS_URL = "obsidian://open?vault=Obsidian%20Vault&file=" + encodeURIComponent("60 - MOCs/Upcoming Events");
 
 /** Find action items and events in a message or any text, review them, then add only what you approve. */
 export default function ExtractPanel({ source }: { source: ExtractSource }) {
@@ -62,16 +41,6 @@ export default function ExtractPanel({ source }: { source: ExtractSource }) {
     }
   }
   const edit = (i: number, patch: Partial<Row>) => setRows((rs) => rs.map((r, k) => (k === i ? { ...r, ...patch } : r)));
-  const download = () => {
-    const chosen = rows.filter((r) => r.on && r.date);
-    const url = URL.createObjectURL(new Blob([icsFile(chosen)], { type: "text/calendar" }));
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = "loki-extract.ics";
-    a.click();
-    setTimeout(() => URL.revokeObjectURL(url), 2000);
-  };
-
   return (
     <div className="ex-panel">
       {phase === "idle" && (
@@ -111,7 +80,6 @@ export default function ExtractPanel({ source }: { source: ExtractSource }) {
           {rows.length > 0 && (
             <div className="mx-viewer-actions">
               <button type="button" className="loki-chipbtn" disabled={phase === "applying" || !rows.some((r) => r.on)} onClick={() => void apply()}>{phase === "applying" ? "Adding…" : "Add selected to Loki"}</button>
-              <button type="button" className="loki-chipbtn" disabled={!rows.some((r) => r.on && r.date)} onClick={download} title="A calendar file for Google Calendar, Outlook or Apple Calendar">Download .ics</button>
             </div>
           )}
         </>
@@ -120,7 +88,10 @@ export default function ExtractPanel({ source }: { source: ExtractSource }) {
         <>
           <h4>Done</h4>
           {results.map((r, i) => <p key={i} className="mx-meta">✓ {r}</p>)}
-          <button type="button" className="loki-chipbtn" onClick={() => setPhase("review")}>Back to the list</button>
+          <div className="mx-viewer-actions">
+            {results.some((r) => r.includes("Upcoming Events")) && <a className="loki-chipbtn" href={EVENTS_URL}>Open Upcoming Events ↗</a>}
+            <button type="button" className="loki-chipbtn" onClick={() => setPhase("review")}>Back to the list</button>
+          </div>
         </>
       )}
     </div>

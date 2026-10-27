@@ -1,4 +1,5 @@
 import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
+import { BarList, Kpis, Pills, type Opt } from "./dash";
 import ExtractPanel from "./ExtractPanel";
 import { navigate } from "./router";
 import { mailInbox, mailInboxAct, mailInboxDraft, mailInboxMessage, mailInboxScan, type InboxItem, type InboxMessage, type InboxPage } from "./transport";
@@ -164,28 +165,12 @@ export default function MailDashboard() {
   }
 
   const slips = items.filter(isSlip);
-  const stat = (n: number, label: string, tone = "", click?: () => void) => (
-    <button type="button" className={`mx-kpi ${tone}`} onClick={click} disabled={!click}>
-      <b>{n}</b>
-      <span>{label}</span>
-    </button>
-  );
-
-  const bar = (d: Dim, values: string[], label: (v: string) => string, colour: (v: string) => string, icon?: (v: string) => string) => {
-    const counts = values.map((v) => [v, count(d, v)] as const);
-    const max = Math.max(1, ...counts.map(([, n]) => n));
-    return (
-      <div className="mx-bars">
-        {counts.map(([v, n]) => (
-          <button type="button" key={v} className={`mx-bar ${filters[d].has(v) ? "on" : ""} ${n === 0 ? "zero" : ""}`} onClick={() => toggle(d, v)} title={`Filter to ${label(v)}`}>
-            <span className="mx-bar-label"><i style={{ background: colour(v) }} />{icon ? `${icon(v)} ` : ""}{label(v)}</span>
-            <span className="mx-bar-track"><span style={{ width: `${(n / max) * 100}%`, background: colour(v) }} /></span>
-            <span className="mx-bar-n">{n}</span>
-          </button>
-        ))}
-      </div>
-    );
-  };
+  // Options for the shared bar charts and slicers: counts respect every other filter (cross-filtering).
+  const opts = (d: Dim, values: string[], label: (v: string) => string, color?: (v: string) => string): Opt[] => values.map((v) => ({ key: v, label: label(v), n: count(d, v), color: color?.(v) }));
+  const flip = (d: Dim) => (v: string) => toggle(d, v);
+  const catColor = (v: string) => `var(--cat-${v})`;
+  const urgLabel = (v: string) => `${URG_ICON[v]} ${cap(v)}`;
+  const acctLabel = (a: string) => a.replace(/@gmail\.com$/, "");
 
   const row = (i: InboxItem) => {
     const k = key(i);
@@ -248,17 +233,17 @@ export default function MailDashboard() {
       {(error || page.error) && <div className="loki-error">{error || page.error}</div>}
       {notice && <div className="mx-notice">{notice}</div>}
 
-      <div className="mx-kpis">
-        {stat(items.length, "In inboxes", "", () => setFilters(EMPTY()))}
-        {stat(items.filter((i) => i.unread).length, "Unread", "", () => setFilters({ ...EMPTY(), status: new Set(["unread"]) }))}
-        {stat(items.filter((i) => i.class === "action").length, "Need action", "warn", () => setFilters({ ...EMPTY(), class: new Set(["action"]) }))}
-        {stat(slips.length, "Read, still need action", slips.length ? "bad" : "", () => setFilters({ ...EMPTY(), status: new Set(["slip"]) }))}
-        {stat(items.filter((i) => i.reply).length, "Waiting on my reply", "", () => setFilters({ ...EMPTY(), status: new Set(["reply"]) }))}
-      </div>
+      <Kpis items={[
+        { n: items.length, label: "In inboxes", onClick: () => setFilters(EMPTY()) },
+        { n: items.filter((i) => i.unread).length, label: "Unread", onClick: () => setFilters({ ...EMPTY(), status: new Set(["unread"]) }) },
+        { n: items.filter((i) => i.class === "action").length, label: "Need action", tone: "warn", onClick: () => setFilters({ ...EMPTY(), class: new Set(["action"]) }) },
+        { n: slips.length, label: "Read, still need action", tone: slips.length ? "bad" : "", onClick: () => setFilters({ ...EMPTY(), status: new Set(["slip"]) }) },
+        { n: items.filter((i) => i.reply).length, label: "Waiting on my reply", onClick: () => setFilters({ ...EMPTY(), status: new Set(["reply"]) }) },
+      ]} />
 
       {items.length > 0 && (
         <div className="mx-charts">
-          <section className="mx-card"><h3>By function</h3>{bar("category", CATEGORIES, cap, (v) => `var(--cat-${v})`)}</section>
+          <section className="mx-card"><h3>By function</h3><BarList opts={opts("category", CATEGORIES, cap, catColor)} active={filters.category} onToggle={flip("category")} /></section>
           <section className="mx-card"><h3>By urgency</h3>
             <div className="mx-stack" role="img" aria-label="Urgency split">
               {URGENCIES.map((u) => {
@@ -266,10 +251,10 @@ export default function MailDashboard() {
                 return n ? <button type="button" key={u} className={`urg-fill urg-${u} ${filters.urgency.has(u) ? "on" : ""}`} style={{ flexGrow: n }} onClick={() => toggle("urgency", u)} title={`${cap(u)}: ${n}`}>{n}</button> : null;
               })}
             </div>
-            {bar("urgency", URGENCIES, cap, (v) => `var(--urg-${v})`, (v) => URG_ICON[v])}
+            <BarList opts={opts("urgency", URGENCIES, urgLabel, (v) => `var(--urg-${v})`)} active={filters.urgency} onToggle={flip("urgency")} />
           </section>
           <section className="mx-card"><h3>By account</h3>
-            {bar("account", accounts, (a) => a.replace(/@gmail\.com$/, ""), (a) => `var(--acct-${accounts.indexOf(a) % 2})`)}
+            <BarList opts={opts("account", accounts, acctLabel, (a) => `var(--acct-${accounts.indexOf(a) % 2})`)} active={filters.account} onToggle={flip("account")} />
           </section>
           {triaged && (
             <section className="mx-card"><h3>Two-matrix triage</h3>
@@ -296,26 +281,13 @@ export default function MailDashboard() {
             <h3>Filter</h3>
             {anyFilter && <button type="button" className="loki-chipbtn" onClick={() => setFilters(EMPTY())}>Clear filters</button>}
           </div>
-          {([
-            ["Account", "account", accounts, (v: string) => v.replace(/@gmail\.com$/, "")],
-            ["Function", "category", CATEGORIES, cap],
-            ["Urgency", "urgency", URGENCIES, cap],
-            ["Class", "class", CLASSES, cap],
-            ["Status", "status", STATUSES, (v: string) => STATUS_LABEL[v]],
-            ["Age", "age", AGES, (v: string) => AGE_LABEL[v]],
-            ...(triaged ? [["Quadrant", "quadrant", QUADRANTS, (v: string) => QUAD_LABEL[v]]] : []),
-          ] as [string, Dim, string[], (v: string) => string][]).map(([title, d, values, label]) => (
-            <div className="mx-slicer" key={d}>
-              <span className="mx-slicer-title">{title}</span>
-              {values.map((v) => (
-                <button type="button" key={v} className={`mx-pill ${filters[d].has(v) ? "on" : ""}`} onClick={() => toggle(d, v)} disabled={count(d, v) === 0 && !filters[d].has(v)}>
-                  {d === "category" && <i style={{ background: `var(--cat-${v})` }} />}
-                  {d === "urgency" && <span className={`urg-${v}`}>{URG_ICON[v]}</span>}
-                  {label(v)} <em>{count(d, v)}</em>
-                </button>
-              ))}
-            </div>
-          ))}
+          <Pills title="Account" opts={opts("account", accounts, acctLabel)} active={filters.account} onToggle={flip("account")} />
+          <Pills title="Function" opts={opts("category", CATEGORIES, cap, catColor)} active={filters.category} onToggle={flip("category")} />
+          <Pills title="Urgency" opts={opts("urgency", URGENCIES, urgLabel)} active={filters.urgency} onToggle={flip("urgency")} />
+          <Pills title="Class" opts={opts("class", CLASSES, cap)} active={filters.class} onToggle={flip("class")} />
+          <Pills title="Status" opts={opts("status", STATUSES, (v) => STATUS_LABEL[v])} active={filters.status} onToggle={flip("status")} />
+          <Pills title="Age" opts={opts("age", AGES, (v) => AGE_LABEL[v])} active={filters.age} onToggle={flip("age")} />
+          {triaged && <Pills title="Quadrant" opts={opts("quadrant", QUADRANTS, (v) => QUAD_LABEL[v])} active={filters.quadrant} onToggle={flip("quadrant")} />}
         </div>
       )}
 
