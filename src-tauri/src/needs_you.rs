@@ -10,6 +10,7 @@ use regex::Regex;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::HashMap;
+use std::sync::Mutex;
 
 #[derive(Debug, Clone, Serialize)]
 pub struct Item {
@@ -1256,6 +1257,41 @@ fn fmt_thousands(n: i64) -> String {
     format!("{}{}", if n < 0 { "-" } else { "" }, out.chars().rev().collect::<String>())
 }
 
+/// From a vault search, the first note under the project/backlog/knowledge folders whose file name shares a
+/// real word with `text` — so a plain "research project 6100A/B timeline" can link to its project note without guessing wildly.
+pub fn pick_note(results: &[(String, f64)], text: &str) -> Option<String> {
+    let want = words(text);
+    results
+        .iter()
+        .map(|(p, _)| p)
+        .filter(|p| ["30 - Backlog/", "40 - Projects/", "50 - Notes/", "60 - MOCs/", "80 - Reference/"].iter().any(|d| p.starts_with(d)) && p.ends_with(".md") && !p.ends_with("AGENTS.md"))
+        .find(|p| !words(p.rsplit('/').next().unwrap_or(p)).is_disjoint(&want))
+        .cloned()
+}
+
+fn link_cache() -> &'static Mutex<HashMap<String, Option<String>>> {
+    static C: std::sync::OnceLock<Mutex<HashMap<String, Option<String>>>> = std::sync::OnceLock::new();
+    C.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// Gives rows that have no link of their own the note their text is about (cached by text).
+async fn link_rows_by_search(obs: &ObsidianClient, rows: &mut [Row], only_heads: &[&str]) {
+    for r in rows.iter_mut().filter(|r| r.link.is_none() && only_heads.iter().any(|h| r.head.starts_with(h))) {
+        let key = r.text.clone();
+        let cached = link_cache().lock().unwrap().get(&key).cloned();
+        let found = match cached {
+            Some(v) => v,
+            None => {
+                let query: String = words(&r.text).into_iter().take(5).collect::<Vec<_>>().join(" ");
+                let v = if query.is_empty() { None } else { obs.simple_search(&query, 40).await.ok().and_then(|res| pick_note(&res, &r.text)).map(|p| note_url(&p)) };
+                link_cache().lock().unwrap().insert(key, v.clone());
+                v
+            }
+        };
+        r.link = found;
+    }
+}
+
 /// Newest `YYYY-MM-DD<suffix>.md` file in a vault folder.
 async fn latest_dated(obs: &ObsidianClient, folder: &str, suffix: &str) -> Option<String> {
     let re = Regex::new(&format!(r"^(\d{{4}}-\d{{2}}-\d{{2}}){}\.md$", regex::escape(suffix))).ok()?;
@@ -1277,16 +1313,28 @@ async fn leads_stats() -> Option<Value> {
 pub async fn build_briefings(obs: &ObsidianClient, now: &Clock, day: &str, week: &str, day_path: &str, week_path: &str) -> Vec<Briefing> {
     let mut out = Vec::new();
     out.extend(shape_briefing(day, now.minutes, day_path));
-    out.extend(week_briefing(week, &now.date, &now.iso_week, week_path));
+    let mut week_card = week_briefing(week, &now.date, &now.iso_week, week_path);
+    if let Some(b) = week_card.as_mut() {
+        link_rows_by_search(obs, &mut b.rows, &["Active", "Priority"]).await;
+    }
+    out.extend(week_card);
     let events_text = obs.read_file("60 - MOCs/Upcoming Events.md").await.unwrap_or_default();
-    out.extend(countdowns_briefing(&events_text, &now.date, "60 - MOCs/Upcoming Events.md"));
+    let mut count_card = countdowns_briefing(&events_text, &now.date, "60 - MOCs/Upcoming Events.md");
+    if let Some(b) = count_card.as_mut() {
+        link_rows_by_search(obs, &mut b.rows, &["in ", "tomorrow"]).await;
+    }
+    out.extend(count_card);
     let mut counts = Vec::new();
     for area in ["Tech", "Home", "School", "Self"] {
         if let Ok(files) = obs.list_files(Some(&format!("30 - Backlog/{area}"))).await {
             counts.push((area.to_string(), files.iter().filter(|f| f.ends_with(".md")).count()));
         }
     }
-    out.extend(backlog_briefing(&counts, week, week_path));
+    let mut backlog_card = backlog_briefing(&counts, week, week_path);
+    if let Some(b) = backlog_card.as_mut() {
+        link_rows_by_search(obs, &mut b.rows, &["Queue"]).await;
+    }
+    out.extend(backlog_card);
     out.extend(rhythm_briefing(&recent_days(obs, &now.date, 14).await));
     if let Some(path) = latest_dated(obs, "10 - Daily/News", "").await {
         if let Ok(text) = obs.read_file(&path).await {
@@ -1824,6 +1872,13 @@ mod tests {
         let z = zotero_briefing(&[ZItem { title: "https://www.cisa.gov/x".into(), kind: "webpage".into(), authors: "No authors listed".into(), added: "2026-10-26T17:48:12Z".into(), key: "Z6CAVZ8U".into() }, ZItem { title: "How China Fights".into(), kind: "report".into(), authors: "G-2".into(), added: "2026-10-24T00:35:35Z".into(), key: "3Q35W7G6".into() }], parse_iso_unix("2026-10-27T00:00:00Z").unwrap()).unwrap();
         assert_eq!(z.rows[0].link.as_deref(), Some("https://www.cisa.gov/x"));
         assert_eq!(z.rows[1].link.as_deref(), Some("zotero://select/library/items/3Q35W7G6"));
+    }
+
+    #[test]
+    fn plain_text_finds_its_note_only_when_the_names_overlap() {
+        let res = vec![("98 - Loki Conversations/2026-10-26 - web.md".to_string(), -9.0), ("10 - Daily/2026-10-26.md".to_string(), -8.0), ("30 - Backlog/School/research project Project Setup.md".to_string(), -7.0), ("40 - Projects/Skald/README.md".to_string(), -6.0)];
+        assert_eq!(pick_note(&res, "research project 6100A/B timeline, in the 6100 blocks").as_deref(), Some("30 - Backlog/School/research project Project Setup.md"));
+        assert_eq!(pick_note(&res, "race STRONG race Saturday"), None, "no overlap, no link");
     }
 
     #[test]
