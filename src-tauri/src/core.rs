@@ -1712,12 +1712,12 @@ impl Core {
             return Err("nothing valid to add".into());
         }
         let mut results = Vec::new();
-        let dated: Vec<&ex::Proposal> = props.iter().filter(|p| !p.date.is_empty()).collect();
+        let dated: Vec<&ex::Proposal> = props.iter().filter(|p| ex::is_dated(p)).collect();
         if !dated.is_empty() {
             let old = self.obsidian.read_file(ex::EVENTS_PATH).await.map_err(|e| e.to_string())?;
             let mut text = old.clone();
             for p in dated {
-                let marker = if p.kind == "action" { format!("**Due: {}**", p.title) } else { format!("**{}**", p.title) };
+                let marker = if p.kind == "todo" { format!("**Due: {}**", p.title) } else { format!("**{}**", p.title) };
                 if text.contains(&marker) {
                     results.push(format!("Already in Upcoming Events: {}", p.title));
                     continue;
@@ -1733,7 +1733,7 @@ impl Core {
                 self.obsidian.put_content(ex::EVENTS_PATH, &text).await.map_err(|e| e.to_string())?;
             }
         }
-        for p in props.iter().filter(|p| p.date.is_empty() && p.kind == "action") {
+        for p in props.iter().filter(|p| !ex::is_dated(p)) {
             let base = ex::safe_filename(&p.title);
             if base.is_empty() {
                 continue;
@@ -1745,9 +1745,9 @@ impl Core {
                 n += 1;
             }
             self.obsidian.append_content(&format!("00 - Inbox/{name}.md"), &ex::inbox_note(p, &label, link, &today)).await.map_err(|e| e.to_string())?;
-            results.push(format!("Inbox note created: {name}"));
+            results.push(if p.kind == "todo" { format!("To-do added to the Inbox: {name}") } else { format!("{} added to the Inbox: {name}", if p.kind == "reference" { "Reference note" } else { "Knowledge note" }) });
         }
-        if results.iter().any(|r| r.starts_with("Added") || r.starts_with("Inbox")) {
+        if results.iter().any(|r| r.starts_with("Added") || r.contains("added to the Inbox")) {
             ex::mark_seen(key);
         }
         Ok(results)
