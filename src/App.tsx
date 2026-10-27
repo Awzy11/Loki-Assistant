@@ -105,7 +105,11 @@ function isNarrowScreen(): boolean {
 
 function App() {
   const [loggedIn, setLoggedIn] = useState(() => !!getStoredApiToken());
-  const [view, setView] = useState<"chat" | "settings" | "lessons" | "reports" | "needs" | "needslist">("chat");
+  // Home (the Needs you carousel) is the landing page, except when a tapped notification
+  // deep-links to a conversation (/?session=<id>).
+  const [view, setView] = useState<"chat" | "settings" | "lessons" | "reports" | "needs" | "needslist">(() =>
+    new URLSearchParams(window.location.search).get("session") ? "chat" : "needs",
+  );
   const [needsCount, setNeedsCount] = useState<number | null>(null);
   const [showTroubleshoot, setShowTroubleshoot] = useState(false);
   const [commands, setCommands] = useState<SlashCommand[]>([]);
