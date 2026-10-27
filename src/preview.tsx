@@ -36,6 +36,8 @@ const sample: NeedsYou = {
     b("news", "News digest", "Tesla dominated the feed: it stretched its Houston Robotaxi geofence into a rocket shape.", "10 categories · 2026-10-26", [["Technology", "Tesla dominated the feed."], ["Defense Tech", "AUSA 2026 set the tone."]], { link: "https://news.lan/" }),
     b("signals", "Signals to watch", "Oil and rates moved sharply — WTI above $107", "5 signals", [["Oil and rates moved sharply", "WTI rose from $95.39 to $107.89.", "https://fred.stlouisfed.org/series/DCOILWTICO"], ["Red tropical cyclone ARNAB-26", "GDACS lists a Red cyclone for India.", "https://www.gdacs.org/"]]),
     b("leads", "Leads — 3 hire-me, 7 fix-it", "AI agent for WhatsApp and Instagram connected to an Altegio CRM", "Today's scan", [["AI agent for WhatsApp and Instagram connected to an Altegio CRM", "Effort: L · Budget: unstated", "https://community.n8n.io/t/x"], ["Pipeline", "5 interested · 1 replied · 316 new"]], { link: "https://leads.lan/" }),
+    b("backlog", "Backlog", "62 items · 8 queued for the sprint", "62 items", [["Tech", "49 items"], ["Home", "13 items"], ["Queue", "Hard run, 5 mi progression"]]),
+    b("finance", "Finance", "60% of budget used · 3 bills in 7 days", "Ledger", [["This month", "$1,200 spent · $4,000 income"], ["Net worth", "$50,000"]], { link: "https://finance.lan/" }),
     b("saved", "Recently saved", "Eric Michaud - Build an Obsidian Backend Not a Second Brain!", "2 new", [["Eric Michaud - Build an Obsidian Backend", "Technology · Oct 25"], ["Inbox", "5 items waiting, 3 older than 48 hours"]]),
     b("network", "Home network", "All quiet", "quiet", [["homeserver containers", "26 running"], ["Backup (restic)", "last run Mon 2026-10-26 03:41:32 — ok"], ["Tailnet devices", "5 of 6 reachable"]], { link: "https://monitor.lan/" }),
     b("loki", "Loki", "model loaded", "status", [["Engine", "ollama:big-model:35b (default)"], ["Local model", "local-model-1.5:35b-a3b loaded, 28 GB on the GPU, 256k context"], ["Tools (MCP)", "13 of 14 servers connected, 240 tools"]]),
@@ -59,7 +61,7 @@ const chat = (
 
 createRoot(document.getElementById("root")!).render(
   page === "home" ? (
-    <main className="loki-shell loki-shell-home"><HomePage data={sample} error={null} /></main>
+    <main className="loki-shell loki-shell-home"><HomePage data={sample} error={null} onAsk={() => {}} /></main>
   ) : (
     <main className="loki-shell">
       <TopNav route={route} data={sample} onTroubleshoot={() => {}} />

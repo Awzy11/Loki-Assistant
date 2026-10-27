@@ -73,9 +73,15 @@ export default function BriefingPage({ slug, data, onAsk }: { slug: string; data
       </div>
     );
   }
+  return <BriefingView b={b} onAsk={onAsk} />;
+}
+
+/** The hero + rows layout shared by the briefing pages and the day pages. */
+export function BriefingView({ b, onAsk, nav }: { b: Briefing; onAsk: (prompt: string) => void; nav?: React.ReactNode }) {
   const ask = `Tell me what stands out in "${b.title}" (${b.blurb}) and what, if anything, I should do about it today.`;
   return (
     <div className="loki-page">
+      {nav}
       <div className="loki-brief-hero" style={{ backgroundImage: artUrl(b.id, b.kind, `${b.title} ${b.blurb}`) }}>
         <div className="loki-home-shade" />
         <span className="loki-home-pill">{b.pill}</span>
@@ -88,7 +94,7 @@ export default function BriefingPage({ slug, data, onAsk }: { slug: string; data
         <Body b={b} />
         <div className="loki-brief-actions">
           {b.link && <a className="loki-chipbtn" href={b.link} target="_blank" rel="noreferrer">Open {b.link.replace(/^https?:\/\//, "").replace(/\/$/, "")} ↗</a>}
-          <button type="button" className="loki-chipbtn" onClick={() => onAsk(ask)}>Ask Loki about this</button>
+          {b.kind !== "finance" && <button type="button" className="loki-chipbtn" onClick={() => onAsk(ask)}>Ask Loki about this</button>}
           <span className="loki-ny-source">{b.source_path}</span>
         </div>
       </div>

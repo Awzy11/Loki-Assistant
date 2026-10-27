@@ -1,45 +1,28 @@
-import { navigate, slugOf, type Route } from "./router";
+import NavStrip from "./NavStrip";
+import { navigate, type Route } from "./router";
 import type { NeedsYou } from "./transport";
 
-export const BRIEF_NAMES: Record<string, string> = {
-  shape: "Today",
-  week: "Week",
-  countdowns: "Countdowns",
-  rhythm: "Rhythm",
-  news: "News",
-  signals: "Signals",
-  leads: "Leads",
-  saved: "Saved",
-  network: "Network",
-  loki: "Loki",
-};
+export { BRIEF_NAMES } from "./NavStrip";
 
-/** The bar along the top of every page except Home: logo (→ Home), Needs you, the briefing pages, then the app pages. */
+/** Along the top of every page except Home: the logo (→ Home) and app pages, then the week + pages strip. */
 export default function TopNav({ route, data, onTroubleshoot }: { route: Route; data: NeedsYou | null; onTroubleshoot: () => void }) {
-  const here = (name: Route["name"], slug?: string) => route.name === name && (slug === undefined || (route.name === "brief" && route.slug === slug));
   const cls = (on: boolean) => (on ? "on" : "");
   return (
     <header className="loki-topnav">
-      <button type="button" className="loki-topnav-brand" onClick={() => navigate("/")} title="Home" aria-label="Home">
-        <img src="/loki.svg?v=2" alt="" width={28} height={28} />
-        <span>Loki</span>
-      </button>
-      <nav className="loki-topnav-links" aria-label="Pages">
-        <button type="button" className={`loki-topnav-needs ${cls(here("needs") || here("needslist"))}`} onClick={() => navigate("/needs")}>
-          Needs you{data ? ` (${data.items.length})` : ""}
+      <div className="loki-topnav-row">
+        <button type="button" className="loki-topnav-brand" onClick={() => navigate("/")} title="Home" aria-label="Home">
+          <img src="/loki.svg?v=2" alt="" width={28} height={28} />
+          <span>Loki</span>
         </button>
-        {(data?.briefings ?? []).map((b) => (
-          <button type="button" key={b.id} className={cls(here("brief", slugOf(b.kind)))} onClick={() => navigate(`/b/${slugOf(b.kind)}`)}>
-            {BRIEF_NAMES[b.kind] ?? b.title}
-          </button>
-        ))}
-        <span className="loki-topnav-sep" aria-hidden="true" />
-        <button type="button" className={cls(here("chat"))} onClick={() => navigate("/chat")}>Chat</button>
-        <button type="button" className={cls(here("reports"))} onClick={() => navigate("/reports")}>Reports</button>
-        <button type="button" className={cls(here("lessons"))} onClick={() => navigate("/lessons")}>Lessons</button>
-        <button type="button" className={cls(here("settings"))} onClick={() => navigate("/settings")}>Settings</button>
-        <button type="button" onClick={onTroubleshoot} title="Have Claude look at this chat, its logs and this screen">Troubleshoot</button>
-      </nav>
+        <nav className="loki-topnav-links" aria-label="App">
+          <button type="button" className={cls(route.name === "chat")} onClick={() => navigate("/chat")}>Chat</button>
+          <button type="button" className={cls(route.name === "reports")} onClick={() => navigate("/reports")}>Reports</button>
+          <button type="button" className={cls(route.name === "lessons")} onClick={() => navigate("/lessons")}>Lessons</button>
+          <button type="button" className={cls(route.name === "settings")} onClick={() => navigate("/settings")}>Settings</button>
+          <button type="button" onClick={onTroubleshoot} title="Have Claude look at this chat, its logs and this screen">Troubleshoot</button>
+        </nav>
+      </div>
+      <NavStrip data={data} route={route} />
     </header>
   );
 }

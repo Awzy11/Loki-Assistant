@@ -306,6 +306,7 @@ pub fn router(core: Arc<Core>, static_dir: Option<PathBuf>) -> Router {
         .route("/api/v1/permissions/workspaces/revoke", post(ws_revoke))
         .route("/api/v1/needs-you", get(v1_needs_you))
         .route("/api/v1/needs-you/decision", post(v1_needs_you_decision))
+        .route("/api/v1/day", get(v1_day))
         .route("/api/v1/context", get(v1_context))
         .route("/api/v1/context/settings", post(v1_context_settings))
         .route("/api/v1/troubleshoot", post(v1_troubleshoot).layer(axum::extract::DefaultBodyLimit::max(40 * 1024 * 1024)))
@@ -688,6 +689,16 @@ async fn v1_audit_settings(Json(req): Json<AuditSettingsRequest>) -> Result<Stat
 /// `GET /api/v1/needs-you` — the ranked "Needs you" list (see `needs_you.rs`).
 async fn v1_needs_you(State(core): State<Arc<Core>>) -> Json<serde_json::Value> {
     Json(core.needs_you().await)
+}
+
+/// `GET /api/v1/day?date=YYYY-MM-DD` — one calendar day as a briefing page (from the vault).
+async fn v1_day(State(core): State<Arc<Core>>, Query(params): Query<HashMap<String, String>>) -> Result<Json<crate::needs_you::Briefing>, (StatusCode, String)> {
+    let date = params.get("date").map(String::as_str).unwrap_or("");
+    let ok = date.len() == 10 && date.chars().enumerate().all(|(i, c)| if i == 4 || i == 7 { c == '-' } else { c.is_ascii_digit() });
+    if !ok {
+        return Err((StatusCode::BAD_REQUEST, "date must be YYYY-MM-DD".into()));
+    }
+    Ok(Json(core.day_page(date).await))
 }
 
 #[derive(Deserialize)]

@@ -1015,3 +1015,27 @@ html, body { max-width: 100%; overflow-x: hidden; }
 .loki-shell-home { max-width: none; padding: 0; }
 .loki-home { position: relative; inset: auto; z-index: 0; min-height: 100dvh; margin: 0; padding: 0.9rem 1.4rem 5.4rem; background: none; }
 .loki-page-carousel .loki-home-stage { min-height: 52vh; }
+
+/* ---- week + page strip, slim cards with actions ---- */
+.loki-topnav { display: block; padding: 0.55rem 0 0.5rem; }
+.loki-topnav-row { display: flex; align-items: center; gap: 0.6rem; justify-content: space-between; }
+.loki-navstrip { display: flex; align-items: center; gap: 0.3rem; margin-top: 0.55rem; padding: 0.4rem; border-radius: 12px; background: var(--surface); border: 1px solid var(--line); overflow-x: auto; scrollbar-width: none; }
+.loki-navstrip::-webkit-scrollbar { display: none; }
+.loki-navday, .loki-navpage { flex: 0 0 auto; padding: 0.38rem 0.7rem; border-radius: 9px; border: 1px solid transparent; background: transparent; color: var(--text-dim); font: inherit; font-size: 0.82rem; font-weight: 600; cursor: pointer; white-space: nowrap; transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease; }
+.loki-navday small { font-weight: 400; opacity: 0.7; margin-right: 0.15rem; }
+.loki-navday:hover, .loki-navpage:hover { color: var(--text); background: var(--surface-2); }
+.loki-navday.today { background: var(--accent); color: var(--accent-ink); }
+.loki-navday.today:hover { background: var(--accent-hi); }
+.loki-navday.on:not(.today), .loki-navpage.on { background: rgba(240, 185, 138, 0.18); border-color: rgba(240, 185, 138, 0.55); color: var(--accent-hi); }
+.loki-navday.today.on { box-shadow: 0 0 0 2px rgba(246, 217, 184, 0.55); }
+.loki-navpage.needs { font-weight: 700; }
+.loki-home-copy { right: 1.6rem; gap: 0.7rem; }
+.loki-home-copy h2 { font-size: clamp(1.25rem, 2.3vw, 2rem); white-space: nowrap; text-overflow: ellipsis; overflow: hidden; display: block; -webkit-line-clamp: unset; }
+.loki-card-actions { display: flex; flex-wrap: wrap; gap: 0.4rem; align-items: center; }
+.loki-card-actions button, .loki-card-link { padding: 0.38rem 0.85rem; border-radius: 999px; border: 1px solid rgba(255, 255, 255, 0.28); background: rgba(10, 18, 28, 0.55); backdrop-filter: blur(6px); color: #f6ece0; font: inherit; font-size: 0.8rem; font-weight: 600; cursor: pointer; text-decoration: none; }
+.loki-card-actions button:hover, .loki-card-link:hover { border-color: var(--accent); background: rgba(10, 18, 28, 0.8); }
+.loki-card-actions button.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
+.loki-card-actions button.primary:hover { background: var(--accent-hi); }
+.loki-daynav { display: flex; gap: 0.4rem; align-items: center; }
+.loki-daynav small { color: var(--text-faint); margin-left: 0.4rem; }
+.loki-chipbtn:disabled { opacity: 0.45; cursor: default; }

@@ -43,6 +43,7 @@ import NeedsYouPage from "./NeedsYou";
 import HomePage from "./HomePage";
 import NeedsPage from "./NeedsPage";
 import BriefingPage from "./BriefingPage";
+import DayPage from "./DayPage";
 import TopNav from "./TopNav";
 import { navigate, parseRoute, usePath } from "./router";
 import { useNeeds } from "./useNeeds";
@@ -113,7 +114,7 @@ function App() {
   const route = parseRoute(usePath());
   const needs = useNeeds(loggedIn);
   useEffect(() => {
-    const names: Record<string, string> = { home: "Home", needs: "Needs you", needslist: "Needs you", chat: "Chat", reports: "Reports", lessons: "Lessons", settings: "Settings", brief: "Briefing" };
+    const names: Record<string, string> = { home: "Home", needs: "Needs you", needslist: "Needs you", chat: "Chat", reports: "Reports", lessons: "Lessons", settings: "Settings", brief: "Briefing", day: "Day" };
     document.title = route.name === "home" ? "Loki" : `Loki — ${names[route.name] ?? ""}`;
   }, [route.name]);
   const [showTroubleshoot, setShowTroubleshoot] = useState(false);
@@ -653,7 +654,8 @@ function App() {
       {showCtx && ctxReport && currentId && (
         <ContextPanel sessionId={currentId} report={ctxReport} onClose={() => setShowCtx(false)} onChanged={setCtxReport} onCompact={() => void send("/compact")} />
       )}
-      {route.name === "home" && <HomePage data={needs.data} error={needs.error} />}
+      {route.name === "home" && <HomePage data={needs.data} error={needs.error} onAsk={askLoki} />}
+      {route.name === "day" && <DayPage date={route.date} today={needs.data?.date ?? ""} onAsk={askLoki} />}
       {route.name === "needs" && <NeedsPage data={needs.data} error={needs.error} refresh={needs.refresh} onAsk={askLoki} />}
       {route.name === "needslist" && <NeedsYouPage onAsk={askLoki} />}
       {route.name === "brief" && <BriefingPage slug={route.slug} data={needs.data} onAsk={askLoki} />}

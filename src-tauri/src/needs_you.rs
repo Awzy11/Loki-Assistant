@@ -687,6 +687,147 @@ async fn tailscale_devices() -> Vec<(String, String)> {
     }
 }
 
+
+// ---------- day pages, backlog and finance ----------
+
+/// One calendar day as a page: Today's 3, focus windows, open tasks, that day's events and state.
+pub fn day_briefing(date: &str, label: &str, note: Option<&str>, events: &str, path: &str) -> Briefing {
+    let mut rows: Vec<Row> = Vec::new();
+    let mut bits: Vec<String> = Vec::new();
+    for (i, t) in note.map(todays_three).unwrap_or_default().iter().enumerate() {
+        rows.push(row(&format!("Today's 3 · {}", i + 1), t, None));
+    }
+    let wins = note.map(focus_windows).unwrap_or_default();
+    for (a, b, t, who) in &wins {
+        rows.push(row(&format!("{}–{}", fmt_min(*a), fmt_min(*b)), &format!("{t}: {who}"), None));
+    }
+    if !wins.is_empty() {
+        bits.push(format!("{} blocks", wins.len()));
+    }
+    let open = note.map(open_tasks).unwrap_or_default();
+    for t in open.iter().take(10) {
+        rows.push(row(&format!("Open · {}", t.section), &t.text, None));
+    }
+    if !open.is_empty() {
+        bits.push(format!("{} open", open.len()));
+    }
+    let done = note.map(|n| n.lines().filter(|l| l.starts_with("- [x] ") || l.starts_with("- [X] ")).count()).unwrap_or(0);
+    if done > 0 {
+        rows.push(row("Done", &format!("{done} task{} checked off", if done == 1 { "" } else { "s" }), None));
+        bits.push(format!("{done} done"));
+    }
+    for (d, text) in upcoming_events(events).into_iter().filter(|(d, _)| d == date) {
+        let _ = d;
+        rows.push(row("Event", &text, None));
+        bits.push("event".into());
+    }
+    if let Some(n) = note {
+        let fm = frontmatter(n);
+        let mut state: Vec<String> = Vec::new();
+        for (k, name) in [("starting_state", "start"), ("depletion_state", "ended"), ("masking_cost", "masking")] {
+            if let Some(v) = fm.get(k).filter(|v| !v.is_empty()) {
+                state.push(format!("{name} {v}"));
+            }
+        }
+        if let Some(v) = fm.get("sleep_h").filter(|v| !v.is_empty()) {
+            state.push(format!("slept {v} h"));
+        }
+        if !state.is_empty() {
+            rows.push(row("State", &state.join(" · "), None));
+        }
+    }
+    if note.is_none() {
+        rows.push(row("No note yet", "There is no daily note for this day.", None));
+    }
+    bits.dedup();
+    let blurb = if bits.is_empty() { "Nothing planned yet".to_string() } else { bits.join(" · ") };
+    briefing("day", label, &blurb, date, None, path, rows)
+}
+
+/// Reads the day's note (daily folder, then the weekly archive) and builds its page.
+pub async fn build_day(obs: &ObsidianClient, date: &str) -> Briefing {
+    let mut path = format!("10 - Daily/{date}.md");
+    let mut note = obs.read_file(&path).await.ok();
+    if note.is_none() {
+        if let Some(week) = crate::conversation_log::date_format_for(date, "%G-W%V") {
+            let alt = format!("99 - Archive/Weekly/{week}/{date}.md");
+            if let Ok(t) = obs.read_file(&alt).await {
+                path = alt;
+                note = Some(t);
+            }
+        }
+    }
+    let events = obs.read_file("60 - MOCs/Upcoming Events.md").await.unwrap_or_default();
+    let label = crate::conversation_log::date_format_for(date, "%A, %B %-d").unwrap_or_else(|| date.to_string());
+    day_briefing(date, &label, note.as_deref(), &events, &path)
+}
+
+/// Backlog overview: item counts per area, plus the sprint's Queue from the week note.
+pub fn backlog_briefing(counts: &[(String, usize)], week: &str, path: &str) -> Option<Briefing> {
+    let total: usize = counts.iter().map(|(_, n)| n).sum();
+    if total == 0 {
+        return None;
+    }
+    let mut rows: Vec<Row> = counts.iter().map(|(a, n)| row(a, &format!("{n} item{}", if *n == 1 { "" } else { "s" }), None)).collect();
+    let queue: Vec<String> = section(week, "### ⏳ Queue")
+        .lines()
+        .filter(|l| l.trim_start().starts_with("- [ ] "))
+        .map(|l| first_sentence(l.trim_start().trim_start_matches("- [ ] "), 110))
+        .filter(|l| !l.is_empty())
+        .collect();
+    for q in queue.iter().take(8) {
+        rows.push(row("Queue", q, None));
+    }
+    let blurb = format!("{total} items{}", if queue.is_empty() { String::new() } else { format!(" · {} queued for the sprint", queue.len()) });
+    Some(briefing("backlog", "Backlog", &blurb, &format!("{total} items"), None, path, rows))
+}
+
+/// Ledger's overview (finance.home) as a card. Dollar amounts stay off the card face (the blurb has only
+/// percentages and counts); the page rows carry the figures. Finance data never goes to a model.
+pub fn finance_briefing(overview: &Value) -> Option<Briefing> {
+    let m = &overview["month"];
+    let n = &overview["networth"];
+    if m.is_null() && n.is_null() {
+        return None;
+    }
+    let money = |v: &Value| v.as_f64().map(|x| format!("${}", fmt_thousands(x.round() as i64))).unwrap_or_else(|| "—".into());
+    let mut rows = Vec::new();
+    let (spent, budget) = (m["spent"].as_f64().unwrap_or(0.0), m["budget"].as_f64().unwrap_or(0.0));
+    rows.push(row("This month", &format!("{} spent · {} income{}", money(&m["spent"]), money(&m["income"]), if budget > 0.0 { format!(" · {} budgeted", money(&m["budget"])) } else { String::new() }), None));
+    if !n.is_null() {
+        rows.push(row("Net worth", &format!("{} (assets {} · liabilities {})", money(&n["net"]), money(&n["assets"]), money(&n["liabilities"])), None));
+    }
+    let bills: Vec<&Value> = overview["upcoming"].as_array().map(|a| a.iter().collect()).unwrap_or_default();
+    for b in bills.iter().take(8) {
+        rows.push(row(&format!("{} · {}", b["date"].as_str().unwrap_or(""), b["kind"].as_str().unwrap_or("bill")), &format!("{} — {}", b["name"].as_str().unwrap_or(""), money(&b["amount"])), None));
+    }
+    let uncal = overview["uncalibrated"].as_array().map(|a| a.len()).unwrap_or(0);
+    if uncal > 0 {
+        rows.push(row("Needs setup", &format!("{uncal} account{} without a starting balance", if uncal == 1 { "" } else { "s" }), None));
+    }
+    let mut bits = Vec::new();
+    if budget > 0.0 {
+        bits.push(format!("{}% of budget used", (spent / budget * 100.0).round() as i64));
+    }
+    if !bills.is_empty() {
+        bits.push(format!("{} bill{} in 7 days", bills.len(), if bills.len() == 1 { "" } else { "s" }));
+    }
+    let blurb = if bits.is_empty() { "Ledger connected".to_string() } else { bits.join(" · ") };
+    Some(briefing("finance", "Finance", &blurb, "Ledger", Some("https://finance.lan/"), "finance.lan", rows))
+}
+
+fn fmt_thousands(n: i64) -> String {
+    let s = n.abs().to_string();
+    let mut out = String::new();
+    for (i, c) in s.chars().rev().enumerate() {
+        if i > 0 && i % 3 == 0 {
+            out.push(',');
+        }
+        out.push(c);
+    }
+    format!("{}{}", if n < 0 { "-" } else { "" }, out.chars().rev().collect::<String>())
+}
+
 /// Newest `YYYY-MM-DD<suffix>.md` file in a vault folder.
 async fn latest_dated(obs: &ObsidianClient, folder: &str, suffix: &str) -> Option<String> {
     let re = Regex::new(&format!(r"^(\d{{4}}-\d{{2}}-\d{{2}}){}\.md$", regex::escape(suffix))).ok()?;
@@ -711,6 +852,13 @@ pub async fn build_briefings(obs: &ObsidianClient, now: &Clock, day: &str, week:
     out.extend(week_briefing(week, &now.date, &now.iso_week, week_path));
     let events_text = obs.read_file("60 - MOCs/Upcoming Events.md").await.unwrap_or_default();
     out.extend(countdowns_briefing(&events_text, &now.date, "60 - MOCs/Upcoming Events.md"));
+    let mut counts = Vec::new();
+    for area in ["Tech", "Home", "School", "Self"] {
+        if let Ok(files) = obs.list_files(Some(&format!("30 - Backlog/{area}"))).await {
+            counts.push((area.to_string(), files.iter().filter(|f| f.ends_with(".md")).count()));
+        }
+    }
+    out.extend(backlog_briefing(&counts, week, week_path));
     out.extend(rhythm_briefing(&recent_days(obs, &now.date, 14).await));
     if let Some(path) = latest_dated(obs, "10 - Daily/News", "").await {
         if let Ok(text) = obs.read_file(&path).await {
@@ -727,6 +875,9 @@ pub async fn build_briefings(obs: &ObsidianClient, now: &Clock, day: &str, week:
     let ttl = std::time::Duration::from_secs(300);
     let (saved, ops, devices) = tokio::join!(remote_script("saved", "homeserver", SAVED_SCRIPT, ttl), remote_script("network", "homeserver", NETWORK_SCRIPT, ttl), tailscale_devices());
     out.extend(saved.and_then(|t| saved_briefing(&t)));
+    // Ledger (finance.home), read from homeserver's loopback; the output is parsed here and never logged or sent to a model.
+    let fin = remote_script("finance", "homeserver", "curl -s -m 6 http://127.0.0.1:8097/api/overview\n", ttl).await;
+    out.extend(fin.and_then(|t| serde_json::from_str::<Value>(&t).ok()).and_then(|v| finance_briefing(&v)));
     out.extend(network_briefing(&ops.map(|t| kv(&t)).unwrap_or_default(), &devices));
     out
 }
@@ -1101,6 +1252,28 @@ mod tests {
         let sv = saved_briefing(saved).unwrap();
         assert_eq!(sv.blurb, "Eric Michaud - Build an Obsidian Backend");
         assert!(sv.rows.last().unwrap().text.contains("5 items waiting, 3 older"));
+    }
+
+    #[test]
+    fn builds_day_backlog_and_finance() {
+        let d = day_briefing("2026-10-27", "Tuesday, October 27", Some(DAY), "### 2026-10-27 — Tue\n- Call with the mentor\n", "p");
+        assert!(d.rows.iter().any(|r| r.head == "Today's 3 · 1" && r.text == "research project ask"));
+        assert!(d.rows.iter().any(|r| r.head == "0900–1015"));
+        assert!(d.rows.iter().any(|r| r.head == "Event" && r.text.contains("mentor")));
+        assert!(d.rows.iter().any(|r| r.head == "State" && r.text.contains("start Partial")));
+        assert!(d.blurb.contains("2 blocks") && d.blurb.contains("3 open") && d.blurb.contains("1 done"), "{}", d.blurb);
+        let none = day_briefing("2026-10-28", "Wed", None, "", "p");
+        assert_eq!(none.rows[0].head, "No note yet");
+        let week = "### ⏳ Queue\n- **Paused:** x\n- [ ] [[Riverton House Rental Fallback Research]]: est 1h.\n- [ ] Hard run, 5 mi progression\n\n### ✅ Done\n";
+        let b = backlog_briefing(&[("Tech".into(), 49), ("Home".into(), 13)], week, "p").unwrap();
+        assert_eq!(b.blurb, "62 items · 2 queued for the sprint");
+        assert_eq!(b.rows.iter().filter(|r| r.head == "Queue").count(), 2);
+        let ov = json!({"month": {"spent": 1200.0, "income": 4000.0, "budget": 2000.0}, "networth": {"net": 50000.0, "assets": 60000.0, "liabilities": 10000.0}, "upcoming": [{"date": "2026-10-29", "name": "Rent", "kind": "bill", "amount": -1500.0}], "uncalibrated": ["Card"]});
+        let f = finance_briefing(&ov).unwrap();
+        assert_eq!(f.blurb, "60% of budget used · 1 bill in 7 days", "no dollar amounts on the card face");
+        assert!(f.rows.iter().any(|r| r.head == "Net worth" && r.text.starts_with("$50,000")));
+        assert!(f.rows.iter().any(|r| r.head == "Needs setup"));
+        assert_eq!(fmt_thousands(-1234567), "-1,234,567");
     }
 
     #[test]

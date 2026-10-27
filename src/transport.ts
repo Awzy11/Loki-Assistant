@@ -854,7 +854,7 @@ export type BriefingRow = { head: string; text: string; link: string | null };
 export type BriefingSeries = { name: string; unit: string; points: (number | null)[] };
 export type Briefing = {
   id: string;
-  kind: "shape" | "week" | "countdowns" | "rhythm" | "news" | "signals" | "leads" | "saved" | "network" | "loki";
+  kind: "shape" | "week" | "countdowns" | "backlog" | "rhythm" | "finance" | "news" | "signals" | "leads" | "saved" | "network" | "loki" | "day";
   series: BriefingSeries[];
   title: string;
   blurb: string;
@@ -888,4 +888,10 @@ export async function decideNeedsYou(item: Pick<NeedsItem, "id" | "title">, acti
     body: JSON.stringify({ id: item.id, title: item.title, action, days: opts.days, reason: opts.reason ?? "", rating: opts.rating ?? "" }),
   });
   if (!res.ok) throw new Error(await res.text());
+}
+
+export async function getDay(date: string): Promise<Briefing> {
+  const res = await fetch(`/api/v1/day?date=${encodeURIComponent(date)}`, { headers: authHeaderIfPresent() });
+  if (!res.ok) throw new Error(await res.text());
+  return res.json();
 }

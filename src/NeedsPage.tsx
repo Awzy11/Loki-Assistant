@@ -1,9 +1,9 @@
 import { useState } from "react";
 import { artUrl } from "./art";
 import Carousel, { type CardData } from "./Carousel";
-import { ActionPanel, KIND_LABELS } from "./NeedsYou";
+import { ActionPanel, KIND_LABELS, askPrompts } from "./NeedsYou";
 import { navigate } from "./router";
-import type { NeedsItem, NeedsYou } from "./transport";
+import { decideNeedsYou, type NeedsItem, type NeedsYou } from "./transport";
 
 /** `/needs` — the second carousel: what needs you, with the card sheet for decisions and Ask Loki. */
 export default function NeedsPage({ data, error, refresh, onAsk }: { data: NeedsYou | null; error: string | null; refresh: () => void; onAsk: (prompt: string) => void }) {
@@ -20,7 +20,25 @@ export default function NeedsPage({ data, error, refresh, onAsk }: { data: Needs
       {data?.state.note && <p className="loki-home-note">{data.state.note}</p>}
       {data?.focus.current && <p className="loki-home-note">Now {data.focus.current.start}–{data.focus.current.end}: {data.focus.current.what}</p>}
       {error && <p className="loki-home-err">{error}</p>}
-      <Carousel cards={cards} emptyText={data ? "Nothing needs you right now" : "Loading…"} onOpen={(c) => setOpen(items.find((i) => i.id === c.id) ?? null)} />
+      <Carousel
+        cards={cards}
+        emptyText={data ? "Nothing needs you right now" : "Loading…"}
+        onOpen={(c) => setOpen(items.find((i) => i.id === c.id) ?? null)}
+        actions={(c) => {
+          const it = items.find((i) => i.id === c.id);
+          if (!it) return null;
+          const decide = (action: "done" | "defer" | "not_now", days?: number) => decideNeedsYou(it, action, { days }).then(refresh).catch(() => {});
+          return (
+            <>
+              <button type="button" className="primary" onClick={() => decide("done")}>Done</button>
+              <button type="button" onClick={() => decide("defer", 1)}>Tomorrow</button>
+              <button type="button" onClick={() => decide("not_now")}>Not today</button>
+              <button type="button" onClick={() => onAsk(askPrompts(it)[0].prompt)}>Ask Loki</button>
+              <button type="button" onClick={() => setOpen(it)}>Details</button>
+            </>
+          );
+        }}
+      />
       {data && (data.hidden_by_capacity > 0 || data.snoozed > 0) && (
         <p className="loki-home-foot">
           {data.hidden_by_capacity > 0 && `${data.hidden_by_capacity} more held back to keep today light. `}

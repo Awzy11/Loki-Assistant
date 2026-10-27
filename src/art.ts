@@ -21,6 +21,9 @@ const PALETTES: Record<string, Palette> = {
   saved: { bg: ["#112116", "#1c3a26"], deep: "#1b3a26", mid: "#3c7a50", light: "#86c08a", accent: "#e8c26a", warm: "#f0d78e", cream: "#f8efc8" },
   desert: { bg: ["#2a150d", "#4a2414"], deep: "#4a2414", mid: "#a8552e", light: "#d98a55", accent: "#f4c26a", warm: "#f7d9a0", cream: "#fdeccc" },
   dusk: { bg: ["#141430", "#2a2152"], deep: "#2a2152", mid: "#5b4a9c", light: "#9a86d6", accent: "#f2886a", warm: "#f7b894", cream: "#fde0cc" },
+  backlog: { bg: ["#1f170d", "#3a2a14"], deep: "#3a2a14", mid: "#8a6428", light: "#c9a05a", accent: "#7ec8a8", warm: "#f0d28e", cream: "#f8ecc8" },
+  finance: { bg: ["#0b2018", "#13392b"], deep: "#13392b", mid: "#2f7a56", light: "#6fc29a", accent: "#e8c95a", warm: "#f2dd8e", cream: "#faf0c4" },
+  day: { bg: ["#0c2225", "#143b3a"], deep: "#12373a", mid: "#2a6f69", light: "#5fa596", accent: "#e8875a", warm: "#f0b27a", cream: "#f6d9b8" },
   loki: { bg: ["#0b1f16", "#13402b"], deep: "#12402b", mid: "#2b7a4b", light: "#5fb27a", accent: "#e3b94f", warm: "#efcf6a", cream: "#f7ecb8" },
 };
 
@@ -268,7 +271,7 @@ function forest(c: Ctx): string {
 type Motif = (c: Ctx) => string;
 const MOTIFS: Record<string, Motif> = { hills, ocean, city, constellation, contour, dunes, vortex, trail, aurora, chart, forest };
 const MOTIF_PALETTE: Record<string, string> = { ocean: "rhythm", city: "news", constellation: "signals", contour: "leads", dunes: "desert", vortex: "signals", trail: "desert", aurora: "countdowns", chart: "sprint", forest: "saved", hills: "task" };
-const KIND_MOTIF: Record<string, string> = { shape: "trail", week: "aurora", countdowns: "aurora", rhythm: "ocean", news: "city", signals: "vortex", leads: "contour", saved: "forest", network: "constellation", loki: "constellation" };
+const KIND_MOTIF: Record<string, string> = { day: "trail", backlog: "forest", finance: "chart", shape: "trail", week: "aurora", countdowns: "aurora", rhythm: "ocean", news: "city", signals: "vortex", leads: "contour", saved: "forest", network: "constellation", loki: "constellation" };
 
 /** Picks the scene from what the card is about; the seed decides among the neutral ones. */
 export function motifFor(kind: string, text: string, seed: string): string {
@@ -292,7 +295,7 @@ export function motifFor(kind: string, text: string, seed: string): string {
   return neutral[hash(seed) % neutral.length];
 }
 
-export function artSvg(seed: string, kind: string, text = ""): string {
+export function artSvg(seed: string, kind: string, text = "", rounded = 0): string {
   const motif = motifFor(kind, text, seed);
   const p = PALETTES[kind] && !["task", "event", "sprint"].includes(kind) ? PALETTES[kind] : PALETTES[MOTIF_PALETTE[motif]] ?? PALETTES[kind] ?? PALETTES.task;
   const r = rng(`${kind}:${seed}`);
@@ -304,9 +307,11 @@ export function artSvg(seed: string, kind: string, text = ""): string {
 <radialGradient id="glow"><stop offset="0" stop-color="${p.warm}" stop-opacity="0.55"/><stop offset="1" stop-color="${p.warm}" stop-opacity="0"/></radialGradient>
 <filter id="grain"><feTurbulence type="fractalNoise" baseFrequency="0.85" numOctaves="2" seed="${hash(seed) % 100}"/><feColorMatrix values="0 0 0 0 1  0 0 0 0 1  0 0 0 0 1  0 0 0 0.07 0"/></filter>
 </defs>
+${rounded ? `<clipPath id="rc"><rect width="${W}" height="${H}" rx="${rounded}"/></clipPath><g clip-path="url(#rc)">` : ""}
 <rect width="${W}" height="${H}" fill="url(#bg)"/>
 ${body}
 <rect width="${W}" height="${H}" filter="url(#grain)"/>
+${rounded ? "</g>" : ""}
 </svg>`;
 }
 

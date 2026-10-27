@@ -1,21 +1,9 @@
 import { useEffect, useState } from "react";
 import Carousel, { type CardData } from "./Carousel";
 import { Icon } from "./Icons";
-import { navigate, slugOf } from "./router";
-import { BRIEF_NAMES } from "./TopNav";
-import type { NeedsYou } from "./transport";
-
-function weekDays(date: string): { label: string; day: number; today: boolean }[] {
-  const [y, m, d] = date.split("-").map(Number);
-  const base = new Date(y, m - 1, d);
-  const monday = new Date(base);
-  monday.setDate(base.getDate() - ((base.getDay() + 6) % 7));
-  return Array.from({ length: 7 }, (_, i) => {
-    const x = new Date(monday);
-    x.setDate(monday.getDate() + i);
-    return { label: x.toLocaleDateString([], { weekday: "short" }), day: x.getDate(), today: x.getDate() === d && x.getMonth() === m - 1 };
-  });
-}
+import NavStrip, { BRIEF_NAMES } from "./NavStrip";
+import { navigate, parseRoute, slugOf } from "./router";
+import type { Briefing, NeedsYou } from "./transport";
 
 function useClock() {
   const [now, setNow] = useState(() => new Date());
@@ -26,15 +14,16 @@ function useClock() {
   return now;
 }
 
-/** `/` — the landing page: a carousel of briefing cards, with Needs you one tap away. */
-export default function HomePage({ data, error }: { data: NeedsYou | null; error: string | null }) {
+const pageOf = (b: Briefing, today: string) => (b.kind === "shape" ? `/day/${today}` : `/b/${slugOf(b.kind)}`);
+
+/** `/` — the landing page: a carousel of briefing cards (art, a one-line title, actions), with the week and every page along the top. */
+export default function HomePage({ data, error, onAsk }: { data: NeedsYou | null; error: string | null; onAsk: (prompt: string) => void }) {
   const now = useClock();
   const briefs = data?.briefings ?? [];
+  const today = data?.date ?? "";
   const cards: CardData[] = briefs.map((b) => ({ id: b.id, kind: b.kind, title: b.title, blurb: b.blurb, pill: `${BRIEF_NAMES[b.kind] ?? "Briefing"} · ${b.pill}` }));
-  const days = data ? weekDays(data.date) : [];
   const time = now.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
   const dateLabel = now.toLocaleDateString([], { weekday: "long", month: "long", day: "numeric" });
-  const needs = data?.items.length ?? 0;
 
   return (
     <div className="loki-home">
@@ -51,22 +40,34 @@ export default function HomePage({ data, error }: { data: NeedsYou | null; error
         </div>
       </header>
 
-      <div className="loki-home-week">
-        {days.map((d) => (
-          <div key={d.label + d.day} className={`loki-home-day ${d.today ? "loki-home-today" : ""}`}>
-            <small>{d.label}</small> {d.day}
-          </div>
-        ))}
-        <button type="button" className={`loki-home-needs ${needs ? "has" : ""}`} onClick={() => navigate("/needs")} title="Open Needs you">
-          <b>Needs you</b>
-          <small>{needs} item{needs === 1 ? "" : "s"} →</small>
-        </button>
-      </div>
+      <NavStrip data={data} route={parseRoute("/")} />
 
       {data?.state.note && <p className="loki-home-note">{data.state.note}</p>}
       {error && <p className="loki-home-err">{error}</p>}
 
-      <Carousel cards={cards} emptyText={data ? "No briefings today" : "Loading…"} onOpen={(c) => navigate(`/b/${slugOf(c.kind)}`)} />
+      <Carousel
+        cards={cards}
+        emptyText={data ? "No briefings today" : "Loading…"}
+        onOpen={(c) => {
+          const b = briefs.find((x) => x.id === c.id);
+          if (b) navigate(pageOf(b, today));
+        }}
+        actions={(c) => {
+          const b = briefs.find((x) => x.id === c.id);
+          if (!b) return null;
+          return (
+            <>
+              <button type="button" className="primary" onClick={() => navigate(pageOf(b, today))}>Open</button>
+              {b.kind !== "finance" && (
+                <button type="button" onClick={() => onAsk(`Tell me what stands out in "${b.title}" (${b.blurb}) and what, if anything, I should do about it today.`)}>Ask Loki</button>
+              )}
+              {b.link && (
+                <a className="loki-card-link" href={b.link} target="_blank" rel="noreferrer">{b.link.replace(/^https?:\/\//, "").replace(/\/$/, "")} ↗</a>
+              )}
+            </>
+          );
+        }}
+      />
 
       {data && (data.hidden_by_capacity > 0 || data.snoozed > 0) && (
         <p className="loki-home-foot">

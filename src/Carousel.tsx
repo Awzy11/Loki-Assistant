@@ -1,10 +1,10 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { artUrl } from "./art";
 
 export type CardData = { id: string; kind: string; title: string; blurb: string; pill: string };
 
 /** Album-style carousel: big cards, the neighbours peeking in; arrows, swipe, ← → and Enter. */
-export default function Carousel({ cards, onOpen, emptyText }: { cards: CardData[]; onOpen: (c: CardData, i: number) => void; emptyText?: string }) {
+export default function Carousel({ cards, onOpen, emptyText, actions }: { cards: CardData[]; onOpen: (c: CardData, i: number) => void; emptyText?: string; actions?: (c: CardData) => ReactNode }) {
   const [idx, setIdx] = useState(0);
   const drag = useRef<number | null>(null);
   const go = useCallback((d: number) => setIdx((i) => Math.max(0, Math.min(cards.length - 1, i + d))), [cards.length]);
@@ -62,10 +62,13 @@ export default function Carousel({ cards, onOpen, emptyText }: { cards: CardData
               <div className="loki-home-shade" />
               <span className="loki-home-pill">{c.pill}</span>
               <div className="loki-home-copy">
-                <small>{c.blurb}</small>
-                <h2>{c.title}</h2>
+                <h2 title={c.title}>{c.title}</h2>
+                {o === 0 && actions && (
+                  <div className="loki-card-actions" onClick={(e) => e.stopPropagation()} onPointerDown={(e) => e.stopPropagation()}>
+                    {actions(c)}
+                  </div>
+                )}
               </div>
-              {o === 0 && <span className="loki-home-open">Open →</span>}
             </div>
           );
         })}

@@ -32,6 +32,7 @@ export type Route =
   | { name: "needs" }
   | { name: "needslist" }
   | { name: "brief"; slug: string }
+  | { name: "day"; date: string }
   | { name: "chat" }
   | { name: "reports" }
   | { name: "lessons" }
@@ -43,6 +44,7 @@ export function parseRoute(path: string): Route {
   if (p === "/needs") return { name: "needs" };
   if (p === "/needs/list") return { name: "needslist" };
   if (p.startsWith("/b/")) return { name: "brief", slug: p.slice(3) };
+  if (p === "/day" || p.startsWith("/day/")) return { name: "day", date: p.slice(5) };
   if (p === "/chat") return { name: "chat" };
   if (p === "/reports") return { name: "reports" };
   if (p === "/lessons") return { name: "lessons" };

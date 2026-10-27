@@ -1489,6 +1489,11 @@ impl Core {
         });
     }
 
+    /// One calendar day as a page (`GET /api/v1/day?date=`).
+    pub async fn day_page(&self, date: &str) -> crate::needs_you::Briefing {
+        crate::needs_you::build_day(&self.obsidian, date).await
+    }
+
     /// Records a decision on a "Needs you" item and appends it to the vault's findings file.
     pub async fn needs_you_decide(&self, id: &str, title: &str, action: &str, days: Option<i64>, reason: &str, rating: &str) -> Result<(), String> {
         let today = crate::needs_you::clock().date;
