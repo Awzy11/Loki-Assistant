@@ -954,3 +954,16 @@ export const mailInboxDraft = async (account: string, id: string): Promise<{ dra
 export type InboxMessage = { account: string; id: string; from: string; to: string; cc: string; subject: string; date: string; body: string; attachments: string[]; unread: boolean; link: string };
 export const mailInboxMessage = async (account: string, id: string): Promise<InboxMessage> =>
   (await authed(`/api/v1/mail/inbox/message?account=${encodeURIComponent(account)}&id=${encodeURIComponent(id)}`)).json();
+
+export type GeoEvent = { title: string; category: string; place: string; lat: number; lon: number; bluf: string; source: string; url: string; precision?: string };
+export type GeoDay = {
+  date: string;
+  events: GeoEvent[];
+  layers?: {
+    fires?: { lat: number; lon: number; note: string; dates: string; frp_mw: number }[];
+    conflict?: { lat: number; lon: number; deaths: number; where: string; note: string; date: string }[];
+    hazards?: { lat: number; lon: number; name: string; alert: string; url?: string }[];
+  };
+};
+export const newsGeoIndex = async (): Promise<{ dates: { date: string; events: number }[] }> => (await authed("/api/v1/news/geo?date=index")).json();
+export const newsGeoDay = async (date: string): Promise<GeoDay> => (await authed(`/api/v1/news/geo?date=${encodeURIComponent(date)}`)).json();

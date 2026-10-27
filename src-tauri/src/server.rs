@@ -313,6 +313,7 @@ pub fn router(core: Arc<Core>, static_dir: Option<PathBuf>) -> Router {
         .route("/api/v1/mail/review", get(v1_mail_review))
         .route("/api/v1/mail/plan", get(v1_mail_plan))
         .route("/api/v1/improve/run", post(v1_improve_run))
+        .route("/api/v1/news/geo", get(v1_news_geo))
         .route("/api/v1/mail/inbox", get(v1_mail_inbox))
         .route("/api/v1/mail/inbox/status", get(v1_mail_inbox_status))
         .route("/api/v1/mail/inbox/scan", post(v1_mail_inbox_scan))
@@ -722,6 +723,13 @@ async fn v1_mail_review(State(core): State<Arc<Core>>) -> Json<crate::needs_you:
 }
 
 /// `GET /api/v1/mail/plan` — the drafted cleanup plan as plain text.
+/// `GET /api/v1/news/geo?date=index|YYYY-MM-DD` — the news globe's geocoded events (public news, read from homeserver).
+async fn v1_news_geo(Query(params): Query<HashMap<String, String>>) -> Result<axum::response::Response, StatusCode> {
+    let name = params.get("date").map(String::as_str).unwrap_or("index");
+    let text = crate::needs_you::news_geo(name).await.ok_or(StatusCode::NOT_FOUND)?;
+    Ok(([(axum::http::header::CONTENT_TYPE, "application/json")], text).into_response())
+}
+
 /// `GET /api/v1/mail/inbox` — every inbox message with its sorting, for the dashboard (the signed-in user's own mail).
 async fn v1_mail_inbox() -> Json<serde_json::Value> {
     Json(crate::mail_inbox::page_json())

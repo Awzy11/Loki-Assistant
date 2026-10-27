@@ -633,6 +633,16 @@ fn shell_cache() -> &'static std::sync::Mutex<HashMap<String, (std::time::Instan
     C.get_or_init(|| std::sync::Mutex::new(HashMap::new()))
 }
 
+/// A news-globe data file from homeserver: `index` (the list of days) or one `YYYY-MM-DD` day. Read-only, cached 5 min.
+pub async fn news_geo(name: &str) -> Option<String> {
+    let ok = name == "index" || (name.len() == 10 && name.chars().enumerate().all(|(i, c)| if i == 4 || i == 7 { c == '-' } else { c.is_ascii_digit() }));
+    if !ok {
+        return None;
+    }
+    let file = if name == "index" { "index.json".to_string() } else { format!("{name}.geo.json") };
+    remote_script(&format!("news-geo-{name}"), "homeserver", &format!("cat /home/user/docker/fortress/logs/news/geo/{file}"), std::time::Duration::from_secs(300)).await
+}
+
 /// Runs a fixed, read-only script on `host` over SSH (key-based, 8 s limit) and caches the output for `ttl`.
 async fn remote_script(key: &str, host: &str, script: &str, ttl: std::time::Duration) -> Option<String> {
     if let Some((at, out)) = shell_cache().lock().unwrap().get(key) {

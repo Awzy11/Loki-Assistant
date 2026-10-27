@@ -1195,3 +1195,24 @@ option { background-color: #0d1f2b; color: #f3e6d4; }
 .mx-viewer-body a { color: var(--accent); }
 .mx-viewer-actions { display: flex; gap: 8px; flex-wrap: wrap; margin: 8px 0; }
 @media (max-width: 760px) { .mx-viewer { width: 100%; } }
+
+/* ---- Globe ---- */
+.gl-wrap { position: relative; width: 100%; height: 100%; min-height: 420px; touch-action: none; }
+.gl-canvas { display: block; cursor: grab; } .gl-canvas:active { cursor: grabbing; }
+.gl-zoom { position: absolute; right: 10px; top: 10px; display: grid; gap: 6px; }
+.gl-zoom button { width: 32px; height: 32px; border-radius: 8px; border: 1px solid var(--line-2); background: var(--field); color: var(--text); font-size: 18px; cursor: pointer; }
+
+/* ---- News dashboard ---- */
+.nw-main { display: grid; grid-template-columns: minmax(0, 1.7fr) minmax(280px, 1fr); gap: 14px; align-items: stretch; }
+.nw-globe { position: relative; height: 560px; border-radius: 16px; overflow: hidden; border: 1px solid var(--line); background: radial-gradient(circle at 50% 40%, rgba(24, 66, 78, .55), rgba(6, 14, 22, .9)); }
+.nw-card { position: absolute; left: 12px; bottom: 12px; max-width: min(380px, calc(100% - 24px)); padding: 12px 14px; border-radius: 12px; background: rgba(10, 20, 32, .94); border: 1px solid var(--line-2); box-shadow: 0 8px 24px rgba(0, 0, 0, .4); }
+.nw-card h3 { margin: 8px 0 4px; font-size: 15px; color: var(--text); } .nw-card p { margin: 4px 0; font-size: 13px; color: var(--text-dim); }
+.nw-card .mx-x { position: absolute; right: 8px; top: 8px; width: 26px; height: 26px; }
+.nw-side { display: grid; grid-template-rows: auto 1fr; gap: 8px; min-height: 0; height: 560px; }
+.nw-search { width: 100%; padding: 8px 12px; border-radius: 10px; border: 1px solid var(--line-2); background: var(--field); color: var(--text); font: inherit; }
+.nw-list { overflow: auto; display: grid; gap: 6px; align-content: start; padding-right: 2px; }
+.nw-item { text-align: left; display: grid; gap: 3px; padding: 9px 11px; border-radius: 10px; border: 1px solid var(--line); border-left: 4px solid var(--cat); background: var(--surface); color: var(--text); cursor: pointer; }
+.nw-item.on { outline: 2px solid var(--accent); } .nw-item small { color: var(--text-faint); } .nw-item b { font-size: 13.5px; font-weight: 600; }
+.nw-item .mx-chip { justify-self: start; }
+@media (max-width: 900px) { .nw-main { grid-template-columns: 1fr; } .nw-globe { height: 440px; } .nw-side { height: 420px; } }
+.mx-bar { grid-template-columns: minmax(112px, 36%) 1fr 28px; }
