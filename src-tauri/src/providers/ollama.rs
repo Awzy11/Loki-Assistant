@@ -152,7 +152,12 @@ impl OllamaClient {
             if line.iter().all(|b| b.is_ascii_whitespace()) {
                 return Ok(());
             }
-            let chunk: ChatResponse = serde_json::from_slice(line)?;
+            let raw: serde_json::Value = serde_json::from_slice(line)?;
+            if let Some(err) = raw.get("error") {
+                let msg = err.as_str().map(str::to_string).unwrap_or_else(|| err.to_string());
+                anyhow::bail!("Ollama: {msg}");
+            }
+            let chunk: ChatResponse = serde_json::from_value(raw)?;
             if let Some(prompt) = chunk.prompt_eval_count {
                 *self.last_usage.lock().unwrap() = Some(serde_json::json!({ "kind": "context", "promptTokens": prompt, "completionTokens": chunk.eval_count.unwrap_or(0) }));
             }
