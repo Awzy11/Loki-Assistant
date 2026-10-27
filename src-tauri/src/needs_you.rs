@@ -271,6 +271,8 @@ pub struct Row {
     pub head: String,
     pub text: String,
     pub link: Option<String>,
+    /// "ok" | "fail" | "off" | "warn" — drawn as a coloured dot before the heading.
+    pub status: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -296,7 +298,11 @@ pub struct Series {
 }
 
 fn row(head: &str, text: &str, link: Option<String>) -> Row {
-    Row { head: head.to_string(), text: text.to_string(), link }
+    Row { head: head.to_string(), text: text.to_string(), link, status: None }
+}
+
+fn row_s(head: &str, text: &str, status: &str) -> Row {
+    Row { head: head.to_string(), text: text.to_string(), link: None, status: Some(status.to_string()) }
 }
 
 fn briefing(kind: &str, title: &str, blurb: &str, pill: &str, link: Option<&str>, path: &str, rows: Vec<Row>) -> Briefing {
@@ -594,6 +600,14 @@ echo backup_at=$(systemctl show restic-backup.service -p ExecMainExitTimestamp -
 echo backup_result=$(systemctl show restic-backup.service -p Result --value)
 echo languard=$(systemctl is-active lan-guard)
 echo crowdsec=$(docker exec crowdsec cscli decisions list -o json 2>/dev/null | python3 -c 'import sys,json; print(len(json.load(sys.stdin) or []))' 2>/dev/null || echo '?')
+echo cs_alerts=$(docker exec crowdsec cscli alerts list --since 24h -o json 2>/dev/null | python3 -c 'import sys,json; print(len(json.load(sys.stdin) or []))' 2>/dev/null || echo '?')
+D=$(date +%m/%d/%Y)
+docker exec suricata sh -c 'tail -n 300000 /var/log/suricata/fast.log' 2>/dev/null | grep "$D" > /tmp/.loki-suri.$$ 2>/dev/null
+echo suri_today=$(wc -l < /tmp/.loki-suri.$$ 2>/dev/null)
+echo suri_top=$(sed -n 's/.*\[\*\*\] \[[0-9:]*\] \(.*\) \[\*\*\].*/\1/p' /tmp/.loki-suri.$$ 2>/dev/null | sort | uniq -c | sort -rn | head -1 | sed 's/^ *//')
+rm -f /tmp/.loki-suri.$$
+echo drops=$(journalctl -k --since '-24h' --no-pager 2>/dev/null | grep -c -i lan-guard)
+echo netalertx=$(docker inspect -f '{{.State.Status}}' netalertx 2>/dev/null)
 "#;
 
 /// Tailscale devices (`name`, `state`) from `tailscale status` text.
@@ -631,7 +645,21 @@ pub fn network_briefing(ops: &HashMap<String, String>, devices: &[(String, Strin
             issues += 1;
         }
         rows.push(row("Firewall (lan-guard)", if lg { "active" } else { "NOT active" }, None));
-        rows.push(row("CrowdSec", &format!("{} active decisions", get("crowdsec")), None));
+        rows.push(row("CrowdSec", &format!("{} active decisions · {} alerts in 24 h", get("crowdsec"), get("cs_alerts")), None));
+        if !get("suri_today").is_empty() {
+            let top = get("suri_top");
+            rows.push(row("Suricata", &format!("{} alerts today{}", get("suri_today"), if top.is_empty() { String::new() } else { format!(" · most: {top}") }), None));
+        }
+        if !get("drops").is_empty() {
+            rows.push(row("Firewall drops", &format!("{} logged in 24 h", get("drops")), None));
+        }
+        let nax = get("netalertx");
+        if !nax.is_empty() {
+            if nax != "running" {
+                issues += 1;
+            }
+            rows.push(row_s("NetAlertX (new-device watch)", &nax, if nax == "running" { "ok" } else { "warn" }));
+        }
     }
     if !devices.is_empty() {
         // "-" in `tailscale status` means online with no recent traffic; only "offline" is down.
@@ -643,7 +671,7 @@ pub fn network_briefing(ops: &HashMap<String, String>, devices: &[(String, Strin
         }
     }
     let blurb = if issues == 0 { "All quiet".to_string() } else { format!("{issues} thing{} to look at", if issues == 1 { "" } else { "s" }) };
-    Some(briefing("network", "Home network", &blurb, if issues == 0 { "quiet" } else { "check" }, Some("https://monitor.lan/"), "homeserver", rows))
+    Some(briefing("network", "Network & security", &blurb, if issues == 0 { "quiet" } else { "check" }, Some("https://monitor.lan/"), "homeserver", rows))
 }
 
 const SAVED_SCRIPT: &str = r#"cd "${LOKI_VAULT_DIR:-/opt/obsidian/config/Obsidian Vault}" || exit 0
@@ -687,6 +715,287 @@ async fn tailscale_devices() -> Vec<(String, String)> {
     }
 }
 
+
+
+// ---------- n8n workflows, Zotero, weather ----------
+
+/// MCP text results come back as `{"result": "..."}` or as the bare text; give the text.
+pub fn unwrap_result(text: &str) -> String {
+    match serde_json::from_str::<Value>(text) {
+        Ok(Value::Object(m)) => m.get("result").and_then(|v| v.as_str()).map(String::from).unwrap_or_else(|| text.to_string()),
+        _ => text.to_string(),
+    }
+}
+
+/// Seconds since the epoch for `2026-10-26T04:00:25.054Z`.
+pub fn parse_iso_unix(t: &str) -> Option<i64> {
+    let (d, rest) = t.split_once('T')?;
+    let (y, m, day) = ymd(d)?;
+    let mut hms = rest.trim_end_matches('Z').split(':');
+    let h: i64 = hms.next()?.parse().ok()?;
+    let mi: i64 = hms.next()?.parse().ok()?;
+    let sec: i64 = hms.next()?.split('.').next()?.parse().ok()?;
+    Some(days_from_civil(y, m, day) * 86400 + h * 3600 + mi * 60 + sec)
+}
+
+fn ago(secs: i64) -> String {
+    let s = secs.max(0);
+    if s < 5400 {
+        format!("{} min ago", (s / 60).max(1))
+    } else if s < 172_800 {
+        format!("{} h ago", (s + 1800) / 3600)
+    } else {
+        format!("{} d ago", (s + 43_200) / 86400)
+    }
+}
+
+fn until(secs: i64) -> String {
+    if secs <= 0 {
+        "due now".to_string()
+    } else if secs < 5400 {
+        format!("in {} min", (secs / 60).max(1))
+    } else if secs < 172_800 {
+        format!("in {} h", (secs + 1800) / 3600)
+    } else {
+        format!("in {} d", (secs + 43_200) / 86400)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Workflow {
+    pub id: String,
+    pub name: String,
+    pub active: bool,
+}
+
+/// `- [id] name (active)` lines from n8n's list_workflows.
+pub fn parse_n8n_workflows(text: &str) -> Vec<Workflow> {
+    let re = Regex::new(r"^- \[([^\]]+)\] (.+) \((active|inactive)\)\s*$").unwrap();
+    text.lines().filter_map(|l| re.captures(l.trim_end()).map(|c| Workflow { id: c[1].to_string(), name: c[2].to_string(), active: &c[3] == "active" })).collect()
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Exec {
+    pub workflow: String,
+    pub status: String,
+    pub at: i64,
+}
+
+/// `- [execId] workflowId | status | ISO time` lines from list_executions (newest first).
+pub fn parse_n8n_executions(text: &str) -> Vec<Exec> {
+    let re = Regex::new(r"^- \[[^\]]+\] (\S+) \| (\S+) \| (\S+)\s*$").unwrap();
+    text.lines().filter_map(|l| re.captures(l).and_then(|c| parse_iso_unix(&c[3]).map(|at| Exec { workflow: c[1].to_string(), status: c[2].to_string(), at }))).collect()
+}
+
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Schedule {
+    pub text: String,
+    /// Fixed repeat interval, when the trigger has one.
+    pub every_secs: Option<i64>,
+}
+
+/// The schedule trigger of a workflow's JSON (interval or cron), in words.
+pub fn parse_schedule(workflow_json: &str) -> Option<Schedule> {
+    let wf: Value = serde_json::from_str(workflow_json).ok()?;
+    let node = wf["nodes"].as_array()?.iter().find(|n| n["type"].as_str().map(|t| t.contains("scheduleTrigger") || t.ends_with(".cron")).unwrap_or(false))?;
+    let iv = node["parameters"]["rule"]["interval"].as_array()?.first()?;
+    let field = iv["field"].as_str().unwrap_or("");
+    let n = |k: &str| iv[k].as_i64().unwrap_or(1).max(1);
+    Some(match field {
+        "hours" => Schedule { text: format!("every {} h", n("hoursInterval")), every_secs: Some(n("hoursInterval") * 3600) },
+        "minutes" => Schedule { text: format!("every {} min", n("minutesInterval")), every_secs: Some(n("minutesInterval") * 60) },
+        "seconds" => Schedule { text: format!("every {} s", n("secondsInterval")), every_secs: Some(n("secondsInterval")) },
+        "days" => Schedule { text: format!("every {} day{}", n("daysInterval"), if n("daysInterval") == 1 { "" } else { "s" }), every_secs: Some(n("daysInterval") * 86400) },
+        "weeks" => Schedule { text: format!("every {} week{}", n("weeksInterval"), if n("weeksInterval") == 1 { "" } else { "s" }), every_secs: Some(n("weeksInterval") * 7 * 86400) },
+        "cronExpression" => Schedule { text: format!("cron {}", iv["expression"].as_str().unwrap_or("?")), every_secs: None },
+        other => Schedule { text: format!("every {other}"), every_secs: None },
+    })
+}
+
+/// The workflows page: every workflow with its schedule, last run and next run, newest problems first.
+pub fn n8n_briefing(workflows: &[Workflow], execs: &[Exec], schedules: &HashMap<String, Schedule>, now: i64) -> Option<Briefing> {
+    if workflows.is_empty() {
+        return None;
+    }
+    let last = |id: &str| execs.iter().find(|e| e.workflow == id);
+    let ok = |s: &str| s == "success";
+    let mut active: Vec<&Workflow> = workflows.iter().filter(|w| w.active).collect();
+    active.sort_by_key(|w| (last(&w.id).map(|e| ok(&e.status)).unwrap_or(true), w.name.clone()));
+    let inactive: Vec<&Workflow> = workflows.iter().filter(|w| !w.active).collect();
+    let mut rows = Vec::new();
+    let mut failing = 0;
+    for w in &active {
+        let sch = schedules.get(&w.id);
+        let mut bits: Vec<String> = vec!["active".into()];
+        if let Some(sc) = sch {
+            bits.push(sc.text.clone());
+        }
+        let mut status = "warn";
+        match last(&w.id) {
+            Some(e) => {
+                bits.push(format!("last run {} — {}", ago(now - e.at), e.status));
+                status = if ok(&e.status) { "ok" } else { "fail" };
+                if !ok(&e.status) {
+                    failing += 1;
+                }
+                if let Some(every) = sch.and_then(|s| s.every_secs) {
+                    bits.push(format!("next {}", until(e.at + every - now)));
+                }
+            }
+            None => bits.push("no runs recorded yet".into()),
+        }
+        let runs = execs.iter().filter(|e| e.workflow == w.id).count();
+        if runs > 1 {
+            bits.push(format!("{runs} recent runs"));
+        }
+        rows.push(row_s(&w.name, &bits.join(" · "), status));
+    }
+    for w in &inactive {
+        rows.push(row_s(&w.name, "inactive", "off"));
+    }
+    // runs per day, last 7 days (from the recent executions n8n returned)
+    let today_idx = now.div_euclid(86400);
+    let points: Vec<Option<f64>> = (0..7).rev().map(|back| Some(execs.iter().filter(|e| e.at.div_euclid(86400) == today_idx - back).count() as f64)).collect();
+    let recent_failed = execs.iter().filter(|e| !ok(&e.status) && now - e.at < 86400 * 3).count();
+    let blurb = if failing > 0 {
+        format!("{failing} failing · {} active of {}", active.len(), workflows.len())
+    } else if let Some(e) = active.iter().filter_map(|w| last(&w.id)).max_by_key(|e| e.at) {
+        format!("{} active of {} · last run {} ok", active.len(), workflows.len(), ago(now - e.at))
+    } else {
+        format!("{} active of {}", active.len(), workflows.len())
+    };
+    let mut b = briefing("workflows", "Workflows", &blurb, if failing > 0 || recent_failed > 0 { "check" } else { "n8n" }, Some("https://automate.lan/"), "n8n", rows);
+    b.series = vec![Series { name: "Runs a day".into(), unit: "".into(), points }];
+    Some(b)
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct ZItem {
+    pub title: String,
+    pub kind: String,
+    pub authors: String,
+    pub added: String,
+}
+
+/// Items of Zotero's "Most Recently Added" markdown.
+pub fn parse_zotero_recent(text: &str) -> Vec<ZItem> {
+    let mut out = Vec::new();
+    for block in text.split("\n## ").skip(1) {
+        let mut lines = block.lines();
+        let title = lines.next().unwrap_or("").split_once(". ").map(|(_, t)| t.trim().to_string()).unwrap_or_default();
+        let field = |name: &str| block.lines().find_map(|l| l.strip_prefix(&format!("**{name}:** "))).unwrap_or("").trim().to_string();
+        if !title.is_empty() {
+            out.push(ZItem { title, kind: field("Type"), authors: field("Authors"), added: field("Added") });
+        }
+    }
+    out
+}
+
+pub fn zotero_briefing(items: &[ZItem], now: i64) -> Option<Briefing> {
+    // standalone attachments and notes aren't worth a card row
+    let shown: Vec<&ZItem> = items.iter().filter(|i| !matches!(i.kind.as_str(), "attachment" | "note")).take(8).collect();
+    if shown.is_empty() {
+        return None;
+    }
+    let week = shown.iter().filter(|i| parse_iso_unix(&i.added).map(|t| now - t < 7 * 86400).unwrap_or(false)).count();
+    let rows: Vec<Row> = shown
+        .iter()
+        .map(|i| {
+            let when = parse_iso_unix(&i.added).map(|t| ago(now - t)).unwrap_or_default();
+            let who = if i.authors.starts_with("No authors") { String::new() } else { format!(" · {}", i.authors) };
+            row(&first_sentence(&i.title, 140), &format!("{}{} · added {}", i.kind, who, when), None)
+        })
+        .collect();
+    let blurb = format!("{week} added this week · {}", first_sentence(&shown[0].title, 70));
+    Some(briefing("zotero", "Zotero", &blurb, &format!("{} recent", shown.len()), Some("https://zotero.lan/"), "zotero", rows))
+}
+
+fn weather_text(code: i64) -> &'static str {
+    match code {
+        0 => "Clear",
+        1 => "Mostly clear",
+        2 => "Partly cloudy",
+        3 => "Overcast",
+        45 | 48 => "Fog",
+        51 | 53 | 55 => "Drizzle",
+        56 | 57 | 66 | 67 => "Freezing rain",
+        61 => "Light rain",
+        63 => "Rain",
+        65 => "Heavy rain",
+        71 | 73 | 75 | 77 => "Snow",
+        80 | 81 | 82 => "Rain showers",
+        85 | 86 => "Snow showers",
+        95 => "Thunderstorm",
+        96 | 99 => "Thunderstorm with hail",
+        _ => "Mixed",
+    }
+}
+
+/// Open-Meteo forecast JSON (imperial units) as the Weather card.
+pub fn weather_briefing(w: &Value, place: &str) -> Option<Briefing> {
+    let cur = &w["current"];
+    let temp = cur["temperature_2m"].as_f64()?;
+    let d = &w["daily"];
+    let day_f = |k: &str, i: usize| d[k][i].as_f64();
+    let hi = day_f("temperature_2m_max", 0);
+    let lo = day_f("temperature_2m_min", 0);
+    let rain = d["precipitation_probability_max"][0].as_i64().unwrap_or(0);
+    let cond = weather_text(cur["weather_code"].as_i64().unwrap_or(-1));
+    let r0 = |v: f64| format!("{}°", v.round() as i64);
+    let mut rows = vec![row("Now", &format!("{} · {cond} · feels like {} · wind {} mph", r0(temp), r0(cur["apparent_temperature"].as_f64().unwrap_or(temp)), cur["wind_speed_10m"].as_f64().unwrap_or(0.0).round()), None)];
+    if let (Some(h), Some(l)) = (hi, lo) {
+        rows.push(row("Today", &format!("high {} / low {} · {rain}% chance of rain", r0(h), r0(l)), None));
+    }
+    // 9am / 12pm / 5pm / 8pm today, like the daily note
+    let times = w["hourly"]["time"].as_array();
+    if let (Some(times), Some(today)) = (times, w["daily"]["time"][0].as_str()) {
+        for (hour, label) in [(9, "9 am"), (12, "12 pm"), (17, "5 pm"), (20, "8 pm")] {
+            let key = format!("{today}T{hour:02}:00");
+            if let Some(i) = times.iter().position(|t| t.as_str() == Some(key.as_str())) {
+                let t = w["hourly"]["temperature_2m"][i].as_f64().map(|v| r0(v)).unwrap_or_default();
+                let p = w["hourly"]["precipitation_probability"][i].as_i64().unwrap_or(0);
+                let c = weather_text(w["hourly"]["weather_code"][i].as_i64().unwrap_or(-1));
+                rows.push(row(label, &format!("{t} · {c} · {p}% rain"), None));
+            }
+        }
+    }
+    let clock = |k: &str| d[k][0].as_str().and_then(|t| t.split('T').nth(1)).unwrap_or("").to_string();
+    if !clock("sunrise").is_empty() {
+        rows.push(row("Sun", &format!("rises {} · sets {}", clock("sunrise"), clock("sunset")), None));
+    }
+    for i in 1..4 {
+        if let (Some(day), Some(h), Some(l)) = (d["time"][i].as_str(), day_f("temperature_2m_max", i), day_f("temperature_2m_min", i)) {
+            let c = weather_text(d["weather_code"][i].as_i64().unwrap_or(-1));
+            let p = d["precipitation_probability_max"][i].as_i64().unwrap_or(0);
+            rows.push(row(day, &format!("{c} · {} / {} · {p}% rain", r0(h), r0(l)), None));
+        }
+    }
+    let blurb = format!("{} {cond}{}", r0(temp), match (hi, lo) { (Some(h), Some(l)) => format!(" · high {} low {}", r0(h), r0(l)), _ => String::new() });
+    Some(briefing("weather", "Weather", &blurb, place, Some("https://open-meteo.com/"), "open-meteo.com", rows))
+}
+
+fn weather_cache() -> &'static std::sync::Mutex<Option<(std::time::Instant, Value)>> {
+    static C: std::sync::OnceLock<std::sync::Mutex<Option<(std::time::Instant, Value)>>> = std::sync::OnceLock::new();
+    C.get_or_init(|| std::sync::Mutex::new(None))
+}
+
+/// Open-Meteo (keyless) for Springfield, VA; cached 15 minutes. Only a place's coordinates leave this machine.
+pub async fn fetch_weather() -> Option<Value> {
+    if let Some((at, v)) = weather_cache().lock().unwrap().as_ref() {
+        if at.elapsed() < std::time::Duration::from_secs(900) {
+            return Some(v.clone());
+        }
+    }
+    let url = "https://api.open-meteo.com/v1/forecast?latitude=38.52&longitude=-77.29&current=temperature_2m,apparent_temperature,weather_code,wind_speed_10m&hourly=temperature_2m,precipitation_probability,weather_code&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,sunrise,sunset&temperature_unit=fahrenheit&wind_speed_unit=mph&timezone=America%2FNew_York&forecast_days=4";
+    let c = reqwest::Client::builder().timeout(std::time::Duration::from_secs(6)).build().ok()?;
+    let v: Value = c.get(url).send().await.ok()?.json().await.ok()?;
+    *weather_cache().lock().unwrap() = Some((std::time::Instant::now(), v.clone()));
+    Some(v)
+}
+
+pub fn now_unix() -> i64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0)
+}
 
 // ---------- day pages, backlog and finance ----------
 
@@ -1274,6 +1583,75 @@ mod tests {
         assert!(f.rows.iter().any(|r| r.head == "Net worth" && r.text.starts_with("$50,000")));
         assert!(f.rows.iter().any(|r| r.head == "Needs setup"));
         assert_eq!(fmt_thousands(-1234567), "-1,234,567");
+    }
+
+    #[test]
+    fn builds_the_n8n_workflows_card() {
+        let list = "- [9lrCl62Uj5U4QzoI] Max School Records - Backfill (inactive)\n- [xzXpdec8xfSMk1op] Canonical Docs Refresh (active)\n- [Ab] Broken one (active)\n";
+        let wfs = parse_n8n_workflows(list);
+        assert_eq!(wfs.len(), 3);
+        assert!(wfs[1].active && !wfs[0].active);
+        let ex = "- [288501] xzXpdec8xfSMk1op | success | 2026-10-26T04:00:25.054Z\n- [288500] xzXpdec8xfSMk1op | success | 2026-10-25T04:00:25.045Z\n- [288502] Ab | error | 2026-10-26T10:00:00.000Z\n";
+        let execs = parse_n8n_executions(ex);
+        assert_eq!(execs.len(), 3);
+        assert_eq!(execs[0].at, parse_iso_unix("2026-10-26T04:00:25.054Z").unwrap());
+        let wf_json = r#"{"nodes":[{"type":"n8n-nodes-base.scheduleTrigger","parameters":{"rule":{"interval":[{"field":"hours","hoursInterval":24}]}}},{"type":"n8n-nodes-base.code"}]}"#;
+        let sc = parse_schedule(wf_json).unwrap();
+        assert_eq!((sc.text.as_str(), sc.every_secs), ("every 24 h", Some(86400)));
+        assert_eq!(parse_schedule(r#"{"nodes":[{"type":"n8n-nodes-base.scheduleTrigger","parameters":{"rule":{"interval":[{"field":"cronExpression","expression":"0 6 * * *"}]}}}]}"#).unwrap().text, "cron 0 6 * * *");
+        let mut sch = HashMap::new();
+        sch.insert("xzXpdec8xfSMk1op".to_string(), sc);
+        let now = parse_iso_unix("2026-10-26T12:00:00Z").unwrap();
+        let b = n8n_briefing(&wfs, &execs, &sch, now).unwrap();
+        assert_eq!(b.blurb, "1 failing · 2 active of 3");
+        assert_eq!(b.pill, "check");
+        // failing workflow first, then the healthy one, then inactive
+        assert_eq!(b.rows[0].head, "Broken one");
+        assert_eq!(b.rows[0].status.as_deref(), Some("fail"));
+        assert_eq!(b.rows[1].status.as_deref(), Some("ok"));
+        assert!(b.rows[1].text.contains("every 24 h") && b.rows[1].text.contains("last run 8 h ago") && b.rows[1].text.contains("next in 16 h"), "{}", b.rows[1].text);
+        assert_eq!(b.rows[2].status.as_deref(), Some("off"));
+        assert_eq!(b.series[0].points.len(), 7);
+        assert_eq!(unwrap_result(r#"{"result":"- [a] b (active)"}"#), "- [a] b (active)");
+        assert_eq!(unwrap_result("- [a] b (active)"), "- [a] b (active)");
+    }
+
+    #[test]
+    fn builds_the_zotero_and_weather_cards() {
+        let md = "# 3 Most Recently Added Items\n\n## 1. https://www.cisa.gov/x\n**Type:** webpage\n**Item Key:** Z6CAVZ8U\n**Date:** No date\n**Authors:** No authors listed\n**Added:** 2026-10-26T17:48:12Z\n\n## 2. How China Fights in Large-Scale Combat Operations\n**Type:** report\n**Date:** 2025-04\n**Authors:** G-2, U.S. Army TRADOC\n**Added:** 2026-10-24T00:35:35Z\n\n## 3. loose.pdf\n**Type:** attachment\n**Added:** 2026-10-23T00:00:00Z\n";
+        let items = parse_zotero_recent(md);
+        assert_eq!(items.len(), 3);
+        assert_eq!(items[1].authors, "G-2, U.S. Army TRADOC");
+        let now = parse_iso_unix("2026-10-27T00:00:00Z").unwrap();
+        let z = zotero_briefing(&items, now).unwrap();
+        assert_eq!(z.rows.len(), 2, "attachments are left out");
+        assert!(z.blurb.starts_with("2 added this week"), "{}", z.blurb);
+        assert!(z.rows[1].text.contains("report · G-2, U.S. Army TRADOC · added"));
+        let w = json!({
+            "current": {"temperature_2m": 61.4, "apparent_temperature": 59.0, "weather_code": 2, "wind_speed_10m": 6.2},
+            "daily": {"time": ["2026-10-27", "2026-10-28", "2026-10-29", "2026-10-30"], "temperature_2m_max": [68.0, 70.0, 66.0, 64.0], "temperature_2m_min": [49.0, 51.0, 50.0, 47.0],
+                      "precipitation_probability_max": [10, 20, 60, 0], "weather_code": [2, 3, 63, 0], "sunrise": ["2026-10-27T07:21"], "sunset": ["2026-10-27T18:08"]},
+            "hourly": {"time": ["2026-10-27T09:00", "2026-10-27T12:00", "2026-10-27T17:00", "2026-10-27T20:00"], "temperature_2m": [55.0, 64.0, 66.0, 58.0], "precipitation_probability": [0, 5, 10, 10], "weather_code": [1, 2, 2, 0]}
+        });
+        let wb = weather_briefing(&w, "Springfield").unwrap();
+        assert_eq!(wb.blurb, "61° Partly cloudy · high 68° low 49°");
+        assert!(wb.rows.iter().any(|r| r.head == "12 pm" && r.text.starts_with("64° · Partly cloudy")));
+        assert!(wb.rows.iter().any(|r| r.head == "Sun" && r.text.contains("sets 18:08")));
+        assert_eq!(wb.rows.iter().filter(|r| r.head.starts_with("2026-10-")).count(), 3);
+    }
+
+    #[test]
+    fn security_rolls_into_the_network_card() {
+        let ops: HashMap<String, String> = [("containers", "26"), ("disk", "13% of 1.8T"), ("load", "1.4"), ("backup_at", "Mon 2026-10-26 03:41:32 EDT"), ("backup_result", "success"), ("languard", "active"), ("crowdsec", "2"), ("cs_alerts", "5"), ("suri_today", "812"), ("suri_top", "300 ET SCAN Nmap"), ("drops", "8"), ("netalertx", "exited")]
+            .iter().map(|(a, b)| (a.to_string(), b.to_string())).collect();
+        let n = network_briefing(&ops, &[]).unwrap();
+        assert_eq!(n.title, "Network & security");
+        assert!(n.rows.iter().any(|r| r.head == "CrowdSec" && r.text == "2 active decisions · 5 alerts in 24 h"));
+        assert!(n.rows.iter().any(|r| r.head == "Suricata" && r.text.contains("812 alerts today") && r.text.contains("ET SCAN Nmap")));
+        assert!(n.rows.iter().any(|r| r.head == "Firewall drops"));
+        let nax = n.rows.iter().find(|r| r.head.starts_with("NetAlertX")).unwrap();
+        assert_eq!((nax.text.as_str(), nax.status.as_deref()), ("exited", Some("warn")));
+        assert_eq!(n.blurb, "1 thing to look at");
     }
 
     #[test]

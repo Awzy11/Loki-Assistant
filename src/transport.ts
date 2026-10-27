@@ -850,11 +850,11 @@ export type NeedsItem = {
   next_action: string | null;
   blurb?: string | null;
 };
-export type BriefingRow = { head: string; text: string; link: string | null };
+export type BriefingRow = { head: string; text: string; link: string | null; status?: "ok" | "fail" | "off" | "warn" | null };
 export type BriefingSeries = { name: string; unit: string; points: (number | null)[] };
 export type Briefing = {
   id: string;
-  kind: "shape" | "week" | "countdowns" | "backlog" | "rhythm" | "finance" | "news" | "signals" | "leads" | "saved" | "network" | "loki" | "day";
+  kind: "shape" | "week" | "weather" | "countdowns" | "backlog" | "rhythm" | "finance" | "news" | "signals" | "leads" | "workflows" | "zotero" | "saved" | "network" | "loki" | "day";
   series: BriefingSeries[];
   title: string;
   blurb: string;

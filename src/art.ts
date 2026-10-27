@@ -24,6 +24,9 @@ const PALETTES: Record<string, Palette> = {
   backlog: { bg: ["#1f170d", "#3a2a14"], deep: "#3a2a14", mid: "#8a6428", light: "#c9a05a", accent: "#7ec8a8", warm: "#f0d28e", cream: "#f8ecc8" },
   finance: { bg: ["#0b2018", "#13392b"], deep: "#13392b", mid: "#2f7a56", light: "#6fc29a", accent: "#e8c95a", warm: "#f2dd8e", cream: "#faf0c4" },
   day: { bg: ["#0c2225", "#143b3a"], deep: "#12373a", mid: "#2a6f69", light: "#5fa596", accent: "#e8875a", warm: "#f0b27a", cream: "#f6d9b8" },
+  workflows: { bg: ["#101c26", "#1b3447"], deep: "#1b3447", mid: "#3a6f93", light: "#79aecb", accent: "#f2a65a", warm: "#f6c987", cream: "#fbe7c4" },
+  zotero: { bg: ["#24101a", "#401b2c"], deep: "#401b2c", mid: "#8a3a58", light: "#c9707e", accent: "#e8c26a", warm: "#f2d58e", cream: "#faecc8" },
+  weather: { bg: ["#0e2236", "#1c4468"], deep: "#1b4468", mid: "#3d7fae", light: "#86bfdc", accent: "#f4a56a", warm: "#f8cf94", cream: "#fdeccf" },
   loki: { bg: ["#0b1f16", "#13402b"], deep: "#12402b", mid: "#2b7a4b", light: "#5fb27a", accent: "#e3b94f", warm: "#efcf6a", cream: "#f7ecb8" },
 };
 
@@ -271,7 +274,7 @@ function forest(c: Ctx): string {
 type Motif = (c: Ctx) => string;
 const MOTIFS: Record<string, Motif> = { hills, ocean, city, constellation, contour, dunes, vortex, trail, aurora, chart, forest };
 const MOTIF_PALETTE: Record<string, string> = { ocean: "rhythm", city: "news", constellation: "signals", contour: "leads", dunes: "desert", vortex: "signals", trail: "desert", aurora: "countdowns", chart: "sprint", forest: "saved", hills: "task" };
-const KIND_MOTIF: Record<string, string> = { day: "trail", backlog: "forest", finance: "chart", shape: "trail", week: "aurora", countdowns: "aurora", rhythm: "ocean", news: "city", signals: "vortex", leads: "contour", saved: "forest", network: "constellation", loki: "constellation" };
+const KIND_MOTIF: Record<string, string> = { workflows: "constellation", zotero: "forest", weather: "hills", day: "trail", backlog: "forest", finance: "chart", shape: "trail", week: "aurora", countdowns: "aurora", rhythm: "ocean", news: "city", signals: "vortex", leads: "contour", saved: "forest", network: "constellation", loki: "constellation" };
 
 /** Picks the scene from what the card is about; the seed decides among the neutral ones. */
 export function motifFor(kind: string, text: string, seed: string): string {

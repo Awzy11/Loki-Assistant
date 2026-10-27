@@ -50,7 +50,7 @@ function Body({ b }: { b: Briefing }) {
       <div className="loki-brief-rows">
         {b.rows.map((r, i) => (
           <div className="loki-home-row" key={i}>
-            <b>{r.link ? <a href={r.link} target="_blank" rel="noreferrer">{r.head} ↗</a> : r.head}</b>
+            <b>{r.status && <span className={`loki-dot loki-dot-${r.status}`} aria-hidden="true" />}{r.link ? <a href={r.link} target="_blank" rel="noreferrer">{r.head} ↗</a> : r.head}</b>
             {r.text && <span>{r.text}</span>}
           </div>
         ))}

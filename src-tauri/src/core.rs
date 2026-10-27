@@ -1369,14 +1369,55 @@ impl Core {
     pub async fn needs_you(&self) -> serde_json::Value {
         let mut v = crate::needs_you::build(&self.obsidian).await;
         self.attach_blurbs(&mut v);
-        // The Loki status card needs this server's own state; hidden on a Depleted day like the other briefings.
+        // Cards that need this server's own state or tools; hidden on a Depleted day like the other briefings.
         if v["state"]["mode"] != "low" {
+            let (workflows, zotero, weather) = tokio::join!(self.n8n_briefing(), self.zotero_briefing(), crate::needs_you::fetch_weather());
+            let weather = weather.and_then(|w| crate::needs_you::weather_briefing(&w, "Springfield"));
             let status = self.loki_status_briefing().await;
             if let Some(list) = v["briefings"].as_array_mut() {
+                // order: weather after the week, workflows after leads, zotero after finance, Loki last
+                let place = |list: &Vec<serde_json::Value>, kinds: &[&str]| list.iter().position(|b| kinds.contains(&b["kind"].as_str().unwrap_or(""))).map(|i| i + 1);
+                if let Some(w) = weather.and_then(|b| serde_json::to_value(b).ok()) {
+                    let at = place(list, &["week"]).unwrap_or(list.len());
+                    list.insert(at, w);
+                }
+                if let Some(x) = workflows.and_then(|b| serde_json::to_value(b).ok()) {
+                    let at = place(list, &["leads"]).unwrap_or(list.len());
+                    list.insert(at, x);
+                }
+                if let Some(z) = zotero.and_then(|b| serde_json::to_value(b).ok()) {
+                    let at = place(list, &["finance"]).or_else(|| place(list, &["workflows"])).unwrap_or(list.len());
+                    list.insert(at, z);
+                }
                 list.push(status);
             }
         }
         v
+    }
+
+    /// n8n through Loki's own MCP connection: workflows, their schedules, and the recent runs.
+    async fn n8n_briefing(&self) -> Option<crate::needs_you::Briefing> {
+        use crate::needs_you as ny;
+        let call = |name: &str, args: serde_json::Value| {
+            let name = name.to_string();
+            async move { tokio::time::timeout(std::time::Duration::from_secs(8), self.mcp.call(&name, &args)).await.ok()?.ok().map(|t| ny::unwrap_result(&t)) }
+        };
+        let workflows = ny::parse_n8n_workflows(&call("mcp__n8n__list_workflows", serde_json::json!({})).await?);
+        let execs = ny::parse_n8n_executions(&call("mcp__n8n__list_executions", serde_json::json!({ "limit": 100 })).await.unwrap_or_default());
+        let mut schedules = std::collections::HashMap::new();
+        for w in workflows.iter().filter(|w| w.active) {
+            if let Some(sc) = call("mcp__n8n__get_workflow", serde_json::json!({ "workflow_id": w.id })).await.and_then(|t| ny::parse_schedule(&t)) {
+                schedules.insert(w.id.clone(), sc);
+            }
+        }
+        ny::n8n_briefing(&workflows, &execs, &schedules, ny::now_unix())
+    }
+
+    /// Recently added Zotero items, through Loki's own MCP connection.
+    async fn zotero_briefing(&self) -> Option<crate::needs_you::Briefing> {
+        use crate::needs_you as ny;
+        let text = tokio::time::timeout(std::time::Duration::from_secs(8), self.mcp.call("mcp__zotero__zotero_get_recent", &serde_json::json!({ "limit": 12 }))).await.ok()?.ok()?;
+        ny::zotero_briefing(&ny::parse_zotero_recent(&ny::unwrap_result(&text)), ny::now_unix())
     }
 
     /// "Loki" briefing: engine, the local model on the GPU box, tools, context, and what waits on you.
