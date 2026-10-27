@@ -306,6 +306,7 @@ impl Core {
         let claude_cfg = config.claude.clone();
         let agy_cfg = config.agy.clone();
         let agent_cfg = config.agent.clone();
+        crate::agent_limits::init(agent_cfg.max_tool_rounds.max(25), agent_cfg.routine_tool_rounds.max(60));
         let speech_cfg = config.speech.clone();
         crate::context_stats::init(&config.context);
         crate::providers::ollama::set_reasoning(config.agent.local_reasoning);
@@ -1056,7 +1057,7 @@ impl Core {
         let summary_ref = (!summary.is_empty()).then_some(summary.as_str());
         // A named routine (/eod, /bod, …) reads a lot before it writes: give it more rounds.
         let is_routine = self.sessions.lock().unwrap().get(session_id).map(|s| s.routine_name.is_some()).unwrap_or(false);
-        let max_rounds = if is_routine { self.agent_cfg.routine_tool_rounds } else { self.agent_cfg.max_tool_rounds }.max(3);
+        let max_rounds = if is_routine { crate::agent_limits::routine() } else { crate::agent_limits::ordinary() };
         let user_turn_index = router::convo_len(&history).saturating_sub(1);
         let outcome = router::first_success(&chain, |provider| {
             let history = history.clone();
@@ -1769,6 +1770,9 @@ impl Core {
         let m = message.trim();
         if m.eq_ignore_ascii_case("/context") {
             return Some(crate::context_stats::render(&self.context_report(session_id)));
+        }
+        if let Some(r) = crate::agent_limits::command(m, 25, 60) {
+            return Some(r);
         }
         let rules = self.bridge.rules();
         if m.eq_ignore_ascii_case("/trusted") {
