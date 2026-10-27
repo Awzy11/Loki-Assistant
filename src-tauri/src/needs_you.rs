@@ -648,7 +648,10 @@ pub fn leads_briefing(text: &str, path: &str, stats: Option<&Value>) -> Option<B
         return None;
     }
     let blurb = rows.first().filter(|r| r.head != "Pipeline").map(|r| r.head.clone()).unwrap_or_else(|| format!("{fix} fix-it posts today"));
-    Some(briefing("leads", &format!("Leads — {hire} hire-me, {fix} fix-it"), &blurb, "Today's scan", Some("https://leads.lan/"), path, rows))
+    let items: Vec<Value> = rows.iter().filter(|r| r.head != "Pipeline").map(|r| json!({ "title": r.head, "detail": r.text, "link": r.link })).collect();
+    let mut b = briefing("leads", &format!("Leads — {hire} hire-me, {fix} fix-it"), &blurb, "Today's scan", Some("https://leads.lan/"), path, rows);
+    b.data = Some(json!({ "hire": hire.parse::<u32>().unwrap_or(0), "fix": fix.parse::<u32>().unwrap_or(0), "items": items, "stats": stats.cloned() }));
+    Some(b)
 }
 
 
@@ -740,6 +743,7 @@ pub fn rhythm_briefing(days: &[DayProps]) -> Option<Briefing> {
     }
     let mut b = briefing("rhythm", "Rhythm", &bits.join(" · "), &format!("{} days", days.len()), None, "10 - Daily (properties)", rows);
     b.series = series;
+    b.data = Some(json!({ "days": days.iter().map(|d| json!({ "date": d.date, "sleep": d.sleep, "weight": d.weight, "waist": d.waist, "starting": d.starting, "depletion": d.depletion, "masking": d.masking, "mits": d.mits })).collect::<Vec<_>>() }));
     Some(b)
 }
 
@@ -890,7 +894,32 @@ pub fn network_briefing(ops: &HashMap<String, String>, devices: &[(String, Strin
         }
     }
     let blurb = if issues == 0 { "All quiet".to_string() } else { format!("{issues} thing{} to look at", if issues == 1 { "" } else { "s" }) };
-    Some(briefing("network", "Network & security", &blurb, if issues == 0 { "quiet" } else { "check" }, Some("https://monitor.lan/"), "homeserver", rows))
+    // tiles for the dashboard: one per check, with a state (ok / warn / info)
+    let mut tiles: Vec<Value> = Vec::new();
+    if !ops.is_empty() {
+        let get = |k: &str| ops.get(k).cloned().unwrap_or_default();
+        let tile = |label: &str, value: String, sub: String, state: &str| json!({ "label": label, "value": value, "sub": sub, "state": state });
+        let (unhealthy, exited) = (get("unhealthy"), get("exited"));
+        let sub = [(!unhealthy.is_empty()).then(|| format!("unhealthy: {unhealthy}")), (!exited.is_empty()).then(|| format!("stopped: {exited}"))].into_iter().flatten().collect::<Vec<_>>().join(" · ");
+        tiles.push(tile("Containers running", get("containers"), sub, if unhealthy.is_empty() { "ok" } else { "warn" }));
+        tiles.push(tile("Disk used", get("disk"), format!("load {}", get("load")), "info"));
+        let ok = get("backup_result") == "success";
+        tiles.push(tile("Backup (restic)", if ok { "OK".into() } else { "Check".into() }, get("backup_at").split(' ').take(3).collect::<Vec<_>>().join(" "), if ok { "ok" } else { "warn" }));
+        let lg = get("languard") == "active";
+        tiles.push(tile("Firewall (lan-guard)", if lg { "Active".into() } else { "Not active".into() }, if get("drops").is_empty() { String::new() } else { format!("{} drops in 24 h", get("drops")) }, if lg { "ok" } else { "warn" }));
+        tiles.push(tile("CrowdSec", get("crowdsec"), format!("active decisions · {} alerts in 24 h", get("cs_alerts")), "info"));
+        if !get("suri_today").is_empty() {
+            tiles.push(tile("Suricata alerts today", get("suri_today"), get("suri_top"), "info"));
+        }
+        if !get("netalertx").is_empty() {
+            let nax = get("netalertx");
+            tiles.push(tile("New-device watch", nax.clone(), "NetAlertX".into(), if nax == "running" { "ok" } else { "warn" }));
+        }
+    }
+    let devs: Vec<Value> = devices.iter().map(|(name, st)| json!({ "name": name, "online": !st.starts_with("offline"), "state": if st == "-" { "online".to_string() } else if st.starts_with("active") { "active".into() } else if st.starts_with("idle") { "online, idle".into() } else { st.clone() } })).collect();
+    let mut b = briefing("network", "Network & security", &blurb, if issues == 0 { "quiet" } else { "check" }, Some("https://monitor.lan/"), "homeserver", rows);
+    b.data = Some(json!({ "issues": issues, "tiles": tiles, "devices": devs }));
+    Some(b)
 }
 
 const SAVED_SCRIPT: &str = r#"cd "${LOKI_VAULT_DIR:-/opt/obsidian/config/Obsidian Vault}" || exit 0
@@ -1176,6 +1205,27 @@ pub fn n8n_briefing(workflows: &[Workflow], execs: &[Exec], schedules: &HashMap<
     };
     let mut b = briefing("workflows", "Workflows", &blurb, if failing > 0 || recent_failed > 0 { "check" } else { "n8n" }, Some("https://automate.lan/"), "n8n", rows);
     b.series = vec![Series { name: "Runs a day".into(), unit: "".into(), points }];
+    let name_of = |id: &str| workflows.iter().find(|w| w.id == id).map(|w| w.name.clone()).unwrap_or_else(|| id.to_string());
+    let wf_json: Vec<Value> = workflows
+        .iter()
+        .map(|w| {
+            let e = last(&w.id);
+            let sch = schedules.get(&w.id);
+            json!({
+                "id": w.id, "name": w.name, "active": w.active, "link": format!("https://automate.lan/workflow/{}", w.id),
+                "schedule": sch.map(|s| s.text.clone()),
+                "last_status": e.map(|e| e.status.clone()), "last_ago": e.map(|e| ago(now - e.at)), "last_at": e.map(|e| e.at),
+                "next": e.and_then(|e| sch.and_then(|s| s.every_secs).map(|ev| until(e.at + ev - now))),
+                "runs": execs.iter().filter(|x| x.workflow == w.id).count(),
+            })
+        })
+        .collect();
+    let by_day: Vec<Value> = (0..7).rev().map(|back| {
+        let day: Vec<&Exec> = execs.iter().filter(|e| e.at.div_euclid(86400) == today_idx - back).collect();
+        json!({ "back": back, "ok": day.iter().filter(|e| ok(&e.status)).count(), "failed": day.iter().filter(|e| !ok(&e.status)).count() })
+    }).collect();
+    let recent: Vec<Value> = execs.iter().take(15).map(|e| json!({ "workflow": name_of(&e.workflow), "status": e.status, "ago": ago(now - e.at) })).collect();
+    b.data = Some(json!({ "workflows": wf_json, "by_day": by_day, "recent": recent, "failing": failing }));
     Some(b)
 }
 
@@ -1283,7 +1333,18 @@ pub fn weather_briefing(w: &Value, place: &str) -> Option<Briefing> {
         }
     }
     let blurb = format!("{} {cond}{}", r0(temp), match (hi, lo) { (Some(h), Some(l)) => format!(" · high {} low {}", r0(h), r0(l)), _ => String::new() });
-    Some(briefing("weather", "Weather", &blurb, place, Some("https://open-meteo.com/"), "open-meteo.com", rows))
+    // dashboard data: the next 36 hours from the current hour, and the days
+    let now_t = cur["time"].as_str().unwrap_or("");
+    let start = w["hourly"]["time"].as_array().and_then(|a| a.iter().position(|t| t.as_str().is_some_and(|s| s >= now_t))).unwrap_or(0);
+    let hourly: Vec<Value> = (start..(start + 36).min(w["hourly"]["time"].as_array().map_or(0, |a| a.len())))
+        .map(|i| json!({ "time": w["hourly"]["time"][i], "temp": w["hourly"]["temperature_2m"][i], "pop": w["hourly"]["precipitation_probability"][i], "cond": weather_text(w["hourly"]["weather_code"][i].as_i64().unwrap_or(-1)) }))
+        .collect();
+    let daily: Vec<Value> = (0..d["time"].as_array().map_or(0, |a| a.len()))
+        .map(|i| json!({ "date": d["time"][i], "hi": d["temperature_2m_max"][i], "lo": d["temperature_2m_min"][i], "pop": d["precipitation_probability_max"][i], "cond": weather_text(d["weather_code"][i].as_i64().unwrap_or(-1)), "sunrise": d["sunrise"][i], "sunset": d["sunset"][i] }))
+        .collect();
+    let mut b = briefing("weather", "Weather", &blurb, place, Some("https://open-meteo.com/"), "open-meteo.com", rows);
+    b.data = Some(json!({ "now": { "temp": temp, "feels": cur["apparent_temperature"], "wind": cur["wind_speed_10m"], "cond": cond }, "hourly": hourly, "daily": daily, "place": place }));
+    Some(b)
 }
 
 fn weather_cache() -> &'static std::sync::Mutex<Option<(std::time::Instant, Value)>> {
@@ -2077,6 +2138,24 @@ mod tests {
         let nax = n.rows.iter().find(|r| r.head.starts_with("NetAlertX")).unwrap();
         assert_eq!((nax.text.as_str(), nax.status.as_deref()), ("exited", Some("warn")));
         assert_eq!(n.blurb, "1 thing to look at");
+    }
+
+    #[test]
+    fn dashboard_data_for_batch_two_cards() {
+        let stats = serde_json::json!({ "by_status": { "interested": 2, "new": 5 }, "by_kind": { "hire": 3 }, "per_day": [] });
+        let l = leads_briefing("Hire-me: 2 · Fix-it: 7\n\n## Hire-me (ranked)\n### 1. Build a thing\nplatform · detail · https://example.com/x\n", "p", Some(&stats)).unwrap();
+        let d = l.data.unwrap();
+        assert_eq!((d["hire"].as_u64(), d["items"].as_array().map(|a| a.len())), (Some(2), Some(1)));
+        assert_eq!(d["stats"]["by_status"]["new"], 5);
+        let mut ops = std::collections::HashMap::new();
+        ops.insert("containers".to_string(), "30".to_string());
+        ops.insert("languard".to_string(), "active".to_string());
+        ops.insert("backup_result".to_string(), "success".to_string());
+        let nd = network_briefing(&ops, &[("loki-host".into(), "-".into()), ("gpu-box".into(), "offline".into())]).unwrap().data.unwrap();
+        assert!(nd["tiles"].as_array().unwrap().len() >= 4);
+        assert_eq!(nd["devices"][1]["online"], false);
+        let r = rhythm_briefing(&[DayProps { date: "2026-10-26".into(), sleep: Some(7.5), weight: Some(215.0), waist: None, starting: "Fresh".into(), depletion: String::new(), masking: String::new(), mits: Some(2.0) }]).unwrap().data.unwrap();
+        assert_eq!(r["days"][0]["sleep"], 7.5);
     }
 
     #[test]

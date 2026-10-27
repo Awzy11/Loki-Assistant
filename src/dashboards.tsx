@@ -302,6 +302,264 @@ function Countdowns({ b, onAsk }: { b: Briefing; onAsk: (p: string) => void }) {
   );
 }
 
+// ---------- charts ----------
+function LineChart({ points, labels, color, unit, avg, height = 130 }: { points: (number | null)[]; labels: string[]; color: string; unit?: string; avg?: boolean; height?: number }) {
+  const vals = points.filter((p): p is number => p !== null);
+  if (vals.length < 2) return <p className="mx-meta">Not enough readings yet.</p>;
+  const W = 600, L = 38, R = 10, T = 12, B = 22;
+  const lo = Math.min(...vals), hi = Math.max(...vals), pad = (hi - lo || 1) * 0.15;
+  const y0 = lo - pad, y1 = hi + pad;
+  const x = (i: number) => L + (i / (points.length - 1)) * (W - L - R);
+  const y = (v: number) => T + (1 - (v - y0) / (y1 - y0)) * (height - T - B);
+  const mean = vals.reduce((a, b) => a + b, 0) / vals.length;
+  let d = "", pen = false;
+  points.forEach((p, i) => { if (p === null) { pen = false; return; } d += `${pen ? "L" : "M"}${x(i).toFixed(1)} ${y(p).toFixed(1)} `; pen = true; });
+  const fmtv = (v: number) => (Number.isInteger(v) ? String(v) : v.toFixed(1));
+  const last = points.map((p) => p !== null).lastIndexOf(true);
+  return (
+    <svg className="db-chart" viewBox={`0 0 ${W} ${height}`} role="img" aria-label={`Line chart, ${fmtv(lo)} to ${fmtv(hi)} ${unit ?? ""}`}>
+      {[lo, (lo + hi) / 2, hi].map((v, i) => <g key={i}><line x1={L} x2={W - R} y1={y(v)} y2={y(v)} className="db-grid" /><text x={L - 6} y={y(v) + 4} textAnchor="end" className="db-axis">{fmtv(v)}</text></g>)}
+      {avg && <><line x1={L} x2={W - R} y1={y(mean)} y2={y(mean)} stroke={color} strokeDasharray="4 4" opacity=".5" /><text x={W - R} y={y(mean) - 4} textAnchor="end" className="db-axis">avg {fmtv(mean)}</text></>}
+      <path d={d} fill="none" stroke={color} strokeWidth="2.2" strokeLinejoin="round" strokeLinecap="round" />
+      {points.map((p, i) => p !== null && <circle key={i} cx={x(i)} cy={y(p)} r={i === last ? 4 : 2.6} fill={color} stroke="var(--bg1, #0f2630)" strokeWidth="1.5"><title>{`${labels[i]}: ${fmtv(p)} ${unit ?? ""}`}</title></circle>)}
+      {[0, Math.floor((points.length - 1) / 2), points.length - 1].map((i) => <text key={i} x={x(i)} y={height - 5} textAnchor={i === 0 ? "start" : i === points.length - 1 ? "end" : "middle"} className="db-axis">{labels[i]}</text>)}
+    </svg>
+  );
+}
+
+const when = (iso: string) => new Date(iso);
+const dayLabel = (iso: string) => when(`${iso.slice(0, 10)}T12:00:00`).toLocaleDateString([], { weekday: "short", month: "short", day: "numeric" });
+
+// ---------- Workflows ----------
+type WF = { id: string; name: string; active: boolean; link: string; schedule?: string | null; last_status?: string | null; last_ago?: string | null; next?: string | null; runs: number };
+type WData = { workflows: WF[]; by_day: { back: number; ok: number; failed: number }[]; recent: { workflow: string; status: string; ago: string }[]; failing: number };
+const wfState = (w: WF) => (!w.last_status ? "warn" : w.last_status === "success" ? "ok" : "fail");
+
+function Workflows({ b, onAsk }: { b: Briefing; onAsk: (p: string) => void }) {
+  const d = b.data as WData;
+  const active = d.workflows.filter((w) => w.active), inactive = d.workflows.filter((w) => !w.active);
+  const total = d.by_day.reduce((n, x) => n + x.ok + x.failed, 0);
+  const max = Math.max(1, ...d.by_day.map((x) => x.ok + x.failed));
+  return (
+    <Shell b={b} onAsk={onAsk}>
+      <Kpis items={[
+        { n: `${active.length}/${d.workflows.length}`, label: "Workflows active" },
+        { n: d.failing, label: "Failing", tone: d.failing ? "bad" : "" },
+        { n: total, label: "Runs in 7 days" },
+        { n: active.filter((w) => w.last_status).length, label: "Have run recently" },
+      ]} />
+      <div className="mx-charts">
+        <section className="mx-card">
+          <h3>Runs per day</h3>
+          <div className="db-cols" role="img" aria-label="Runs per day, successes and failures">
+            {d.by_day.map((x) => (
+              <div key={x.back} className="db-col" title={`${x.ok} ok, ${x.failed} failed`}>
+                <div className="db-colbar" style={{ height: `${((x.ok + x.failed) / max) * 100}%` }}>
+                  {x.failed > 0 && <span style={{ flexGrow: x.failed, background: "var(--bad)" }} />}
+                  {x.ok > 0 && <span style={{ flexGrow: x.ok, background: "var(--good)" }} />}
+                </div>
+                <small>{x.back === 0 ? "today" : `-${x.back}d`}</small><em>{x.ok + x.failed}</em>
+              </div>
+            ))}
+          </div>
+        </section>
+        <section className="mx-card">
+          <h3>Latest runs</h3>
+          <div className="db-items">{d.recent.length === 0 && <p className="mx-meta">No runs recorded.</p>}{d.recent.map((r, i) => <div key={i} className="db-item"><span className={`loki-dot loki-dot-${r.status === "success" ? "ok" : "fail"}`} aria-hidden="true" /><span>{r.workflow}</span><em className="db-dim">{r.status} · {r.ago}</em></div>)}</div>
+        </section>
+      </div>
+      <h3 className="db-month" style={{ marginTop: 14 }}>Active workflows</h3>
+      <div className="db-cards">
+        {active.map((w) => (
+          <article key={w.id} className="db-card" style={{ ["--c" as string]: wfState(w) === "ok" ? "var(--good)" : wfState(w) === "fail" ? "var(--bad)" : "var(--warn)" }}>
+            <h4><span className={`loki-dot loki-dot-${wfState(w)}`} aria-hidden="true" /> <a {...href(w.link)}>{w.name}</a></h4>
+            <div className="mx-tags">{w.schedule && <span className="mx-chip">{w.schedule}</span>}<span className="mx-chip">{wfState(w) === "ok" ? "Last run OK" : wfState(w) === "fail" ? `Last run ${w.last_status}` : "No runs yet"}</span></div>
+            <p className="mx-meta">{w.last_ago ? `Last run ${w.last_ago}` : "Never run in the records n8n returned"}{w.next ? ` · next ${w.next}` : ""}{w.runs > 1 ? ` · ${w.runs} recent runs` : ""}</p>
+          </article>
+        ))}
+      </div>
+      {inactive.length > 0 && (
+        <section className="mx-card" style={{ marginTop: 14 }}>
+          <h3>Inactive <small>{inactive.length}</small></h3>
+          <div className="mx-tags">{inactive.map((w) => <a key={w.id} className="mx-chip" {...href(w.link)}>{w.name}</a>)}</div>
+        </section>
+      )}
+    </Shell>
+  );
+}
+
+// ---------- Leads ----------
+type LData = { hire: number; fix: number; items: { title: string; detail: string; link?: string | null }[]; stats?: { total: number; by_kind: Record<string, number>; by_status: Record<string, number>; by_source: { source: string; n: number; hire: number; fix: number }[]; per_day: { d: string; n: number; hire: number }[] } | null };
+const STATUS_COLOR: Record<string, string> = { new: "#6f8fb0", interested: "#e6a04b", replied: "#2f9e4a", passed: "#6a757d" };
+
+function Leads({ b, onAsk }: { b: Briefing; onAsk: (p: string) => void }) {
+  const d = b.data as LData;
+  const st = d.stats;
+  const noop = new Set<string>();
+  const none = () => {};
+  const days = (st?.per_day ?? []).slice(-30);
+  const dmax = Math.max(1, ...days.map((x) => x.n));
+  return (
+    <Shell b={b} onAsk={onAsk}>
+      <Kpis items={[
+        { n: d.hire, label: "Hire-me today", tone: d.hire ? "warn" : "" },
+        { n: d.fix, label: "Fix-it today" },
+        { n: st?.total ?? "—", label: "Leads tracked" },
+        { n: (st?.by_status.interested ?? 0) + (st?.by_status.replied ?? 0), label: "In conversation" },
+        { n: st?.by_status.new ?? "—", label: "Not yet looked at" },
+      ]} />
+      {st && (
+        <div className="mx-charts">
+          <section className="mx-card"><h3>Pipeline</h3><BarList opts={Object.entries(st.by_status).map(([k, n]) => ({ key: k, label: k[0].toUpperCase() + k.slice(1), n, color: STATUS_COLOR[k] ?? "#9085e9" }))} active={noop} onToggle={none} /></section>
+          <section className="mx-card"><h3>By platform</h3><BarList opts={st.by_source.slice(0, 8).map((s) => ({ key: s.source, label: `${s.source} · ${s.hire} hire`, n: s.n, color: "#3987e5" }))} active={noop} onToggle={none} /></section>
+          <section className="mx-card">
+            <h3>Posts per day <small>last {days.length}</small></h3>
+            <div className="db-cols tight" role="img" aria-label="Leads per day">
+              {days.map((x) => <div key={x.d} className="db-col" title={`${x.d}: ${x.n} posts, ${x.hire} hire-me`}><div className="db-colbar" style={{ height: `${(x.n / dmax) * 100}%` }}><span style={{ flexGrow: x.hire, background: "var(--accent)" }} /><span style={{ flexGrow: x.n - x.hire, background: "#6f8fb0" }} /></div></div>)}
+            </div>
+            <div className="db-legend"><span><i style={{ background: "var(--accent)" }} />Hire-me</span><span><i style={{ background: "#6f8fb0" }} />Other</span></div>
+          </section>
+        </div>
+      )}
+      <h3 className="db-month" style={{ marginTop: 14 }}>Today's ranked hire-me leads</h3>
+      <div className="db-cards">
+        {d.items.length === 0 && <p className="loki-home-note">No hire-me leads in today's scan.</p>}
+        {d.items.map((it, i) => (
+          <article key={i} className="db-card" style={{ ["--c" as string]: "var(--accent)" }}>
+            <h4>{i + 1}. {it.title}</h4>
+            <p>{it.detail}</p>
+            {it.link && <a className="loki-chipbtn" {...href(it.link)}>Open the post ↗</a>}
+          </article>
+        ))}
+      </div>
+      {b.link && <p style={{ marginTop: 14 }}><a className="loki-chipbtn" {...href(b.link)}>Open the full leads dashboard ↗</a></p>}
+    </Shell>
+  );
+}
+
+// ---------- Network & security ----------
+type NData = { issues: number; tiles: { label: string; value: string; sub: string; state: string }[]; devices: { name: string; online: boolean; state: string }[] };
+
+function Network({ b, onAsk }: { b: Briefing; onAsk: (p: string) => void }) {
+  const d = b.data as NData;
+  const online = d.devices.filter((x) => x.online).length;
+  return (
+    <Shell b={b} onAsk={onAsk}>
+      <Kpis items={[
+        { n: d.issues === 0 ? "All quiet" : d.issues, label: d.issues === 0 ? "Nothing to look at" : "Things to look at", tone: d.issues ? "bad" : "" },
+        { n: `${online}/${d.devices.length}`, label: "Tailnet devices reachable", tone: online < d.devices.length ? "warn" : "" },
+      ]} />
+      <div className="db-cards" style={{ marginTop: 4 }}>
+        {d.tiles.map((t) => (
+          <article key={t.label} className="db-card" style={{ ["--c" as string]: t.state === "ok" ? "var(--good)" : t.state === "warn" ? "var(--warn)" : "#6f8fb0" }}>
+            <p className="mx-meta">{t.label}</p>
+            <div className="db-big">{t.value}</div>
+            <div className="mx-tags"><span className={`mx-chip ${t.state === "warn" ? "slip" : ""}`}>{t.state === "ok" ? "✓ OK" : t.state === "warn" ? "▲ Check it" : "● Info"}</span></div>
+            {t.sub && <p className="mx-meta">{t.sub}</p>}
+          </article>
+        ))}
+      </div>
+      <section className="mx-card" style={{ marginTop: 14 }}>
+        <h3>Devices on the tailnet</h3>
+        <div className="db-cards" style={{ gridTemplateColumns: "repeat(auto-fill, minmax(190px, 1fr))" }}>
+          {d.devices.map((x) => <div key={x.name} className="db-dev"><span className={`loki-dot loki-dot-${x.online ? "ok" : "fail"}`} aria-hidden="true" /><b>{x.name}</b><em>{x.online ? x.state : "offline"}</em></div>)}
+        </div>
+      </section>
+      {b.link && <p style={{ marginTop: 14 }}><a className="loki-chipbtn" {...href(b.link)}>Open monitoring ↗</a></p>}
+    </Shell>
+  );
+}
+
+// ---------- Weather ----------
+type WxData = { now: { temp: number; feels: number; wind: number; cond: string }; hourly: { time: string; temp: number; pop: number; cond: string }[]; daily: { date: string; hi: number; lo: number; pop: number; cond: string; sunrise: string; sunset: string }[]; place: string };
+
+function Weather({ b, onAsk }: { b: Briefing; onAsk: (p: string) => void }) {
+  const d = b.data as WxData;
+  const t0 = d.daily[0];
+  const hl = d.hourly.map((h) => when(h.time).toLocaleTimeString([], { hour: "numeric" }));
+  const clock = (iso: string) => when(iso).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+  return (
+    <Shell b={b} onAsk={onAsk}>
+      <div className="mx-charts">
+        <section className="mx-card db-hero">
+          <p className="mx-meta">{d.place}</p>
+          <div className="db-bigtemp">{Math.round(d.now.temp)}°</div>
+          <p>{d.now.cond} · feels like {Math.round(d.now.feels)}° · wind {Math.round(d.now.wind)} mph</p>
+          {t0 && <p className="mx-meta">High {Math.round(t0.hi)}° · low {Math.round(t0.lo)}° · rain {t0.pop}% · sunrise {clock(t0.sunrise)} · sunset {clock(t0.sunset)}</p>}
+        </section>
+        <section className="mx-card" style={{ gridColumn: "span 2" }}>
+          <h3>Next 36 hours: temperature (°F)</h3>
+          <LineChart points={d.hourly.map((h) => h.temp)} labels={hl} color="var(--accent)" unit="°F" />
+          <h3 style={{ marginTop: 10 }}>Chance of rain</h3>
+          <div className="db-cols tight" style={{ height: 56 }} role="img" aria-label="Chance of rain by hour">
+            {d.hourly.map((h, i) => <div key={i} className="db-col" title={`${hl[i]}: ${h.pop}% ${h.cond}`}><div className="db-colbar" style={{ height: `${Math.max(2, h.pop)}%` }}><span style={{ background: "#3987e5" }} /></div></div>)}
+          </div>
+        </section>
+      </div>
+      <div className="db-cards" style={{ marginTop: 14 }}>
+        {d.daily.map((x) => (
+          <article key={x.date} className="db-card" style={{ ["--c" as string]: "#3987e5" }}>
+            <h4>{dayLabel(x.date)}</h4>
+            <div className="db-big">{Math.round(x.hi)}° <small>/ {Math.round(x.lo)}°</small></div>
+            <p>{x.cond}</p><p className="mx-meta">Rain {x.pop}%</p>
+          </article>
+        ))}
+      </div>
+    </Shell>
+  );
+}
+
+// ---------- Rhythm ----------
+type RDay = { date: string; sleep: number | null; weight: number | null; waist: number | null; starting: string; depletion: string; masking: string; mits: number | null };
+const STATE_COLOR: Record<string, string> = { fresh: "#2f9e4a", partial: "#e6a04b", depleted: "#e66767", low: "#2f9e4a", med: "#e6a04b", high: "#e66767" };
+const avgOf = (v: (number | null)[]) => { const x = v.filter((n): n is number => n !== null); return x.length ? x.reduce((a, b) => a + b, 0) / x.length : null; };
+
+function Strip({ title, days, field }: { title: string; days: RDay[]; field: "starting" | "depletion" | "masking" }) {
+  return (
+    <div className="db-strip-row">
+      <span>{title}</span>
+      <div className="db-strip">{days.map((d) => { const v = (d[field] || "").toLowerCase(); return <i key={d.date} style={{ background: STATE_COLOR[v] ?? "var(--field)" }} title={`${dayLabel(d.date)}: ${d[field] || "not recorded"}`}>{v ? v[0].toUpperCase() : ""}</i>; })}</div>
+    </div>
+  );
+}
+
+function Rhythm({ b, onAsk }: { b: Briefing; onAsk: (p: string) => void }) {
+  const days = (b.data as { days: RDay[] }).days;
+  const labels = days.map((d) => when(`${d.date}T12:00:00`).toLocaleDateString([], { month: "short", day: "numeric" }));
+  const sleep = avgOf(days.map((d) => d.sleep)), mits = avgOf(days.map((d) => d.mits).filter((m) => m !== null && m > 0));
+  const weights = days.map((d) => d.weight).filter((w): w is number => w !== null);
+  const count = (f: "starting", v: string) => days.filter((d) => d[f].toLowerCase() === v).length;
+  const mmax = Math.max(3, ...days.map((d) => d.mits ?? 0));
+  return (
+    <Shell b={b} onAsk={onAsk}>
+      <Kpis items={[
+        { n: sleep !== null ? `${sleep.toFixed(1)} h` : "—", label: "Average sleep" },
+        { n: weights.length > 1 ? `${(weights[weights.length - 1] - weights[0]).toFixed(1)} lbs` : "—", label: "Weight change" },
+        { n: `${count("starting", "fresh")}/${count("starting", "partial")}/${count("starting", "depleted")}`, label: "Fresh / Partial / Depleted" },
+        { n: mits !== null ? mits.toFixed(1) : "—", label: "MITs on days with any" },
+      ]} />
+      <div className="mx-charts">
+        <section className="mx-card"><h3>Sleep (hours)</h3><LineChart points={days.map((d) => d.sleep)} labels={labels} color="#3987e5" unit="h" avg /></section>
+        <section className="mx-card"><h3>Weight (lbs)</h3><LineChart points={days.map((d) => d.weight)} labels={labels} color="#d55181" unit="lbs" /></section>
+        <section className="mx-card"><h3>Waist (in)</h3><LineChart points={days.map((d) => d.waist)} labels={labels} color="#c98500" unit="in" /></section>
+        <section className="mx-card">
+          <h3>MITs done</h3>
+          <div className="db-cols" style={{ height: 90 }} role="img" aria-label="MITs done per day">
+            {days.map((d, i) => <div key={d.date} className="db-col" title={`${labels[i]}: ${d.mits ?? "not recorded"}`}><div className="db-colbar" style={{ height: `${((d.mits ?? 0) / mmax) * 100}%` }}><span style={{ background: "var(--good)" }} /></div><em>{d.mits ?? ""}</em></div>)}
+          </div>
+        </section>
+      </div>
+      <section className="mx-card" style={{ marginTop: 14 }}>
+        <h3>How the days felt <small>{labels[0]} to {labels[labels.length - 1]}</small></h3>
+        <Strip title="Starting state" days={days} field="starting" />
+        <Strip title="Depletion" days={days} field="depletion" />
+        <Strip title="Masking cost" days={days} field="masking" />
+        <div className="db-legend"><span><i style={{ background: STATE_COLOR.fresh }} />Fresh / Low</span><span><i style={{ background: STATE_COLOR.partial }} />Partial / Med</span><span><i style={{ background: STATE_COLOR.depleted }} />Depleted / High</span><span><i style={{ background: "var(--field)", border: "1px solid var(--line-2)" }} />Not recorded</span></div>
+      </section>
+    </Shell>
+  );
+}
+
 /** The dashboard for a briefing, when the server sent structured data for it. */
 export function dashboardFor(b: Briefing, onAsk: (p: string) => void): ReactNode | null {
   if (!b.data) return null;
@@ -310,6 +568,11 @@ export function dashboardFor(b: Briefing, onAsk: (p: string) => void): ReactNode
     case "week": return <Sprint b={b} onAsk={onAsk} />;
     case "backlog": return <Backlog b={b} onAsk={onAsk} />;
     case "countdowns": return <Countdowns b={b} onAsk={onAsk} />;
+    case "workflows": return <Workflows b={b} onAsk={onAsk} />;
+    case "leads": return <Leads b={b} onAsk={onAsk} />;
+    case "network": return <Network b={b} onAsk={onAsk} />;
+    case "weather": return <Weather b={b} onAsk={onAsk} />;
+    case "rhythm": return <Rhythm b={b} onAsk={onAsk} />;
     default: return null;
   }
 }
