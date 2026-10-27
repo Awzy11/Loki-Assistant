@@ -1677,6 +1677,11 @@ impl Core {
         self.obsidian.append_content(&target, &append).await.map_err(|e| e.to_string())
     }
 
+    /// First local (non-cloud) model, for work that must never reach a cloud one.
+    pub fn local_llm(&self) -> Option<Arc<dyn LlmProvider>> {
+        std::iter::once(&self.llm).chain(self.fallbacks.iter()).find(|p| !p.is_cloud()).cloned()
+    }
+
     /// The drafted cleanup plan for every reviewed mailbox, as text.
     pub fn mail_plan(&self) -> String {
         let r = self.mail_review.lock().unwrap();

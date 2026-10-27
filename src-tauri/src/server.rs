@@ -313,6 +313,11 @@ pub fn router(core: Arc<Core>, static_dir: Option<PathBuf>) -> Router {
         .route("/api/v1/mail/review", get(v1_mail_review))
         .route("/api/v1/mail/plan", get(v1_mail_plan))
         .route("/api/v1/improve/run", post(v1_improve_run))
+        .route("/api/v1/mail/inbox", get(v1_mail_inbox))
+        .route("/api/v1/mail/inbox/status", get(v1_mail_inbox_status))
+        .route("/api/v1/mail/inbox/scan", post(v1_mail_inbox_scan))
+        .route("/api/v1/mail/inbox/act", post(v1_mail_inbox_act))
+        .route("/api/v1/mail/inbox/draft", post(v1_mail_inbox_draft))
         .route("/api/v1/context", get(v1_context))
         .route("/api/v1/context/settings", post(v1_context_settings))
         .route("/api/v1/troubleshoot", post(v1_troubleshoot).layer(axum::extract::DefaultBodyLimit::max(40 * 1024 * 1024)))
@@ -716,6 +721,50 @@ async fn v1_mail_review(State(core): State<Arc<Core>>) -> Json<crate::needs_you:
 }
 
 /// `GET /api/v1/mail/plan` — the drafted cleanup plan as plain text.
+/// `GET /api/v1/mail/inbox` — every inbox message with its sorting, for the dashboard (the signed-in user's own mail).
+async fn v1_mail_inbox() -> Json<serde_json::Value> {
+    Json(crate::mail_inbox::page_json())
+}
+
+/// `GET /api/v1/mail/inbox/status` — counts only.
+async fn v1_mail_inbox_status() -> Json<serde_json::Value> {
+    Json(crate::mail_inbox::status_json())
+}
+
+#[derive(Deserialize)]
+struct InboxScanRequest {
+    #[serde(default)]
+    matrix: bool,
+}
+
+async fn v1_mail_inbox_scan(State(core): State<Arc<Core>>, Json(req): Json<InboxScanRequest>) -> Result<StatusCode, (StatusCode, String)> {
+    let Some(p) = core.local_llm() else { return Err((StatusCode::SERVICE_UNAVAILABLE, "no local model is available".into())) };
+    tokio::spawn(crate::mail_inbox::scan(p, req.matrix));
+    Ok(StatusCode::ACCEPTED)
+}
+
+#[derive(Deserialize)]
+struct InboxActRequest {
+    account: String,
+    ids: Vec<String>,
+    action: String,
+}
+
+async fn v1_mail_inbox_act(Json(req): Json<InboxActRequest>) -> Result<String, (StatusCode, String)> {
+    crate::mail_inbox::act(&req.account, &req.ids, &req.action).await.map_err(|e| (StatusCode::BAD_REQUEST, e))
+}
+
+#[derive(Deserialize)]
+struct InboxDraftRequest {
+    account: String,
+    id: String,
+}
+
+async fn v1_mail_inbox_draft(State(core): State<Arc<Core>>, Json(req): Json<InboxDraftRequest>) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    let Some(p) = core.local_llm() else { return Err((StatusCode::SERVICE_UNAVAILABLE, "no local model is available".into())) };
+    crate::mail_inbox::draft(p, &req.account, &req.id).await.map(Json).map_err(|e| (StatusCode::BAD_REQUEST, e))
+}
+
 async fn v1_improve_run(State(core): State<Arc<Core>>) -> String {
     core.improve_run().await
 }

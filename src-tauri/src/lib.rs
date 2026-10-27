@@ -23,6 +23,7 @@ pub mod troubleshoot;
 pub mod knowledge;
 pub mod local_context;
 pub mod mail;
+pub mod mail_inbox;
 pub mod mail_review;
 pub mod mcp_hub;
 pub mod needs_you;

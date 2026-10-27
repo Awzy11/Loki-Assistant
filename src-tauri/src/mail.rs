@@ -423,6 +423,26 @@ pub async fn tool_act(action: &str, args: &Value) -> Result<String, String> {
     Ok(format!("{}: {} messages {done}. {} more still match.", acct.email, ids.len(), actual.saturating_sub(ids.len())))
 }
 
+/// A click on the dashboard (the owner's own action, no model involved): mark read/unread or move to Trash for specific
+/// message ids in one account. Trash is never permanent.
+pub async fn act_ids(account: &str, ids: &[String], action: &str) -> Result<usize, String> {
+    let cfg = load_config().ok_or("Mail isn't set up on this server")?;
+    let acct = pick(&cfg, Some(account)).into_iter().next().ok_or("unknown account")?.clone();
+    let (add, remove): (Vec<&str>, Vec<&str>) = match action {
+        "read" => (vec![], vec!["UNREAD"]),
+        "unread" => (vec!["UNREAD"], vec![]),
+        "trash" => (vec!["TRASH"], vec!["INBOX"]),
+        _ => return Err("unknown action".into()),
+    };
+    if ids.iter().any(|i| i.is_empty() || !i.chars().all(|c| c.is_ascii_alphanumeric())) {
+        return Err("bad message id".into());
+    }
+    let token = access_token(&cfg, &acct).await?;
+    api_post(&token, "messages/batchModify", &json!({ "ids": ids, "addLabelIds": add, "removeLabelIds": remove })).await?;
+    *data_cache().lock().unwrap() = None;
+    Ok(ids.len())
+}
+
 /// Tool: save a reply to one message as a Gmail DRAFT (never sent).
 pub async fn tool_draft(args: &Value) -> Result<String, String> {
     use base64::Engine;
@@ -521,7 +541,7 @@ mod tests {
     #[test]
     fn never_sends_or_deletes_for_good() {
         // The wider scope could do both, so keep the code honest. The needles are built so this test never matches itself.
-        let src = [include_str!("mail.rs"), include_str!("agent/tools.rs")].concat();
+        let src = [include_str!("mail.rs"), include_str!("agent/tools.rs"), include_str!("mail_inbox.rs")].concat();
         for needle in [["messages", "/send"].concat(), ["drafts", "/send"].concat(), ["batch", "Delete"].concat(), ["messages", "/delete"].concat(), ["Method::", "DELETE"].concat()] {
             assert!(!src.contains(&needle), "found {needle}");
         }
