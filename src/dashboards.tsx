@@ -303,10 +303,10 @@ function Countdowns({ b, onAsk }: { b: Briefing; onAsk: (p: string) => void }) {
 }
 
 // ---------- charts ----------
-function LineChart({ points, labels, color, unit, avg, height = 130 }: { points: (number | null)[]; labels: string[]; color: string; unit?: string; avg?: boolean; height?: number }) {
+function LineChart({ points, labels, color, unit, avg, wide, height = 130 }: { points: (number | null)[]; labels: string[]; color: string; unit?: string; avg?: boolean; wide?: boolean; height?: number }) {
   const vals = points.filter((p): p is number => p !== null);
   if (vals.length < 2) return <p className="mx-meta">Not enough readings yet.</p>;
-  const W = 600, L = 38, R = 10, T = 12, B = 22;
+  const W = wide ? 660 : 340, L = 34, R = 8, T = 12, B = 22;
   const lo = Math.min(...vals), hi = Math.max(...vals), pad = (hi - lo || 1) * 0.15;
   const y0 = lo - pad, y1 = hi + pad;
   const x = (i: number) => L + (i / (points.length - 1)) * (W - L - R);
@@ -489,7 +489,7 @@ function Weather({ b, onAsk }: { b: Briefing; onAsk: (p: string) => void }) {
         </section>
         <section className="mx-card" style={{ gridColumn: "span 2" }}>
           <h3>Next 36 hours: temperature (°F)</h3>
-          <LineChart points={d.hourly.map((h) => h.temp)} labels={hl} color="var(--accent)" unit="°F" />
+          <LineChart wide points={d.hourly.map((h) => Math.round(h.temp))} labels={hl} color="var(--accent)" unit="°F" />
           <h3 style={{ marginTop: 10 }}>Chance of rain</h3>
           <div className="db-cols tight" style={{ height: 56 }} role="img" aria-label="Chance of rain by hour">
             {d.hourly.map((h, i) => <div key={i} className="db-col" title={`${hl[i]}: ${h.pop}% ${h.cond}`}><div className="db-colbar" style={{ height: `${Math.max(2, h.pop)}%` }}><span style={{ background: "#3987e5" }} /></div></div>)}
