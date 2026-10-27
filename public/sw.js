@@ -1,10 +1,10 @@
 // Loki service worker: lets the app install and open instantly, nothing more.
 // It caches only the static app shell. It NEVER touches /api/* — chat, streaming, approvals and
 // settings always go to the server, and nothing about a conversation is stored here.
-const CACHE = "loki-shell-v1";
+const CACHE = "loki-shell-v2";
 
 self.addEventListener("install", (event) => {
-  event.waitUntil(caches.open(CACHE).then((c) => c.addAll(["/", "/manifest.webmanifest", "/icon-192.png"])).then(() => self.skipWaiting()));
+  event.waitUntil(caches.open(CACHE).then((c) => c.addAll(["/", "/manifest.webmanifest", "/icon-192.png?v=2"])).then(() => self.skipWaiting()));
 });
 
 self.addEventListener("activate", (event) => {

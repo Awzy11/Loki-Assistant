@@ -40,8 +40,12 @@ import Mic from "./Mic";
 import ContextPanel, { ContextChip } from "./ContextPanel";
 import Reports from "./Reports";
 import NeedsYouPage from "./NeedsYou";
-import NeedsHome from "./NeedsHome";
-import { getNeedsYou } from "./transport";
+import HomePage from "./HomePage";
+import NeedsPage from "./NeedsPage";
+import BriefingPage from "./BriefingPage";
+import TopNav from "./TopNav";
+import { navigate, parseRoute, usePath } from "./router";
+import { useNeeds } from "./useNeeds";
 import Troubleshoot from "./Troubleshoot";
 import TurnActions from "./TurnActions";
 import Login from "./Login";
@@ -105,12 +109,13 @@ function isNarrowScreen(): boolean {
 
 function App() {
   const [loggedIn, setLoggedIn] = useState(() => !!getStoredApiToken());
-  // Home (the Needs you carousel) is the landing page, except when a tapped notification
-  // deep-links to a conversation (/?session=<id>).
-  const [view, setView] = useState<"chat" | "settings" | "lessons" | "reports" | "needs" | "needslist">(() =>
-    new URLSearchParams(window.location.search).get("session") ? "chat" : "needs",
-  );
-  const [needsCount, setNeedsCount] = useState<number | null>(null);
+  // Real URLs: / is Home, /needs, /b/<card>, /chat, /reports, /lessons, /settings (see router.ts).
+  const route = parseRoute(usePath());
+  const needs = useNeeds(loggedIn);
+  useEffect(() => {
+    const names: Record<string, string> = { home: "Home", needs: "Needs you", needslist: "Needs you", chat: "Chat", reports: "Reports", lessons: "Lessons", settings: "Settings", brief: "Briefing" };
+    document.title = route.name === "home" ? "Loki" : `Loki — ${names[route.name] ?? ""}`;
+  }, [route.name]);
   const [showTroubleshoot, setShowTroubleshoot] = useState(false);
   const [commands, setCommands] = useState<SlashCommand[]>([]);
   const [slashIndex, setSlashIndex] = useState(0);
@@ -128,13 +133,6 @@ function App() {
   const [liveStatus, setLiveStatus] = useState<string | null>(null);
   const [usage, setUsage] = useState<UsageInfo | null>(null);
   const [ctxReport, setCtxReport] = useState<ContextReport | null>(null);
-  useEffect(() => {
-    if (!loggedIn) return;
-    const load = () => getNeedsYou().then((d) => setNeedsCount(d.items.length)).catch(() => {});
-    load();
-    const t = window.setInterval(load, 10 * 60 * 1000);
-    return () => window.clearInterval(t);
-  }, [loggedIn]);
   const [showCtx, setShowCtx] = useState(false);
   const [sessions, setSessions] = useState<SessionSummary[]>([]);
   const [engineList, setEngineList] = useState<EngineList | null>(null);
@@ -228,7 +226,7 @@ function App() {
     try {
       const target = new URLSearchParams(window.location.search).get("session");
       if (target) {
-        window.history.replaceState({}, "", window.location.pathname);
+        navigate("/chat", { replace: true });
         if (target !== getCurrentSessionId()) {
           switchSession(target);
           setCurrentId(target);
@@ -291,6 +289,13 @@ function App() {
     setError(null);
     setInRoutineMode(false);
     setForceLocal(false);
+  }
+
+  // "Ask Loki" from a card: a new conversation with the prompt filled in (never auto-sent).
+  function askLoki(prompt: string) {
+    clearConversation();
+    setInput(prompt);
+    navigate("/chat");
   }
 
   // "/" suggestions: shown while the first word of the input is being typed.
@@ -606,8 +611,8 @@ function App() {
 
   return (
     <div className="loki-app">
-      {sidebarOpen && <div className="loki-sidebar-backdrop" onClick={closeDrawerIfNarrow} aria-hidden="true" />}
-      {sidebarOpen && (
+      {route.name === "chat" && sidebarOpen && <div className="loki-sidebar-backdrop" onClick={closeDrawerIfNarrow} aria-hidden="true" />}
+      {route.name === "chat" && sidebarOpen && (
         <aside className="loki-sidebar">
           <button type="button" className="loki-new-chat" onClick={() => {
               if (sending) return;
@@ -642,84 +647,31 @@ function App() {
           </div>
         </aside>
       )}
-    <main className="loki-shell">
-      <header className="loki-header">
-        <div className="loki-header-row">
-          <div className="loki-brand">
-            <button type="button" className="loki-sidebar-toggle" onClick={toggleSidebar} title="Conversations" aria-label="Toggle conversations">
-              ☰
-            </button>
-            <img src="/loki.svg" alt="" className="loki-logo" width={24} height={24} />
-            <h1>Loki</h1>
-          </div>
-          <nav className="loki-nav">
-            <button
-              type="button"
-              className={view === "chat" ? "loki-nav-active" : ""}
-              onClick={() => setView("chat")}
-            >
-              Chat
-            </button>
-            <button
-              type="button"
-              className={view === "settings" ? "loki-nav-active" : ""}
-              onClick={() => setView("settings")}
-            >
-              Settings
-            </button>
-            <button type="button" className={view === "needs" || view === "needslist" ? "loki-nav-active" : ""} onClick={() => setView("needs")}>
-              Needs you{needsCount ? ` (${needsCount})` : ""}
-            </button>
-            <button type="button" className={view === "lessons" ? "loki-nav-active" : ""} onClick={() => setView("lessons")}>
-              Lessons
-            </button>
-            <button type="button" className={view === "reports" ? "loki-nav-active" : ""} onClick={() => setView("reports")}>
-              Reports
-            </button>
-            <button type="button" onClick={() => setShowTroubleshoot(true)} title="Have Claude look at this chat, its logs and this screen">
-              Troubleshoot
-            </button>
-          </nav>
-        </div>
+    <main className={`loki-shell ${route.name === "home" ? "loki-shell-home" : ""}`}>
+      {route.name !== "home" && <TopNav route={route} data={needs.data} onTroubleshoot={() => setShowTroubleshoot(true)} />}
+      {showTroubleshoot && <Troubleshoot onClose={() => setShowTroubleshoot(false)} />}
+      {showCtx && ctxReport && currentId && (
+        <ContextPanel sessionId={currentId} report={ctxReport} onClose={() => setShowCtx(false)} onChanged={setCtxReport} onCompact={() => void send("/compact")} />
+      )}
+      {route.name === "home" && <HomePage data={needs.data} error={needs.error} />}
+      {route.name === "needs" && <NeedsPage data={needs.data} error={needs.error} refresh={needs.refresh} onAsk={askLoki} />}
+      {route.name === "needslist" && <NeedsYouPage onAsk={askLoki} />}
+      {route.name === "brief" && <BriefingPage slug={route.slug} data={needs.data} onAsk={askLoki} />}
+      {route.name === "reports" && <Reports />}
+      {route.name === "lessons" && <Lessons />}
+      {route.name === "settings" && <Settings />}
+      {route.name === "chat" && (
+        <>
+      <div className="loki-chat-toolbar">
+        <button type="button" className="loki-sidebar-toggle" onClick={toggleSidebar} title="Conversations" aria-label="Toggle conversations">
+          ☰ Conversations
+        </button>
         <span className="loki-subtitle">
           Auto: Claude when it helps, a local model for anything sensitive
           {usageChip(usage)}
           <ContextChip report={ctxReport} onClick={() => setShowCtx(true)} />
         </span>
-      </header>
-
-      {showTroubleshoot && <Troubleshoot onClose={() => setShowTroubleshoot(false)} />}
-      {showCtx && ctxReport && currentId && (
-        <ContextPanel sessionId={currentId} report={ctxReport} onClose={() => setShowCtx(false)} onChanged={setCtxReport} onCompact={() => void send("/compact")} />
-      )}
-      {view === "needs" && (
-        <NeedsHome
-          onNavigate={(v) => setView(v)}
-          onCount={setNeedsCount}
-          onAsk={(prompt) => {
-            clearConversation();
-            setView("chat");
-            setInput(prompt);
-          }}
-        />
-      )}
-      {view === "needslist" ? (
-        <NeedsYouPage
-          onCount={setNeedsCount}
-          onAsk={(prompt) => {
-            clearConversation();
-            setView("chat");
-            setInput(prompt);
-          }}
-        />
-      ) : view === "reports" ? (
-        <Reports />
-      ) : view === "lessons" ? (
-        <Lessons />
-      ) : view === "settings" ? (
-        <Settings />
-      ) : (
-        <>
+      </div>
       {forceLocal ? (
         <div className="loki-routine-banner loki-local-banner">
           Local-only mode — nothing is being sent to Claude Code. Type <code>/exit</code> to go back to Claude.

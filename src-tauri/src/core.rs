@@ -1369,7 +1369,57 @@ impl Core {
     pub async fn needs_you(&self) -> serde_json::Value {
         let mut v = crate::needs_you::build(&self.obsidian).await;
         self.attach_blurbs(&mut v);
+        // The Loki status card needs this server's own state; hidden on a Depleted day like the other briefings.
+        if v["state"]["mode"] != "low" {
+            let status = self.loki_status_briefing().await;
+            if let Some(list) = v["briefings"].as_array_mut() {
+                list.push(status);
+            }
+        }
         v
+    }
+
+    /// "Loki" briefing: engine, the local model on the GPU box, tools, context, and what waits on you.
+    async fn loki_status_briefing(&self) -> serde_json::Value {
+        let row = |head: &str, text: String| serde_json::json!({ "head": head, "text": text, "link": null });
+        let mut rows = Vec::new();
+        let mut notes: Vec<String> = Vec::new();
+        rows.push(row("Engine", format!("{} (default)", self.configured_label)));
+        if let Some((host, port)) = &self.ollama_endpoint {
+            let url = format!("http://{host}:{port}/api/ps");
+            let ps = tokio::time::timeout(std::time::Duration::from_secs(3), async { reqwest::get(&url).await.ok()?.json::<serde_json::Value>().await.ok() }).await.ok().flatten();
+            match ps.as_ref().and_then(|p| p["models"].as_array()).and_then(|m| m.iter().find(|x| x["name"].as_str().map(|n| !n.contains("embed")).unwrap_or(false))) {
+                Some(m) => {
+                    let vram = m["size_vram"].as_f64().unwrap_or(0.0) / 1e9;
+                    let ctx = m["context_length"].as_u64().unwrap_or(0) / 1024;
+                    rows.push(row("Local model", format!("{} loaded, {:.0} GB on the GPU, {}k context", m["name"].as_str().unwrap_or("?"), vram, ctx)));
+                    notes.push("model loaded".into());
+                }
+                None => {
+                    rows.push(row("Local model", "not loaded right now (it loads on the next message)".into()));
+                    notes.push("model idle".into());
+                }
+            }
+        }
+        let mcp = self.mcp_status();
+        let up = mcp.iter().filter(|s| s.connected).count();
+        let tools: usize = mcp.iter().filter(|s| s.connected).map(|s| s.tools).sum();
+        rows.push(row("Tools (MCP)", format!("{up} of {} servers connected, {tools} tools", mcp.len())));
+        let down: Vec<String> = mcp.iter().filter(|s| !s.connected).map(|s| s.name.clone()).collect();
+        if !down.is_empty() {
+            rows.push(row("Not connected", down.join(", ")));
+            notes.push(format!("{} MCP down", down.len()));
+        }
+        let ctx = crate::context_stats::get();
+        rows.push(row("Context", format!("{}k window, autocompact {}", ctx.num_ctx / 1024, if ctx.autocompact { "on" } else { "off" })));
+        let reports = crate::troubleshoot::list_reports(30);
+        let staged = reports.iter().filter(|r| r["fix"]["state"] == "staged").count();
+        if staged > 0 {
+            rows.push(row("Waiting on you", format!("{staged} fix{} ready to review (Reports)", if staged == 1 { "" } else { "es" })));
+            notes.push(format!("{staged} fix to review"));
+        }
+        let blurb = if notes.is_empty() { "All systems normal".to_string() } else { notes.join(" · ") };
+        serde_json::json!({ "id": "loki-status", "kind": "loki", "title": "Loki", "blurb": blurb, "pill": "status", "link": null, "source_path": "loki-server", "rows": rows, "series": [] })
     }
 
     /// Adds the cached "why now" sentence to each item; any item without one is written in the

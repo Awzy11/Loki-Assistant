@@ -1,42 +1,71 @@
-// Dev-only: renders the "Needs you" home with sample data (npm run dev, open /preview.html).
+// Dev-only: renders the Home pages with sample data (npm run dev → /preview.html?page=home|needs|brief&slug=rhythm).
 import { createRoot } from "react-dom/client";
 import "./App.css";
-import NeedsHome from "./NeedsHome";
-import type { NeedsYou } from "./transport";
+import BriefingPage from "./BriefingPage";
+import HomePage from "./HomePage";
+import NeedsPage from "./NeedsPage";
+import TopNav from "./TopNav";
+import { parseRoute } from "./router";
+import type { Briefing, NeedsYou } from "./transport";
+
+const b = (kind: Briefing["kind"], title: string, blurb: string, pill: string, rows: [string, string, string?][], extra: Partial<Briefing> = {}): Briefing => ({
+  id: `b-${kind}`, kind, title, blurb, pill, link: null, source_path: `vault/${kind}`, series: [], rows: rows.map(([head, text, link]) => ({ head, text, link: link ?? null })), ...extra,
+});
 
 const sample: NeedsYou = {
   date: "2026-10-27",
   weekday: "Tue",
   state: { starting_state: "Partial", mode: "gentle", note: "Starting state Partial — a shorter list today." },
   items: [
-    { id: "a1", kind: "task", title: "research project: finish the one-page ask to Col Lee", why: "One of today's 3, still open (today's note, School)", source: "Today's note", source_path: "", score: 90, when: null, next_action: "Open the draft in 6100 Research and close claim 3", blurb: "It is the one thing today that someone else is waiting on, and the 6100 block this afternoon is the natural place." },
-    { id: "b2", kind: "event", title: "Call with Maj Morgan, service member Corps Software Factory", why: "In 2 days (2026-10-29), from Upcoming Events", source: "Upcoming Events", source_path: "", score: 45, when: "2026-10-29", next_action: null, blurb: null },
-    { id: "c3", kind: "sprint", title: "Loki write-logging hook deploy, about an hour, test it live rather than just shipping it", why: "Active in this week's sprint (2026-W44)", source: "Week note", source_path: "", score: 50, when: null, next_action: "Make a vault write and look for the Loki Activity line", blurb: "It is already built and merged, so what is left is a quick live check." },
-    { id: "d4", kind: "loki", title: "Review a fix Claude prepared for Loki", why: "Report t6acd has changes staged for your review", source: "Loki", source_path: "", score: 48, when: null, next_action: null, blurb: null },
+    { id: "a1", kind: "task", title: "research project: finish the one-page ask to Col Lee", why: "One of today's 3, still open (today's note, School)", source: "Today's note", source_path: "", score: 90, when: null, next_action: "Open the draft in 6100 Research and close claim 3", blurb: "It is the one thing today that someone else is waiting on." },
+    { id: "b2", kind: "event", title: "Call with Maj Morgan, service member Corps Software Factory", why: "In 2 days, from Upcoming Events", source: "Upcoming Events", source_path: "", score: 45, when: "2026-10-29", next_action: null, blurb: null },
+    { id: "c3", kind: "sprint", title: "Loki write-logging hook deploy, test it live", why: "Active in this week's sprint", source: "Week note", source_path: "", score: 50, when: null, next_action: null, blurb: null },
+    { id: "d4", kind: "task", title: "Run, afternoon, easy and short given the cold", why: "One of today's 3", source: "Today's note", source_path: "", score: 80, when: "1630–1800", next_action: null, blurb: null },
   ],
   briefings: [
-    { id: "s1", kind: "shape", title: "Today's shape", blurb: "Now: 6100 Research: research project ask", pill: "3 blocks", link: null, source_path: "10 - Daily/2026-10-27.md", rows: [
-      { head: "0900–1015", text: "School: School lecture", link: null }, { head: "1345–1630  ◀ now", text: "School: 6100 Research: research project ask", link: null }, { head: "1930–2100", text: "Projects: Loki buildout", link: null } ] },
-    { id: "w1", kind: "week", title: "Week W44", blurb: "4/5 active · buffer 4.5h (45%) · 6 days left", pill: "This week", link: null, source_path: "20 - Weeks/2026-W44.md", rows: [
-      { head: "Goal", text: "Keep a good rhythm coming out of Exercise A, and take care of myself.", link: null }, { head: "Capacity", text: "10h available · 5.5h committed · 4.5h (45%) buffer", link: null } ] },
-    { id: "n1", kind: "news", title: "News digest — 2026-10-26", blurb: "Tesla dominated the feed: it stretched its Houston Robotaxi geofence into a rocket shape.", pill: "9 categories", link: "https://news.lan/", source_path: "10 - Daily/News/2026-10-26.md", rows: [
-      { head: "Technology", text: "Tesla dominated the feed.", link: null }, { head: "Defense Tech", text: "AUSA 2026 set the tone.", link: null } ] },
-    { id: "g1", kind: "signals", title: "Signals to watch", blurb: "Oil and rates moved sharply — WTI above $107", pill: "5 signals", link: null, source_path: "10 - Daily/News/2026-10-26.md", rows: [
-      { head: "Oil and rates moved sharply", text: "WTI rose from $95.39 to $107.89.", link: "https://fred.stlouisfed.org/series/DCOILWTICO" } ] },
-    { id: "l1", kind: "leads", title: "Leads — 3 hire-me, 7 fix-it", blurb: "AI agent for WhatsApp and Instagram connected to an Altegio CRM", pill: "Today's scan", link: "https://leads.lan/", source_path: "30 - Backlog/Tech/Scout Leads/2026-10-26 Leads.md", rows: [
-      { head: "AI agent for WhatsApp and Instagram connected to an Altegio CRM", text: "Effort: L · Budget: unstated", link: "https://community.n8n.io/t/x" }, { head: "Pipeline", text: "5 interested · 1 replied · 316 new", link: null } ] },
+    b("shape", "Today's shape", "Now: 6100 Research: research project ask", "3 blocks", [["0900–1015", "School: School lecture"], ["1345–1630  ◀ now", "School: 6100 Research: research project ask"], ["1930–2100", "Projects: Loki buildout"]]),
+    b("week", "Week W44", "4/5 active · buffer 4.5h (45%) · 6 days left", "This week", [["Goal", "Keep a good rhythm coming out of Exercise A, and take care of myself."], ["Capacity", "10h available · 5.5h committed · 4.5h (45%) buffer"]]),
+    b("countdowns", "Countdowns", "race STRONG, Stafford — in 4 days", "4 ahead", [["in 4 days · 2026-10-31", "race STRONG, Stafford, 0800"], ["in 5 days · 2026-11-01", "research project 6100A soft-send"]]),
+    b("rhythm", "Rhythm", "sleep 6.6 h · weight 218.1 → 214.8 · 9 of 12 starts Partial", "14 days", [["Sleep", "6.6 h average over 12 nights"], ["Starting state", "2 Fresh · 9 Partial · 0 Depleted"]], {
+      series: [
+        { name: "Sleep", unit: "h", points: [6.5, 6, 6.5, 7, null, null, 8, 6, 6.5, 7, 6, 5.5, null, 7] },
+        { name: "Weight", unit: "lbs", points: [218.1, 217, 213.8, 214.9, null, null, 215.2, 216, 215.8, 216.2, 215.4, 217.8, null, 214.8] },
+        { name: "Waist", unit: "in", points: [36, 36, 35.5, 36, null, null, 36, 35.5, 36, 35.75, 36, 36, null, 36] },
+        { name: "MITs done", unit: "", points: [3, 3, 1, 3, 1, 1, 2, 1, 1, 4, 2, 3, 0, 0] },
+      ] }),
+    b("news", "News digest", "Tesla dominated the feed: it stretched its Houston Robotaxi geofence into a rocket shape.", "10 categories · 2026-10-26", [["Technology", "Tesla dominated the feed."], ["Defense Tech", "AUSA 2026 set the tone."]], { link: "https://news.lan/" }),
+    b("signals", "Signals to watch", "Oil and rates moved sharply — WTI above $107", "5 signals", [["Oil and rates moved sharply", "WTI rose from $95.39 to $107.89.", "https://fred.stlouisfed.org/series/DCOILWTICO"], ["Red tropical cyclone ARNAB-26", "GDACS lists a Red cyclone for India.", "https://www.gdacs.org/"]]),
+    b("leads", "Leads — 3 hire-me, 7 fix-it", "AI agent for WhatsApp and Instagram connected to an Altegio CRM", "Today's scan", [["AI agent for WhatsApp and Instagram connected to an Altegio CRM", "Effort: L · Budget: unstated", "https://community.n8n.io/t/x"], ["Pipeline", "5 interested · 1 replied · 316 new"]], { link: "https://leads.lan/" }),
+    b("saved", "Recently saved", "Eric Michaud - Build an Obsidian Backend Not a Second Brain!", "2 new", [["Eric Michaud - Build an Obsidian Backend", "Technology · Oct 25"], ["Inbox", "5 items waiting, 3 older than 48 hours"]]),
+    b("network", "Home network", "All quiet", "quiet", [["homeserver containers", "26 running"], ["Backup (restic)", "last run Mon 2026-10-26 03:41:32 — ok"], ["Tailnet devices", "5 of 6 reachable"]], { link: "https://monitor.lan/" }),
+    b("loki", "Loki", "model loaded", "status", [["Engine", "ollama:big-model:35b (default)"], ["Local model", "local-model-1.5:35b-a3b loaded, 28 GB on the GPU, 256k context"], ["Tools (MCP)", "13 of 14 servers connected, 240 tools"]]),
   ],
   hidden_by_capacity: 2,
   snoozed: 1,
   focus: { current: { start: "1345", end: "1630", type: "School", what: "6100 Research: research project ask" }, next: null },
 };
 
+const q = new URLSearchParams(location.search);
+const page = q.get("page") ?? "home";
+const slug = q.get("slug") ?? "today";
+const route = parseRoute(page === "home" ? "/" : page === "needs" ? "/needs" : `/b/${slug}`);
+
+const chat = (
+  <div className="loki-messages" style={{ padding: "1rem 0" }}>
+    <div className="loki-turn loki-turn-user"><div className="loki-turn-role">You</div>Catch me up on BOD and what's open today.</div>
+    <div className="loki-turn loki-turn-assistant"><div className="loki-turn-role">Loki</div>Here is where things stand for Tuesday: three MITs, one call, and a lighter list because your starting state is Partial.</div>
+  </div>
+);
+
 createRoot(document.getElementById("root")!).render(
-  <NeedsHome
-    preview={sample}
-    initialIdx={Number(new URLSearchParams(location.search).get("i") ?? 0)}
-    initialOpen={new URLSearchParams(location.search).has("open")}
-    onNavigate={() => {}}
-    onAsk={() => {}}
-  />,
+  page === "home" ? (
+    <main className="loki-shell loki-shell-home"><HomePage data={sample} error={null} /></main>
+  ) : (
+    <main className="loki-shell">
+      <TopNav route={route} data={sample} onTroubleshoot={() => {}} />
+      {page === "needs" && <NeedsPage data={sample} error={null} refresh={() => {}} onAsk={() => {}} />}
+      {page === "brief" && <BriefingPage slug={slug} data={sample} onAsk={() => {}} />}
+      {page === "chat" && chat}
+    </main>
+  ),
 );

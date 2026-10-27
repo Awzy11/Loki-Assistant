@@ -283,6 +283,16 @@ pub struct Briefing {
     pub link: Option<String>,
     pub source_path: String,
     pub rows: Vec<Row>,
+    /// Numeric series for the page's sparklines (Rhythm); empty for other cards.
+    pub series: Vec<Series>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct Series {
+    pub name: String,
+    pub unit: String,
+    /// Oldest first; `None` where the day had no value.
+    pub points: Vec<Option<f64>>,
 }
 
 fn row(head: &str, text: &str, link: Option<String>) -> Row {
@@ -290,7 +300,7 @@ fn row(head: &str, text: &str, link: Option<String>) -> Row {
 }
 
 fn briefing(kind: &str, title: &str, blurb: &str, pill: &str, link: Option<&str>, path: &str, rows: Vec<Row>) -> Briefing {
-    Briefing { id: fnv(&format!("brief|{kind}|{path}")), kind: kind.into(), title: title.into(), blurb: blurb.into(), pill: pill.into(), link: link.map(String::from), source_path: path.into(), rows }
+    Briefing { id: fnv(&format!("brief|{kind}|{path}")), kind: kind.into(), title: title.into(), blurb: blurb.into(), pill: pill.into(), link: link.map(String::from), source_path: path.into(), rows, series: Vec::new() }
 }
 
 /// First sentence (up to ~`max` characters) of a paragraph, markdown removed.
@@ -426,6 +436,257 @@ pub fn leads_briefing(text: &str, path: &str, stats: Option<&Value>) -> Option<B
     Some(briefing("leads", &format!("Leads — {hire} hire-me, {fix} fix-it"), &blurb, "Today's scan", Some("https://leads.lan/"), path, rows))
 }
 
+
+// ---------- more briefings: countdowns, rhythm, saved, network, Loki status ----------
+
+/// The next dated events (beyond today, within 45 days) as "in N days" rows.
+pub fn countdowns_briefing(events: &str, today: &str, path: &str) -> Option<Briefing> {
+    let mut upcoming: Vec<(i64, String, String)> = upcoming_events(events)
+        .into_iter()
+        .filter_map(|(d, t)| days_between(today, &d).filter(|n| (1..=45).contains(n)).map(|n| (n, d, t)))
+        .collect();
+    upcoming.sort_by(|a, b| a.0.cmp(&b.0));
+    upcoming.truncate(8);
+    if upcoming.is_empty() {
+        return None;
+    }
+    let when = |n: i64| if n == 1 { "tomorrow".to_string() } else { format!("in {n} days") };
+    let rows: Vec<Row> = upcoming.iter().map(|(n, d, t)| row(&format!("{} · {d}", when(*n)), &first_sentence(t, 150), None)).collect();
+    let blurb = format!("{} — {}", first_sentence(&upcoming[0].2, 70), when(upcoming[0].0));
+    Some(briefing("countdowns", "Countdowns", &blurb, &format!("{} ahead", upcoming.len()), None, path, rows))
+}
+
+/// Properties of one daily note, as numbers/words (empty keys stay `None`).
+pub struct DayProps {
+    pub date: String,
+    pub sleep: Option<f64>,
+    pub weight: Option<f64>,
+    pub waist: Option<f64>,
+    pub starting: String,
+    pub depletion: String,
+    pub masking: String,
+    pub mits: Option<f64>,
+}
+
+pub fn day_props(date: &str, note: &str) -> DayProps {
+    let fm = frontmatter(note);
+    let num = |k: &str| fm.get(k).and_then(|v| v.parse::<f64>().ok());
+    let word = |k: &str| fm.get(k).cloned().unwrap_or_default();
+    DayProps { date: date.to_string(), sleep: num("sleep_h"), weight: num("weight_lbs"), waist: num("waist_in"), starting: word("starting_state"), depletion: word("depletion_state"), masking: word("masking_cost"), mits: num("mits_done") }
+}
+
+fn avg(v: &[f64]) -> Option<f64> {
+    (!v.is_empty()).then(|| v.iter().sum::<f64>() / v.len() as f64)
+}
+
+/// The last two weeks of daily-note properties as sparklines and a few plain rows.
+pub fn rhythm_briefing(days: &[DayProps]) -> Option<Briefing> {
+    if days.iter().all(|d| d.sleep.is_none() && d.weight.is_none() && d.starting.is_empty()) {
+        return None;
+    }
+    let ser = |name: &str, unit: &str, f: &dyn Fn(&DayProps) -> Option<f64>| Series { name: name.into(), unit: unit.into(), points: days.iter().map(f).collect() };
+    let series = vec![
+        ser("Sleep", "h", &|d| d.sleep),
+        ser("Weight", "lbs", &|d| d.weight),
+        ser("Waist", "in", &|d| d.waist),
+        ser("MITs done", "", &|d| d.mits),
+    ];
+    let sleeps: Vec<f64> = days.iter().filter_map(|d| d.sleep).collect();
+    let weights: Vec<f64> = days.iter().filter_map(|d| d.weight).collect();
+    let count = |sel: &dyn Fn(&DayProps) -> &str, v: &str| days.iter().filter(|d| sel(d).eq_ignore_ascii_case(v)).count();
+    let known = days.iter().filter(|d| !d.starting.is_empty()).count();
+    let mut rows = Vec::new();
+    if let Some(a) = avg(&sleeps) {
+        rows.push(row("Sleep", &format!("{a:.1} h average over {} nights", sleeps.len()), None));
+    }
+    if weights.len() >= 2 {
+        rows.push(row("Weight", &format!("{:.1} → {:.1} lbs", weights[0], weights[weights.len() - 1]), None));
+    }
+    if known > 0 {
+        rows.push(row("Starting state", &format!("{} Fresh · {} Partial · {} Depleted", count(&|d| &d.starting, "Fresh"), count(&|d| &d.starting, "Partial"), count(&|d| &d.starting, "Depleted")), None));
+    }
+    let masks = days.iter().filter(|d| !d.masking.is_empty()).count();
+    if masks > 0 {
+        rows.push(row("Masking cost", &format!("{} High · {} Med · {} Low", count(&|d| &d.masking, "High"), count(&|d| &d.masking, "Med"), count(&|d| &d.masking, "Low")), None));
+    }
+    let mits: Vec<f64> = days.iter().filter_map(|d| d.mits).filter(|m| *m > 0.0).collect();
+    if let Some(a) = avg(&mits) {
+        rows.push(row("MITs done", &format!("{a:.1} a day on days that had any"), None));
+    }
+    let mut bits = Vec::new();
+    if let Some(a) = avg(&sleeps) {
+        bits.push(format!("sleep {a:.1} h"));
+    }
+    if weights.len() >= 2 {
+        bits.push(format!("weight {:.1} → {:.1}", weights[0], weights[weights.len() - 1]));
+    }
+    if known > 0 {
+        bits.push(format!("{} of {known} starts Partial", count(&|d| &d.starting, "Partial")));
+    }
+    let mut b = briefing("rhythm", "Rhythm", &bits.join(" · "), &format!("{} days", days.len()), None, "10 - Daily (properties)", rows);
+    b.series = series;
+    Some(b)
+}
+
+/// Reads the last `n` days' notes (today's folder, then the weekly archive) and returns their properties.
+async fn recent_days(obs: &ObsidianClient, today: &str, n: i64) -> Vec<DayProps> {
+    let mut out = Vec::new();
+    for back in (0..n).rev() {
+        let date = add_days(today, -back);
+        let mut note = obs.read_file(&format!("10 - Daily/{date}.md")).await.ok();
+        if note.is_none() {
+            if let Some(week) = crate::conversation_log::date_format_for(&date, "%G-W%V") {
+                note = obs.read_file(&format!("99 - Archive/Weekly/{week}/{date}.md")).await.ok();
+            }
+        }
+        if let Some(text) = note {
+            out.push(day_props(&date, &text));
+        } else {
+            out.push(DayProps { date, sleep: None, weight: None, waist: None, starting: String::new(), depletion: String::new(), masking: String::new(), mits: None });
+        }
+    }
+    out
+}
+
+// ---- things that need a shell on another machine (cached a few minutes) ----
+
+fn shell_cache() -> &'static std::sync::Mutex<HashMap<String, (std::time::Instant, String)>> {
+    static C: std::sync::OnceLock<std::sync::Mutex<HashMap<String, (std::time::Instant, String)>>> = std::sync::OnceLock::new();
+    C.get_or_init(|| std::sync::Mutex::new(HashMap::new()))
+}
+
+/// Runs a fixed, read-only script on `host` over SSH (key-based, 8 s limit) and caches the output for `ttl`.
+async fn remote_script(key: &str, host: &str, script: &str, ttl: std::time::Duration) -> Option<String> {
+    if let Some((at, out)) = shell_cache().lock().unwrap().get(key) {
+        if at.elapsed() < ttl {
+            return Some(out.clone());
+        }
+    }
+    use tokio::io::AsyncWriteExt;
+    let mut child = tokio::process::Command::new("ssh")
+        .args(["-o", "BatchMode=yes", "-o", "ConnectTimeout=5", host, "bash", "-s"])
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null())
+        .kill_on_drop(true)
+        .spawn()
+        .ok()?;
+    child.stdin.take()?.write_all(script.as_bytes()).await.ok()?;
+    let out = tokio::time::timeout(std::time::Duration::from_secs(8), child.wait_with_output()).await.ok()?.ok()?;
+    let text = String::from_utf8_lossy(&out.stdout).to_string();
+    if text.trim().is_empty() {
+        return None;
+    }
+    shell_cache().lock().unwrap().insert(key.to_string(), (std::time::Instant::now(), text.clone()));
+    Some(text)
+}
+
+fn kv(text: &str) -> HashMap<String, String> {
+    text.lines().filter_map(|l| l.split_once('=').map(|(k, v)| (k.trim().to_string(), v.trim().to_string()))).collect()
+}
+
+const NETWORK_SCRIPT: &str = r#"echo containers=$(docker ps -q | wc -l)
+echo unhealthy=$(docker ps --filter health=unhealthy --format '{{.Names}}' | paste -sd, -)
+echo exited=$(docker ps -a --filter status=exited --format '{{.Names}}' | paste -sd, -)
+echo disk=$(df -h / | awk 'NR==2{print $5" of "$2}')
+echo load=$(cut -d' ' -f1 /proc/loadavg)
+echo backup_at=$(systemctl show restic-backup.service -p ExecMainExitTimestamp --value)
+echo backup_result=$(systemctl show restic-backup.service -p Result --value)
+echo languard=$(systemctl is-active lan-guard)
+echo crowdsec=$(docker exec crowdsec cscli decisions list -o json 2>/dev/null | python3 -c 'import sys,json; print(len(json.load(sys.stdin) or []))' 2>/dev/null || echo '?')
+"#;
+
+/// Tailscale devices (`name`, `state`) from `tailscale status` text.
+pub fn parse_tailscale(text: &str) -> Vec<(String, String)> {
+    text.lines()
+        .filter_map(|l| {
+            let c: Vec<&str> = l.split_whitespace().collect();
+            (c.len() >= 5 && c[0].starts_with("100.")).then(|| (c[1].to_string(), c[4..].join(" ").trim_end_matches(';').to_string()))
+        })
+        .collect()
+}
+
+pub fn network_briefing(ops: &HashMap<String, String>, devices: &[(String, String)]) -> Option<Briefing> {
+    if ops.is_empty() && devices.is_empty() {
+        return None;
+    }
+    let mut rows = Vec::new();
+    let mut issues = 0;
+    if !ops.is_empty() {
+        let get = |k: &str| ops.get(k).cloned().unwrap_or_default();
+        let unhealthy = get("unhealthy");
+        let exited = get("exited");
+        rows.push(row("homeserver containers", &format!("{} running{}{}", get("containers"), if unhealthy.is_empty() { String::new() } else { format!(" · unhealthy: {unhealthy}") }, if exited.is_empty() { String::new() } else { format!(" · stopped: {exited}") }), None));
+        if !unhealthy.is_empty() {
+            issues += 1;
+        }
+        rows.push(row("homeserver", &format!("disk {} · load {}", get("disk"), get("load")), None));
+        let ok = get("backup_result") == "success";
+        if !ok {
+            issues += 1;
+        }
+        rows.push(row("Backup (restic)", &format!("last run {} — {}", get("backup_at").split(' ').take(3).collect::<Vec<_>>().join(" "), if ok { "ok" } else { "check it" }), None));
+        let lg = get("languard") == "active";
+        if !lg {
+            issues += 1;
+        }
+        rows.push(row("Firewall (lan-guard)", if lg { "active" } else { "NOT active" }, None));
+        rows.push(row("CrowdSec", &format!("{} active decisions", get("crowdsec")), None));
+    }
+    if !devices.is_empty() {
+        // "-" in `tailscale status` means online with no recent traffic; only "offline" is down.
+        let online = devices.iter().filter(|(_, s)| !s.starts_with("offline")).count();
+        rows.push(row("Tailnet devices", &format!("{online} of {} reachable", devices.len()), None));
+        for (n, st) in devices {
+            let label = if st == "-" { "online".to_string() } else if st.starts_with("active") { "active".to_string() } else if st.starts_with("idle") { "online, idle".to_string() } else { st.clone() };
+            rows.push(row(n, &label, None));
+        }
+    }
+    let blurb = if issues == 0 { "All quiet".to_string() } else { format!("{issues} thing{} to look at", if issues == 1 { "" } else { "s" }) };
+    Some(briefing("network", "Home network", &blurb, if issues == 0 { "quiet" } else { "check" }, Some("https://monitor.lan/"), "homeserver", rows))
+}
+
+const SAVED_SCRIPT: &str = r#"cd "${LOKI_VAULT_DIR:-/opt/obsidian/config/Obsidian Vault}" || exit 0
+find "70 - Sources" -name '*.md' ! -name 'AGENTS.md' -mtime -14 -printf 'src|%T@|%p\n' | sort -t'|' -k2 -rn | head -6
+echo inbox_old=$(find "00 - Inbox" -maxdepth 1 -name '*.md' ! -name '_README.md' -mtime +2 | wc -l)
+echo inbox_all=$(find "00 - Inbox" -maxdepth 1 -name '*.md' ! -name '_README.md' | wc -l)
+"#;
+
+pub fn saved_briefing(text: &str) -> Option<Briefing> {
+    let mut rows = Vec::new();
+    for l in text.lines().filter(|l| l.starts_with("src|")) {
+        let p: Vec<&str> = l.splitn(3, '|').collect();
+        if p.len() < 3 {
+            continue;
+        }
+        let path = p[2];
+        let name = path.rsplit('/').next().unwrap_or(path).trim_end_matches(".md");
+        let folder = path.trim_start_matches("70 - Sources/").rsplit_once('/').map(|(f, _)| f).unwrap_or("");
+        let when = p[1].split('.').next().and_then(|s| s.parse::<i64>().ok()).map(|t| crate::conversation_log::date_format_at(t, "%b %-d")).unwrap_or_default();
+        rows.push(row(name, &format!("{folder} · {when}"), None));
+    }
+    let k = kv(&text.lines().filter(|l| !l.starts_with("src|")).collect::<Vec<_>>().join("\n"));
+    let old: u32 = k.get("inbox_old").and_then(|v| v.parse().ok()).unwrap_or(0);
+    let all: u32 = k.get("inbox_all").and_then(|v| v.parse().ok()).unwrap_or(0);
+    if all > 0 {
+        rows.push(row("Inbox", &format!("{all} item{} waiting, {old} older than 48 hours", if all == 1 { "" } else { "s" }), None));
+    }
+    if rows.is_empty() {
+        return None;
+    }
+    let blurb = rows.iter().find(|r| r.head != "Inbox").map(|r| r.head.clone()).unwrap_or_else(|| format!("{old} inbox items past 48 hours"));
+    Some(briefing("saved", "Recently saved", &blurb, &format!("{} new", rows.iter().filter(|r| r.head != "Inbox").count()), None, "70 - Sources", rows))
+}
+
+/// Reads `tailscale status` on this machine.
+async fn tailscale_devices() -> Vec<(String, String)> {
+    let out = tokio::time::timeout(std::time::Duration::from_secs(4), tokio::process::Command::new("tailscale").arg("status").output()).await;
+    match out {
+        Ok(Ok(o)) => parse_tailscale(&String::from_utf8_lossy(&o.stdout)),
+        _ => Vec::new(),
+    }
+}
+
 /// Newest `YYYY-MM-DD<suffix>.md` file in a vault folder.
 async fn latest_dated(obs: &ObsidianClient, folder: &str, suffix: &str) -> Option<String> {
     let re = Regex::new(&format!(r"^(\d{{4}}-\d{{2}}-\d{{2}}){}\.md$", regex::escape(suffix))).ok()?;
@@ -448,6 +709,9 @@ pub async fn build_briefings(obs: &ObsidianClient, now: &Clock, day: &str, week:
     let mut out = Vec::new();
     out.extend(shape_briefing(day, now.minutes, day_path));
     out.extend(week_briefing(week, &now.date, &now.iso_week, week_path));
+    let events_text = obs.read_file("60 - MOCs/Upcoming Events.md").await.unwrap_or_default();
+    out.extend(countdowns_briefing(&events_text, &now.date, "60 - MOCs/Upcoming Events.md"));
+    out.extend(rhythm_briefing(&recent_days(obs, &now.date, 14).await));
     if let Some(path) = latest_dated(obs, "10 - Daily/News", "").await {
         if let Ok(text) = obs.read_file(&path).await {
             let date = path.rsplit('/').next().unwrap_or("").trim_end_matches(".md").to_string();
@@ -460,6 +724,10 @@ pub async fn build_briefings(obs: &ObsidianClient, now: &Clock, day: &str, week:
             out.extend(leads_briefing(&text, &path, leads_stats().await.as_ref()));
         }
     }
+    let ttl = std::time::Duration::from_secs(300);
+    let (saved, ops, devices) = tokio::join!(remote_script("saved", "homeserver", SAVED_SCRIPT, ttl), remote_script("network", "homeserver", NETWORK_SCRIPT, ttl), tailscale_devices());
+    out.extend(saved.and_then(|t| saved_briefing(&t)));
+    out.extend(network_briefing(&ops.map(|t| kv(&t)).unwrap_or_default(), &devices));
     out
 }
 
@@ -805,6 +1073,34 @@ mod tests {
         assert_eq!(l.rows.len(), 3);
         assert_eq!(l.rows[0].link.as_deref(), Some("https://community.n8n.io/t/x/1"));
         assert_eq!(l.rows[2].text, "5 interested · 1 replied · 316 new");
+    }
+
+    #[test]
+    fn builds_countdowns_rhythm_network_and_saved() {
+        let ev = "## 2026-10\n### 2026-10-27 — Tue\n- Today thing\n### 2026-10-31 — Sat\n- race STRONG, Stafford, 0800\n### 2026-11-01 — Sun\n- research project 6100A soft-send\n### 2027-03-01 — Mon\n- far away\n";
+        let c = countdowns_briefing(ev, "2026-10-27", "p").unwrap();
+        assert_eq!(c.rows.len(), 2);
+        assert_eq!(c.rows[0].head, "in 4 days · 2026-10-31");
+        assert!(c.blurb.starts_with("race STRONG"));
+        let mk = |d: &str, sleep: Option<f64>, w: Option<f64>, st: &str| DayProps { date: d.into(), sleep, weight: w, waist: None, starting: st.into(), depletion: String::new(), masking: "Med".into(), mits: Some(2.0) };
+        let days = vec![mk("2026-10-25", Some(6.0), Some(216.0), "Partial"), mk("2026-10-26", Some(7.0), Some(214.8), "Partial"), mk("2026-10-27", None, None, "")];
+        let r = rhythm_briefing(&days).unwrap();
+        assert!(r.blurb.contains("sleep 6.5 h") && r.blurb.contains("216.0 → 214.8") && r.blurb.contains("2 of 2 starts Partial"), "{}", r.blurb);
+        assert_eq!(r.series[0].points, vec![Some(6.0), Some(7.0), None]);
+        let ts = "100.64.0.12   loki-host  Awzy11@  linux  -\n100.64.0.11    homeserver  tagged-devices  linux  active; exit node; direct 1.2.3.4:41641\n100.64.0.14   hub  Awzy11@  linux  idle, tx 1 rx 2\n100.64.0.15  austinphone  Awzy11@  android  offline\n";
+        let dev = parse_tailscale(ts);
+        assert_eq!(dev.len(), 4);
+        assert!(dev[1].1.starts_with("active"));
+        let ops: HashMap<String, String> = [("containers", "26"), ("unhealthy", ""), ("exited", "netalertx"), ("disk", "13% of 1.8T"), ("load", "1.4"), ("backup_at", "Mon 2026-10-26 03:41:32 EDT"), ("backup_result", "success"), ("languard", "active"), ("crowdsec", "0")].iter().map(|(a, b)| (a.to_string(), b.to_string())).collect();
+        let n = network_briefing(&ops, &dev).unwrap();
+        assert_eq!(n.blurb, "All quiet");
+        assert!(n.rows.iter().any(|r| r.head == "Tailnet devices" && r.text == "3 of 4 reachable"), "{:?}", n.rows.iter().map(|r| &r.text).collect::<Vec<_>>());
+        let bad: HashMap<String, String> = [("languard", "inactive"), ("backup_result", "failed")].iter().map(|(a, b)| (a.to_string(), b.to_string())).collect();
+        assert_eq!(network_briefing(&bad, &[]).unwrap().blurb, "2 things to look at");
+        let saved = "src|1792957598.39|70 - Sources/Technology/Eric Michaud - Build an Obsidian Backend.md\ninbox_old=3\ninbox_all=5\n";
+        let sv = saved_briefing(saved).unwrap();
+        assert_eq!(sv.blurb, "Eric Michaud - Build an Obsidian Backend");
+        assert!(sv.rows.last().unwrap().text.contains("5 items waiting, 3 older"));
     }
 
     #[test]

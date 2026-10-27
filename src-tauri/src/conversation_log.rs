@@ -42,6 +42,16 @@ fn local_date_today() -> String {
     run_date(&["+%Y-%m-%d"]).unwrap_or_else(|| format_utc_date(now_unix_secs()))
 }
 
+/// `date -d <ISO date> +<fmt>`, e.g. the ISO week of a day (`"%G-W%V"`).
+pub fn date_format_for(date: &str, fmt: &str) -> Option<String> {
+    run_date(&["-d", date, &format!("+{fmt}")])
+}
+
+/// `date -d @<unix> +<fmt>` in the server's local time zone.
+pub fn date_format_at(unix: i64, fmt: &str) -> String {
+    run_date(&["-d", &format!("@{unix}"), &format!("+{fmt}")]).unwrap_or_default()
+}
+
 /// `date +<fmt>` for the server's local time zone (e.g. `"%Y-%m-%d"`); `None` if `date` fails.
 pub fn date_format(fmt: &str) -> Option<String> {
     run_date(&[&format!("+{fmt}")])

@@ -851,9 +851,11 @@ export type NeedsItem = {
   blurb?: string | null;
 };
 export type BriefingRow = { head: string; text: string; link: string | null };
+export type BriefingSeries = { name: string; unit: string; points: (number | null)[] };
 export type Briefing = {
   id: string;
-  kind: "shape" | "week" | "news" | "signals" | "leads";
+  kind: "shape" | "week" | "countdowns" | "rhythm" | "news" | "signals" | "leads" | "saved" | "network" | "loki";
+  series: BriefingSeries[];
   title: string;
   blurb: string;
   pill: string;
