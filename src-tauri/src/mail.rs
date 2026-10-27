@@ -299,6 +299,24 @@ pub async fn unread_count(cfg: &MailConfig, acct: &Account) -> Option<u64> {
     api_get(&token, "labels/INBOX", &[]).await.ok()?["messagesUnread"].as_u64()
 }
 
+/// Gmail's own per-label counts (messages and conversations, unread and total) for the inbox, its tabs, spam and
+/// trash. Counts only. Gmail's sidebar badges count conversations, so they read lower than message counts.
+pub async fn label_stats() -> Vec<(String, serde_json::Value)> {
+    let Some(cfg) = load_config() else { return Vec::new() };
+    let mut out = Vec::new();
+    for acct in &cfg.accounts {
+        let Ok(token) = access_token(&cfg, acct).await else { continue };
+        let mut m = serde_json::Map::new();
+        for label in ["INBOX", "CATEGORY_PERSONAL", "CATEGORY_PROMOTIONS", "CATEGORY_SOCIAL", "CATEGORY_UPDATES", "CATEGORY_FORUMS", "SPAM", "TRASH"] {
+            if let Ok(v) = api_get(&token, &format!("labels/{label}"), &[]).await {
+                m.insert(label.to_lowercase(), serde_json::json!({ "messages_unread": v["messagesUnread"], "threads_unread": v["threadsUnread"], "messages_total": v["messagesTotal"], "threads_total": v["threadsTotal"] }));
+            }
+        }
+        out.push((acct.email.clone(), serde_json::Value::Object(m)));
+    }
+    out
+}
+
 fn ago_ms(now_ms: i64, at_ms: i64) -> String {
     let s = ((now_ms - at_ms) / 1000).max(0);
     if s < 5400 { format!("{} min", (s / 60).max(1)) } else if s < 172_800 { format!("{} h", (s + 1800) / 3600) } else { format!("{} d", (s + 43_200) / 86_400) }

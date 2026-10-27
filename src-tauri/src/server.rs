@@ -729,7 +729,8 @@ async fn v1_mail_plan(State(core): State<Arc<Core>>) -> String {
 async fn v1_mail_status() -> Json<serde_json::Value> {
     let Some(data) = crate::mail::dashboard_data().await else { return Json(serde_json::json!({ "configured": false, "accounts": [] })) };
     let accounts: Vec<serde_json::Value> = data.iter().map(|(email, unread, msgs)| serde_json::json!({ "email": email, "unread": unread, "shown": msgs.len() })).collect();
-    Json(serde_json::json!({ "configured": true, "accounts": accounts }))
+    let labels: serde_json::Map<String, serde_json::Value> = crate::mail::label_stats().await.into_iter().collect();
+    Json(serde_json::json!({ "configured": true, "accounts": accounts, "labels": labels }))
 }
 
 /// `GET /api/v1/day?date=YYYY-MM-DD` — one calendar day as a briefing page (from the vault).
