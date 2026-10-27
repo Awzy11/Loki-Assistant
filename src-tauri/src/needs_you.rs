@@ -23,6 +23,8 @@ pub struct Item {
     pub score: i32,
     pub when: Option<String>,
     pub next_action: Option<String>,
+    /// One calm sentence from the local model on why this is worth attention today (filled in later).
+    pub blurb: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -231,6 +233,34 @@ fn item(kind: &str, title: &str, why: String, source: &str, path: &str, score: i
         score,
         when: None,
         next_action: None,
+        blurb: None,
+    }
+}
+
+// ---------- learning from past decisions ----------
+
+/// Nudges scores from what the owner did with the same (or a similar) item before: set aside three or
+/// more times in three weeks → lower, with a gentle note; a recent 👎 → lower; a recent 👍 → higher.
+pub fn adjust(items: &mut [Item], decisions: &[Decision], today: &str) {
+    for it in items.iter_mut() {
+        let related: Vec<&Decision> = decisions.iter().filter(|d| d.id == it.id || similar(&d.title, &it.title)).collect();
+        let mut days_set_aside: Vec<&str> = related
+            .iter()
+            .filter(|d| matches!(d.action.as_str(), "defer" | "not_now") && days_between(&d.on, today).map(|n| (0..=21).contains(&n)).unwrap_or(false))
+            .map(|d| d.on.as_str())
+            .collect();
+        days_set_aside.sort();
+        days_set_aside.dedup();
+        if days_set_aside.len() >= 3 {
+            it.score -= 15;
+            it.why = format!("{} — set aside {} times in the last three weeks, so still worth wanting?", it.why, days_set_aside.len());
+        }
+        let latest = related.iter().filter(|d| !d.rating.is_empty() && days_between(&d.on, today).map(|n| (0..=14).contains(&n)).unwrap_or(false)).max_by_key(|d| d.on.clone());
+        match latest.map(|d| d.rating.as_str()) {
+            Some("down") => it.score -= 25,
+            Some("up") => it.score += 10,
+            _ => {}
+        }
     }
 }
 
@@ -308,12 +338,10 @@ pub fn record(id: &str, title: &str, action: &str, days: Option<i64>, reason: &s
     let until = (action == "defer").then(|| add_days(today, days.unwrap_or(1).clamp(1, 60)));
     let mut list = load_decisions();
     list.retain(|d| !(d.id == id && d.on == today && d.action == action));
-    if action != "rate" {
-        list.push(Decision { id: id.to_string(), title: title.to_string(), action: action.to_string(), until: until.clone(), reason: reason.to_string(), rating: rating.to_string(), on: today.to_string() });
-        let cutoff = add_days(today, -60);
-        list.retain(|d| d.on >= cutoff);
-        save_decisions(&list)?;
-    }
+    list.push(Decision { id: id.to_string(), title: title.to_string(), action: action.to_string(), until: until.clone(), reason: reason.to_string(), rating: rating.to_string(), on: today.to_string() });
+    let cutoff = add_days(today, -60);
+    list.retain(|d| d.on >= cutoff);
+    save_decisions(&list)?;
     let mut line = format!("- {today} — {title} — {action}");
     if let Some(u) = until {
         line.push_str(&format!(" until {u}"));
@@ -442,6 +470,7 @@ pub async fn build(obs: &ObsidianClient) -> Value {
     let before = items.len();
     items.retain(|i| !hidden_by(&decisions, &i.id, &now.date));
     let snoozed = before - items.len();
+    adjust(&mut items, &decisions, &now.date);
     let (ranked, hidden_by_capacity, mode) = rank(items, &starting);
 
     let windows = focus_windows(&day);
@@ -536,6 +565,26 @@ mod tests {
         let (low, _, mode) = rank(items, "Depleted");
         assert_eq!(mode, "low");
         assert_eq!(low.iter().map(|i| i.score).collect::<Vec<_>>(), vec![90, 75]);
+    }
+
+    #[test]
+    fn past_decisions_adjust_scores() {
+        let mk = |action: &str, rating: &str, on: &str| Decision { id: "p".into(), title: "Fix the quote".into(), action: action.into(), until: None, reason: String::new(), rating: rating.into(), on: on.into() };
+        let mut items = vec![item("task", "Fix the quote", "why".into(), "t", "p", 50)];
+        items[0].id = "p".into();
+        let set_aside = vec![mk("not_now", "", "2026-10-20"), mk("defer", "", "2026-10-22"), mk("not_now", "", "2026-10-25")];
+        adjust(&mut items, &set_aside, "2026-10-27");
+        assert_eq!(items[0].score, 35);
+        assert!(items[0].why.contains("set aside 3 times"));
+        let mut one = vec![item("task", "Fix the quote", "why".into(), "t", "p", 50)];
+        adjust(&mut one, &[mk("rate", "down", "2026-10-26")], "2026-10-27");
+        assert_eq!(one[0].score, 25);
+        let mut up = vec![item("task", "Fix the quote", "why".into(), "t", "p", 50)];
+        adjust(&mut up, &[mk("rate", "up", "2026-10-26"), mk("rate", "down", "2026-09-01")], "2026-10-27");
+        assert_eq!(up[0].score, 60);
+        let mut old = vec![item("task", "Fix the quote", "why".into(), "t", "p", 50)];
+        adjust(&mut old, &[mk("rate", "down", "2026-09-01")], "2026-10-27");
+        assert_eq!(old[0].score, 50, "old ratings don't count");
     }
 
     #[test]

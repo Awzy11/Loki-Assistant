@@ -40,6 +40,7 @@ import Mic from "./Mic";
 import ContextPanel, { ContextChip } from "./ContextPanel";
 import Reports from "./Reports";
 import NeedsYouPage from "./NeedsYou";
+import NeedsHome from "./NeedsHome";
 import { getNeedsYou } from "./transport";
 import Troubleshoot from "./Troubleshoot";
 import TurnActions from "./TurnActions";
@@ -104,7 +105,7 @@ function isNarrowScreen(): boolean {
 
 function App() {
   const [loggedIn, setLoggedIn] = useState(() => !!getStoredApiToken());
-  const [view, setView] = useState<"chat" | "settings" | "lessons" | "reports" | "needs">("chat");
+  const [view, setView] = useState<"chat" | "settings" | "lessons" | "reports" | "needs" | "needslist">("chat");
   const [needsCount, setNeedsCount] = useState<number | null>(null);
   const [showTroubleshoot, setShowTroubleshoot] = useState(false);
   const [commands, setCommands] = useState<SlashCommand[]>([]);
@@ -662,7 +663,7 @@ function App() {
             >
               Settings
             </button>
-            <button type="button" className={view === "needs" ? "loki-nav-active" : ""} onClick={() => setView("needs")}>
+            <button type="button" className={view === "needs" || view === "needslist" ? "loki-nav-active" : ""} onClick={() => setView("needs")}>
               Needs you{needsCount ? ` (${needsCount})` : ""}
             </button>
             <button type="button" className={view === "lessons" ? "loki-nav-active" : ""} onClick={() => setView("lessons")}>
@@ -687,8 +688,26 @@ function App() {
       {showCtx && ctxReport && currentId && (
         <ContextPanel sessionId={currentId} report={ctxReport} onClose={() => setShowCtx(false)} onChanged={setCtxReport} onCompact={() => void send("/compact")} />
       )}
-      {view === "needs" ? (
-        <NeedsYouPage onCount={setNeedsCount} />
+      {view === "needs" && (
+        <NeedsHome
+          onNavigate={(v) => setView(v)}
+          onCount={setNeedsCount}
+          onAsk={(prompt) => {
+            clearConversation();
+            setView("chat");
+            setInput(prompt);
+          }}
+        />
+      )}
+      {view === "needslist" ? (
+        <NeedsYouPage
+          onCount={setNeedsCount}
+          onAsk={(prompt) => {
+            clearConversation();
+            setView("chat");
+            setInput(prompt);
+          }}
+        />
       ) : view === "reports" ? (
         <Reports />
       ) : view === "lessons" ? (

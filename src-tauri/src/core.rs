@@ -122,6 +122,8 @@ pub struct Core {
     /// replaced), which needs an owned/`'static` handle rather than a borrow tied to the
     /// calling scope.
     obsidian: Arc<ObsidianClient>,
+    needs_blurbs: Arc<std::sync::Mutex<std::collections::HashMap<String, String>>>,
+    needs_blurbing: Arc<std::sync::atomic::AtomicBool>,
     claude: ClaudeClient,
     /// `[remote] hosts` from config, for the session host-grant route.
     remote_hosts: Vec<String>,
@@ -324,6 +326,8 @@ impl Core {
             llm,
             knowledge,
             obsidian,
+            needs_blurbs: Arc::new(std::sync::Mutex::new(std::collections::HashMap::new())),
+            needs_blurbing: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             claude,
             remote_hosts,
             tools,
@@ -1363,7 +1367,76 @@ impl Core {
 
     /// The "Needs you" list (see `needs_you.rs`).
     pub async fn needs_you(&self) -> serde_json::Value {
-        crate::needs_you::build(&self.obsidian).await
+        let mut v = crate::needs_you::build(&self.obsidian).await;
+        self.attach_blurbs(&mut v);
+        v
+    }
+
+    /// Adds the cached "why now" sentence to each item; any item without one is written in the
+    /// background by the local model (never a cloud one) and shows up on the next refresh.
+    fn attach_blurbs(&self, v: &mut serde_json::Value) {
+        let date = v["date"].as_str().unwrap_or("").to_string();
+        let mut missing: Vec<(String, String)> = Vec::new();
+        {
+            let cache = self.needs_blurbs.lock().unwrap();
+            if let Some(items) = v["items"].as_array_mut() {
+                for item in items.iter_mut() {
+                    let key = format!("{}|{date}", item["id"].as_str().unwrap_or(""));
+                    match cache.get(&key) {
+                        Some(b) => item["blurb"] = serde_json::json!(b),
+                        None => {
+                            let ask = format!(
+                                "Item: {}\nWhere it came from: {}\nWhen: {}\nKind: {}",
+                                item["title"].as_str().unwrap_or(""),
+                                item["why"].as_str().unwrap_or(""),
+                                item["when"].as_str().unwrap_or("not timed"),
+                                item["kind"].as_str().unwrap_or("")
+                            );
+                            missing.push((key, ask));
+                        }
+                    }
+                }
+            }
+        }
+        v["blurbs_pending"] = serde_json::json!(!missing.is_empty());
+        if missing.is_empty() || self.needs_blurbing.swap(true, std::sync::atomic::Ordering::SeqCst) {
+            return;
+        }
+        let Some(provider) = std::iter::once(&self.llm).chain(self.fallbacks.iter()).find(|p| !p.is_cloud()).cloned() else {
+            self.needs_blurbing.store(false, std::sync::atomic::Ordering::SeqCst);
+            return;
+        };
+        let cache = self.needs_blurbs.clone();
+        let busy = self.needs_blurbing.clone();
+        tokio::spawn(async move {
+            for (key, ask) in missing {
+                let msgs = vec![
+                    Message::system(
+                        "You write ONE calm, plain sentence (at most 22 words) telling the owner why an item is worth his attention today. \
+                         Use only the facts given; don't invent names, times or details. No exclamation marks and no urgency words such as \
+                         urgent, critical, overdue or deadline. Reply with the sentence only.",
+                    ),
+                    Message::user(ask),
+                ];
+                match provider.chat_low_effort(&msgs).await {
+                    Ok(reply) => {
+                        let text: String = reply.content.trim().trim_matches('"').lines().next().unwrap_or("").chars().take(170).collect();
+                        if !text.is_empty() {
+                            let mut c = cache.lock().unwrap();
+                            if c.len() > 400 {
+                                c.clear();
+                            }
+                            c.insert(key, text);
+                        }
+                    }
+                    Err(e) => {
+                        eprintln!("[loki-debug] needs-you blurb failed (non-fatal): {e}");
+                        break;
+                    }
+                }
+            }
+            busy.store(false, std::sync::atomic::Ordering::SeqCst);
+        });
     }
 
     /// Records a decision on a "Needs you" item and appends it to the vault's findings file.

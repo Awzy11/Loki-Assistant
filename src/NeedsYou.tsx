@@ -3,7 +3,18 @@ import { decideNeedsYou, getNeedsYou, type NeedsItem, type NeedsYou } from "./tr
 
 const KIND_LABEL: Record<string, string> = { task: "Today", event: "Calendar", sprint: "This sprint", loki: "Loki" };
 
-function Card({ item, onDone }: { item: NeedsItem; onDone: () => void }) {
+/** Prompts for "Ask Loki": they pre-fill a new conversation (nothing is sent until you press Send). */
+export function askPrompts(item: NeedsItem): { label: string; prompt: string }[] {
+  const ctx = `${item.title}${item.when ? ` (${item.when})` : ""}. ${item.why}.${item.next_action ? ` Next action noted: ${item.next_action}.` : ""}`;
+  return [
+    { label: "Work on this", prompt: `Help me make progress on: ${ctx} Read the relevant notes first, then suggest the smallest next step and do it if it's safe.` },
+    { label: "Draft an email", prompt: `Draft a short email for: ${ctx} Ask me who it's to and the key points if you need them. Don't send anything; show the draft here.` },
+    { label: "Research", prompt: `Research this for me: ${ctx} Use your vault search and web tools, then give a short brief with sources and what I should do next.` },
+  ];
+}
+
+/** Everything you can do with one item: decide, rate, and hand it to Loki. */
+export function ActionPanel({ item, onDone, onAsk }: { item: NeedsItem; onDone: () => void; onAsk?: (prompt: string) => void }) {
   const [reason, setReason] = useState("");
   const [busy, setBusy] = useState(false);
   const [rated, setRated] = useState<"up" | "down" | null>(null);
@@ -30,13 +41,9 @@ function Card({ item, onDone }: { item: NeedsItem; onDone: () => void }) {
   }
 
   return (
-    <article className="loki-ny-card">
-      <div className="loki-ny-meta">
-        <span className={`loki-ny-kind loki-ny-kind-${item.kind}`}>{KIND_LABEL[item.kind] ?? item.kind}</span>
-        {item.when && <span className="loki-ny-when">{item.when}</span>}
-      </div>
-      <h3>{item.title}</h3>
-      <p className="loki-ny-why">{item.why}</p>
+    <div className="loki-ny-panel">
+      <p className="loki-ny-why">{item.blurb ?? item.why}</p>
+      {item.blurb && <p className="loki-ny-source">{item.why}</p>}
       {item.next_action && <p className="loki-ny-next"><b>Next:</b> {item.next_action}</p>}
       <input className="loki-ny-reason" value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Reason for future-you (optional)" disabled={busy} />
       <div className="loki-ny-actions">
@@ -50,13 +57,36 @@ function Card({ item, onDone }: { item: NeedsItem; onDone: () => void }) {
           <button type="button" className={rated === "down" ? "loki-ny-on" : ""} onClick={() => rate("down")} title="Shouldn't be here">👎</button>
         </span>
       </div>
+      {onAsk && (
+        <div className="loki-ny-actions loki-ny-ask">
+          <span>Ask Loki</span>
+          {askPrompts(item).map((a) => (
+            <button type="button" key={a.label} onClick={() => onAsk(a.prompt)}>{a.label}</button>
+          ))}
+        </div>
+      )}
       {err && <p className="loki-ny-err">{err}</p>}
+    </div>
+  );
+}
+
+function Card({ item, onDone, onAsk }: { item: NeedsItem; onDone: () => void; onAsk?: (prompt: string) => void }) {
+  return (
+    <article className="loki-ny-card">
+      <div className="loki-ny-meta">
+        <span className={`loki-ny-kind loki-ny-kind-${item.kind}`}>{KIND_LABEL[item.kind] ?? item.kind}</span>
+        {item.when && <span className="loki-ny-when">{item.when}</span>}
+      </div>
+      <h3>{item.title}</h3>
+      <ActionPanel item={item} onDone={onDone} onAsk={onAsk} />
     </article>
   );
 }
 
 /** What needs the owner now — a short, ranked list from the vault and Loki's own queue. */
-export default function NeedsYouPage({ onCount }: { onCount?: (n: number) => void }) {
+export const KIND_LABELS = KIND_LABEL;
+
+export default function NeedsYouPage({ onCount, onAsk }: { onCount?: (n: number) => void; onAsk?: (prompt: string) => void }) {
   const [data, setData] = useState<NeedsYou | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -89,7 +119,7 @@ export default function NeedsYouPage({ onCount }: { onCount?: (n: number) => voi
         <p className="loki-ny-focus">Next block ({data.focus.next.start}–{data.focus.next.end}): {data.focus.next.what}</p>
       )}
       {data && data.items.length === 0 && <div className="loki-settings-status">Nothing needs you right now.</div>}
-      {data?.items.map((it) => <Card key={it.id} item={it} onDone={refresh} />)}
+      {data?.items.map((it) => <Card key={it.id} item={it} onDone={refresh} onAsk={onAsk} />)}
       {data && (data.hidden_by_capacity > 0 || data.snoozed > 0) && (
         <p className="loki-ny-foot">
           {data.hidden_by_capacity > 0 && `${data.hidden_by_capacity} more held back to keep today light. `}

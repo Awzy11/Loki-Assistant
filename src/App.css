@@ -899,3 +899,53 @@ html, body { max-width: 100%; overflow-x: hidden; }
 .loki-ny-note, .loki-ny-focus, .loki-ny-foot { margin: 0; font-size: 0.82rem; color: #a3a3ad; }
 .loki-ny-err { margin: 0; color: #e0605c; font-size: 0.8rem; }
 .loki-ny-chip { background: none; border: 0; padding: 0; margin-left: 0.4rem; font: inherit; color: inherit; cursor: pointer; text-decoration: underline dotted; }
+
+/* needs you: album-style home */
+.loki-home { position: fixed; inset: 0; z-index: 50; display: flex; flex-direction: column; padding: 0.9rem 1.4rem 5.4rem; color: #f3e6d4; overflow: hidden;
+  background: radial-gradient(120% 80% at 50% 0%, #1d4b45 0%, #0f2630 45%, #0a1420 100%); font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Roboto, sans-serif; }
+.loki-home-top { display: flex; justify-content: space-between; align-items: center; }
+.loki-home-brand { display: flex; align-items: center; gap: 0.45rem; font-size: 0.85rem; }
+.loki-home-brand img { border-radius: 5px; }
+.loki-home-sep { opacity: 0.4; }
+.loki-home-clock { text-align: right; display: grid; }
+.loki-home-time { font-size: 1.9rem; font-weight: 600; font-variant-numeric: tabular-nums; line-height: 1; }
+.loki-home-date { font-size: 0.72rem; opacity: 0.75; }
+.loki-home-week { display: flex; align-items: center; gap: 0.3rem; margin-top: 0.7rem; padding: 0.45rem; border-radius: 12px; background: rgba(255, 255, 255, 0.06); border: 1px solid rgba(255, 255, 255, 0.08); overflow-x: auto; }
+.loki-home-day { flex: 1 0 auto; min-width: 3.2rem; text-align: center; padding: 0.4rem 0.5rem; border-radius: 8px; font-size: 0.82rem; font-weight: 600; opacity: 0.85; }
+.loki-home-day small { font-weight: 400; opacity: 0.7; margin-right: 0.2rem; }
+.loki-home-today { background: #f0b98a; color: #2a1a10; opacity: 1; }
+.loki-home-needs { margin-left: auto; flex: 0 0 auto; display: grid; text-align: left; padding: 0.25rem 0.7rem; border: 0; border-left: 1px solid rgba(255, 255, 255, 0.15); background: none; color: inherit; cursor: pointer; font: inherit; }
+.loki-home-needs b { font-size: 0.78rem; } .loki-home-needs small { font-size: 0.68rem; opacity: 0.7; }
+.loki-home-note, .loki-home-foot { margin: 0.5rem 0 0; font-size: 0.8rem; opacity: 0.75; text-align: center; }
+.loki-home-err { color: #ff9a94; text-align: center; font-size: 0.8rem; }
+.loki-home-stage { position: relative; flex: 1; min-height: 0; margin: 0.6rem 0 0; touch-action: pan-y; }
+.loki-home-card { position: absolute; left: 50%; top: 50%; width: min(70vw, 980px); height: min(62vh, 560px); margin-left: calc(min(70vw, 980px) / -2); margin-top: calc(min(62vh, 560px) / -2); border-radius: 20px; overflow: hidden; background-size: cover; background-position: center; box-shadow: 0 24px 60px rgba(0, 0, 0, 0.45); transition: transform 0.45s cubic-bezier(0.2, 0.8, 0.2, 1), opacity 0.35s ease; cursor: pointer; }
+.loki-home-card-center { cursor: pointer; }
+.loki-home-shade { position: absolute; inset: 0; background: linear-gradient(90deg, rgba(8, 14, 22, 0.78) 0%, rgba(8, 14, 22, 0.25) 55%, rgba(8, 14, 22, 0) 100%), linear-gradient(0deg, rgba(8, 14, 22, 0.55) 0%, rgba(8, 14, 22, 0) 45%); }
+.loki-home-pill { position: absolute; top: 1rem; left: 1rem; font-size: 0.78rem; font-weight: 600; padding: 0.3rem 0.7rem; border-radius: 999px; background: rgba(10, 18, 28, 0.55); border: 1px solid rgba(255, 255, 255, 0.16); backdrop-filter: blur(6px); }
+.loki-home-copy { position: absolute; left: 1.6rem; right: 38%; bottom: 1.6rem; display: grid; gap: 0.6rem; }
+.loki-home-copy small { font-size: 0.82rem; opacity: 0.85; max-width: 34rem; }
+.loki-home-copy h2 { margin: 0; font-size: clamp(1.5rem, 3.4vw, 3.1rem); line-height: 1.08; font-weight: 600; color: #f6d9b8; text-shadow: 0 2px 18px rgba(0, 0, 0, 0.35); display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; }
+.loki-home-open { position: absolute; right: 1.2rem; bottom: 1.2rem; padding: 0.45rem 0.95rem; border-radius: 9px; background: #f0b98a; color: #2a1a10; font-weight: 600; font-size: 0.85rem; }
+.loki-home-arrow { position: absolute; top: 50%; z-index: 20; width: 2.4rem; height: 2.4rem; margin-top: -1.2rem; border-radius: 9px; border: 1px solid rgba(255, 255, 255, 0.18); background: rgba(10, 18, 28, 0.7); color: #fff; font-size: 1.4rem; line-height: 1; cursor: pointer; }
+.loki-home-arrow:disabled { opacity: 0.25; cursor: default; }
+.loki-home-prev { left: 0.2rem; } .loki-home-next { right: 0.2rem; }
+.loki-home-dots { display: flex; justify-content: center; gap: 0.35rem; margin-top: 0.4rem; }
+.loki-home-dots button { width: 0.45rem; height: 0.45rem; padding: 0; border-radius: 50%; border: 0; background: rgba(255, 255, 255, 0.3); cursor: pointer; }
+.loki-home-dots button.on { background: #f0b98a; width: 1.2rem; border-radius: 999px; }
+.loki-home-dock { position: fixed; left: 50%; bottom: 1rem; transform: translateX(-50%); display: flex; gap: 0.35rem; padding: 0.45rem; border-radius: 18px; background: rgba(12, 24, 34, 0.82); border: 1px solid rgba(255, 255, 255, 0.12); backdrop-filter: blur(10px); z-index: 60; }
+.loki-home-dock button { width: 2.9rem; height: 2.9rem; display: grid; place-items: center; border-radius: 12px; border: 1px solid transparent; background: none; color: #cfd6dc; cursor: pointer; }
+.loki-home-dock button:hover { background: rgba(255, 255, 255, 0.07); }
+.loki-home-dock button.on { background: rgba(240, 185, 138, 0.18); border-color: rgba(240, 185, 138, 0.5); color: #f6d9b8; }
+.loki-home-sheet-wrap { position: fixed; inset: 0; background: rgba(4, 8, 14, 0.6); display: grid; place-items: center; padding: 1rem; z-index: 70; }
+.loki-home-sheet { width: min(44rem, 100%); max-height: 92vh; overflow: auto; background: #12202b; border: 1px solid rgba(255, 255, 255, 0.12); border-radius: 18px; }
+.loki-home-sheet-art { position: relative; height: 13rem; background-size: cover; background-position: center; }
+.loki-home-sheet-art h2 { position: absolute; left: 1.2rem; right: 3.4rem; bottom: 1rem; margin: 0; font-size: 1.6rem; line-height: 1.1; color: #f6d9b8; }
+.loki-home-close { position: absolute; top: 0.8rem; right: 0.8rem; width: 2rem; height: 2rem; border-radius: 8px; border: 1px solid rgba(255, 255, 255, 0.2); background: rgba(10, 18, 28, 0.6); color: #fff; cursor: pointer; }
+.loki-ny-panel { padding: 0.9rem 1.2rem 1.1rem; display: grid; gap: 0.45rem; }
+.loki-ny-card .loki-ny-panel { padding: 0; }
+.loki-ny-source { margin: 0; font-size: 0.72rem; opacity: 0.6; }
+.loki-ny-ask > span { font-size: 0.75rem; color: #a3a3ad; margin-right: 0.2rem; }
+@media (max-width: 700px) { .loki-home-card { width: 84vw; margin-left: -42vw; height: 56vh; margin-top: -28vh; } .loki-home-copy { right: 1.2rem; } .loki-home-top .loki-home-time { font-size: 1.5rem; } }
+.loki-home-listbtn { display: inline-flex; align-items: center; gap: 0.35rem; margin-left: auto; margin-right: 1.2rem; padding: 0.3rem 0.7rem; border-radius: 8px; border: 1px solid rgba(255, 255, 255, 0.16); background: rgba(10, 18, 28, 0.4); color: #e8dccb; font-size: 0.78rem; cursor: pointer; }
+.loki-home-listbtn svg { width: 16px; height: 16px; }

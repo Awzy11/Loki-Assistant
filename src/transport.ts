@@ -848,6 +848,7 @@ export type NeedsItem = {
   score: number;
   when: string | null;
   next_action: string | null;
+  blurb?: string | null;
 };
 export type NeedsYou = {
   date: string;
@@ -856,6 +857,7 @@ export type NeedsYou = {
   items: NeedsItem[];
   hidden_by_capacity: number;
   snoozed: number;
+  blurbs_pending?: boolean;
   focus: { current: { start: string; end: string; type: string; what: string } | null; next: { start: string; end: string; type: string; what: string } | null };
 };
 
