@@ -1,5 +1,6 @@
 import { useRef, useState } from "react";
 import { Markdown } from "./Blocks";
+import ExtractPanel from "./ExtractPanel";
 import { auditTurn, rateTurn, synthesizeSpeech, type EngineList, type Turn } from "./transport";
 
 /** Copy / thumbs / redo / audit row under an assistant message, plus the audit result panel. */
@@ -25,6 +26,7 @@ export default function TurnActions({
   const [auditError, setAuditError] = useState<string | null>(null);
   const [open, setOpen] = useState(false);
   const [speech, setSpeech] = useState<"idle" | "loading" | "playing">("idle");
+  const [extracting, setExtracting] = useState(false);
   const audio = useRef<HTMLAudioElement | null>(null);
   const speechRun = useRef(0);
 
@@ -104,6 +106,9 @@ export default function TurnActions({
         <button type="button" className={speech !== "idle" ? "loki-act-on" : ""} onClick={toggleSpeech} title={speech === "idle" ? "Read this aloud" : "Stop reading"} aria-label="Read aloud">
           {speech === "loading" ? "…" : speech === "playing" ? "■" : "🔊"}
         </button>
+        <button type="button" className={extracting ? "loki-act-on" : ""} onClick={() => setExtracting((x) => !x)} title="Pull action items and events out of this reply" aria-label="Extract action items and events">
+          ⤓
+        </button>
         <button type="button" className={turn.feedback === "up" ? "loki-act-on" : ""} onClick={() => rate("up")} title="Good response" aria-label="Good response">
           👍
         </button>
@@ -173,6 +178,7 @@ export default function TurnActions({
           </button>
         </div>
       )}
+      {extracting && <ExtractPanel source={{ source: "text", label: "a Loki reply", text: turn.content }} />}
     </>
   );
 }

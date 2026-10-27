@@ -969,3 +969,10 @@ export type GeoDay = {
 };
 export const newsGeoIndex = async (): Promise<{ dates: { date: string; events: number }[] }> => (await authed("/api/v1/news/geo?date=index")).json();
 export const newsGeoDay = async (date: string): Promise<GeoDay> => (await authed(`/api/v1/news/geo?date=${encodeURIComponent(date)}`)).json();
+
+export type ExtractProposal = { kind: "action" | "event"; title: string; date: string; start: string; end: string; place: string; next_action: string; area: string; note: string };
+export type ExtractSource = { source: "mail"; account: string; id: string } | { source: "text"; text: string; label: string };
+export const extractRun = async (src: ExtractSource): Promise<{ key: string; seen: boolean; label: string; link: string; proposals: ExtractProposal[] }> =>
+  (await authed("/api/v1/extract", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(src) })).json();
+export const extractApply = async (key: string, label: string, link: string, proposals: ExtractProposal[]): Promise<string[]> =>
+  (await (await authed("/api/v1/extract/apply", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ key, label, link, proposals }) })).json()).results;

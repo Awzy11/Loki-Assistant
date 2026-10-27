@@ -314,6 +314,8 @@ pub fn router(core: Arc<Core>, static_dir: Option<PathBuf>) -> Router {
         .route("/api/v1/mail/plan", get(v1_mail_plan))
         .route("/api/v1/improve/run", post(v1_improve_run))
         .route("/api/v1/news/geo", get(v1_news_geo))
+        .route("/api/v1/extract", post(v1_extract))
+        .route("/api/v1/extract/apply", post(v1_extract_apply))
         .route("/api/v1/mail/inbox", get(v1_mail_inbox))
         .route("/api/v1/mail/inbox/status", get(v1_mail_inbox_status))
         .route("/api/v1/mail/inbox/scan", post(v1_mail_inbox_scan))
@@ -723,6 +725,39 @@ async fn v1_mail_review(State(core): State<Arc<Core>>) -> Json<crate::needs_you:
 }
 
 /// `GET /api/v1/mail/plan` — the drafted cleanup plan as plain text.
+#[derive(Deserialize)]
+struct ExtractRequest {
+    source: String,
+    #[serde(default)]
+    account: String,
+    #[serde(default)]
+    id: String,
+    #[serde(default)]
+    text: String,
+    #[serde(default)]
+    label: String,
+}
+
+/// `POST /api/v1/extract` — the local model proposes action items and events from a message or text. Writes nothing.
+async fn v1_extract(State(core): State<Arc<Core>>, Json(req): Json<ExtractRequest>) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    core.extract_run(&req.source, &req.account, &req.id, &req.text, &req.label).await.map(Json).map_err(|e| (StatusCode::BAD_REQUEST, e))
+}
+
+#[derive(Deserialize)]
+struct ExtractApplyRequest {
+    key: String,
+    #[serde(default)]
+    label: String,
+    #[serde(default)]
+    link: String,
+    proposals: Vec<crate::extract::Proposal>,
+}
+
+/// `POST /api/v1/extract/apply` — writes only what the user approved.
+async fn v1_extract_apply(State(core): State<Arc<Core>>, Json(req): Json<ExtractApplyRequest>) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    core.extract_apply(&req.key, &req.label, &req.link, req.proposals).await.map(|r| Json(serde_json::json!({ "results": r }))).map_err(|e| (StatusCode::BAD_REQUEST, e))
+}
+
 /// `GET /api/v1/news/geo?date=index|YYYY-MM-DD` — the news globe's geocoded events (public news, read from homeserver).
 async fn v1_news_geo(Query(params): Query<HashMap<String, String>>) -> Result<axum::response::Response, StatusCode> {
     let name = params.get("date").map(String::as_str).unwrap_or("index");

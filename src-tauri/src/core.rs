@@ -1677,6 +1677,82 @@ impl Core {
         self.obsidian.append_content(&target, &append).await.map_err(|e| e.to_string())
     }
 
+    /// Extract: the local model proposes action items and events from a message or any text. Nothing is written here.
+    pub async fn extract_run(&self, source: &str, account: &str, id: &str, text: &str, label: &str) -> Result<serde_json::Value, String> {
+        let provider = self.local_llm().ok_or("no local model is available")?;
+        let (body, key, label, link) = if source == "mail" {
+            let body = crate::mail::tool_read(&serde_json::json!({ "account": account, "id": id })).await?;
+            (body, format!("mail:{account}:{id}"), "an email".to_string(), format!("https://mail.google.com/mail/?authuser={}#all/{id}", urlencoding::encode(account)))
+        } else {
+            use std::hash::{Hash, Hasher};
+            let mut h = std::collections::hash_map::DefaultHasher::new();
+            text.hash(&mut h);
+            let label = if label.trim().is_empty() { "Loki".to_string() } else { label.chars().take(60).collect() };
+            (text.to_string(), format!("text:{:x}", h.finish()), label, String::new())
+        };
+        if body.trim().is_empty() {
+            return Err("there is no text to read".into());
+        }
+        let today = conversation_log::date_format("%Y-%m-%d").unwrap_or_default();
+        let weekday = conversation_log::date_format("%A").unwrap_or_default();
+        let (system, user) = crate::extract::prompt(&body, &today, &weekday);
+        let msgs = vec![Message::system(system), Message::user(user)];
+        let reply = tokio::time::timeout(std::time::Duration::from_secs(150), provider.chat_low_effort(&msgs)).await.map_err(|_| "the local model took too long".to_string())?.map_err(|e| e.to_string())?.content;
+        Ok(serde_json::json!({ "key": key, "seen": crate::extract::seen(&key), "label": label, "link": link, "proposals": crate::extract::parse(&reply) }))
+    }
+
+    /// Writes what the owner approved: dated items into Upcoming Events (inserted in date order, every existing line kept),
+    /// undated actions as Inbox notes. Only the approved fields are written.
+    pub async fn extract_apply(&self, key: &str, label: &str, link: &str, proposals: Vec<crate::extract::Proposal>) -> Result<Vec<String>, String> {
+        use crate::extract as ex;
+        let today = conversation_log::date_format("%Y-%m-%d").unwrap_or_default();
+        let label: String = if label.trim().is_empty() { "Loki".into() } else { label.chars().take(60).collect() };
+        let props: Vec<ex::Proposal> = proposals.into_iter().filter_map(ex::sanitize).take(12).collect();
+        if props.is_empty() {
+            return Err("nothing valid to add".into());
+        }
+        let mut results = Vec::new();
+        let dated: Vec<&ex::Proposal> = props.iter().filter(|p| !p.date.is_empty()).collect();
+        if !dated.is_empty() {
+            let old = self.obsidian.read_file(ex::EVENTS_PATH).await.map_err(|e| e.to_string())?;
+            let mut text = old.clone();
+            for p in dated {
+                let marker = if p.kind == "action" { format!("**Due: {}**", p.title) } else { format!("**{}**", p.title) };
+                if text.contains(&marker) {
+                    results.push(format!("Already in Upcoming Events: {}", p.title));
+                    continue;
+                }
+                let day = conversation_log::date_format_for(&p.date, "%A").unwrap_or_default();
+                text = ex::insert_event(&text, &p.date, &day, &ex::event_lines(p, &label, &today));
+                results.push(format!("Added to Upcoming Events on {}: {}", p.date, p.title));
+            }
+            if text != old {
+                if !ex::preserves(&old, &text) {
+                    return Err("stopped: the edit would have changed existing lines in Upcoming Events. Nothing was written.".into());
+                }
+                self.obsidian.put_content(ex::EVENTS_PATH, &text).await.map_err(|e| e.to_string())?;
+            }
+        }
+        for p in props.iter().filter(|p| p.date.is_empty() && p.kind == "action") {
+            let base = ex::safe_filename(&p.title);
+            if base.is_empty() {
+                continue;
+            }
+            let mut name = base.clone();
+            let mut n = 2;
+            while self.obsidian.read_file(&format!("00 - Inbox/{name}.md")).await.is_ok() && n < 20 {
+                name = format!("{base} {n}");
+                n += 1;
+            }
+            self.obsidian.append_content(&format!("00 - Inbox/{name}.md"), &ex::inbox_note(p, &label, link, &today)).await.map_err(|e| e.to_string())?;
+            results.push(format!("Inbox note created: {name}"));
+        }
+        if results.iter().any(|r| r.starts_with("Added") || r.starts_with("Inbox")) {
+            ex::mark_seen(key);
+        }
+        Ok(results)
+    }
+
     /// First local (non-cloud) model, for work that must never reach a cloud one.
     pub fn local_llm(&self) -> Option<Arc<dyn LlmProvider>> {
         std::iter::once(&self.llm).chain(self.fallbacks.iter()).find(|p| !p.is_cloud()).cloned()

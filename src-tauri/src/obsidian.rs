@@ -78,6 +78,16 @@ impl ObsidianClient {
         Ok(())
     }
 
+    /// Replaces a file's whole content (creating it if needed).
+    pub async fn put_content(&self, path: &str, content: &str) -> anyhow::Result<()> {
+        let url = format!("{}/vault/{}", self.config.base_url(), encode_path(path.trim_start_matches('/')));
+        let resp = self.auth(self.http.put(&url)).header("Content-Type", "text/markdown").body(content.to_string()).send().await?;
+        if !resp.status().is_success() {
+            anyhow::bail!("put_content({path}) failed: {}", resp.status());
+        }
+        Ok(())
+    }
+
     /// Deletes a file outright. No confirmation here — the agent layer must gate this
     /// behind explicit user confirmation before ever calling it (Tier 2, per the vault's
     /// own AI Permission Model — mirror that policy in Loki, don't relax it).

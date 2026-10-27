@@ -17,6 +17,7 @@ pub mod engines;
 pub mod audit;
 pub mod event_log;
 pub mod events;
+pub mod extract;
 pub mod improve;
 pub mod lessons;
 pub mod troubleshoot;

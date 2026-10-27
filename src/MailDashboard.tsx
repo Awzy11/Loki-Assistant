@@ -1,4 +1,5 @@
 import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
+import ExtractPanel from "./ExtractPanel";
 import { navigate } from "./router";
 import { mailInbox, mailInboxAct, mailInboxDraft, mailInboxMessage, mailInboxScan, type InboxItem, type InboxMessage, type InboxPage } from "./transport";
 
@@ -386,6 +387,7 @@ export default function MailDashboard() {
                   <button type="button" className="loki-chipbtn" disabled={drafts[key(viewing)] === "busy"} onClick={() => void draft(viewing)}>{drafts[key(viewing)] === "busy" ? "Drafting…" : "✎ Draft reply"}</button>
                   <button type="button" className="loki-chipbtn" disabled={!!busy} onClick={() => void act([viewing], "trash").then(() => closeViewer())}>🗑 Trash</button>
                 </div>
+                <ExtractPanel key={key(viewing)} source={{ source: "mail", account: viewing.account, id: viewing.id }} />
                 {(() => {
                   const dr = drafts[key(viewing)];
                   return dr && dr !== "busy" ? (

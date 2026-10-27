@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { BarList, Kpis, Pills, type Opt } from "./dash";
+import ExtractPanel from "./ExtractPanel";
 import Globe, { type GlobeFocus, type GlobePoint } from "./Globe";
 import { newsGeoDay, newsGeoIndex, type GeoDay, type GeoEvent, type NeedsYou } from "./transport";
 
@@ -146,6 +147,7 @@ export default function NewsDashboard({ data, onAsk }: { data: NeedsYou | null; 
                     <a className="loki-chipbtn" href={safeUrl(pickedEv.url)} target="_blank" rel="noreferrer noopener">Source ↗</a>
                     <button type="button" className="loki-chipbtn" onClick={() => ask(pickedEv)}>Ask Loki about this</button>
                   </div>
+                  <ExtractPanel key={pickedEv.id} source={{ source: "text", label: `a news story (${pickedEv.source})`, text: `${pickedEv.title}\n${pickedEv.bluf}\n${pickedEv.place}\n${pickedEv.date}` }} />
                 </>
               ) : pickedLayer ? (
                 <>
