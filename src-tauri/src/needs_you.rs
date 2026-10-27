@@ -332,6 +332,12 @@ pub struct Row {
     pub link: Option<String>,
     /// "ok" | "fail" | "off" | "warn" — drawn as a coloured dot before the heading.
     pub status: Option<String>,
+    /// Pages that compare things (the two mailboxes) show one column per group.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub group: Option<String>,
+    /// A sub-heading inside a column rather than an item.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub heading: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -359,15 +365,15 @@ pub struct Series {
 }
 
 fn row(head: &str, text: &str, link: Option<String>) -> Row {
-    Row { head: head.to_string(), text: text.to_string(), link, status: None }
+    Row { head: head.to_string(), text: text.to_string(), link, status: None, group: None, heading: false }
 }
 
 fn row_l(head: &str, text: &str, link: Option<String>) -> Row {
-    Row { head: head.to_string(), text: text.to_string(), link, status: None }
+    Row { head: head.to_string(), text: text.to_string(), link, status: None, group: None, heading: false }
 }
 
 fn row_s(head: &str, text: &str, status: &str) -> Row {
-    Row { head: head.to_string(), text: text.to_string(), link: None, status: Some(status.to_string()) }
+    Row { head: head.to_string(), text: text.to_string(), link: None, status: Some(status.to_string()), group: None, heading: false }
 }
 
 fn briefing(kind: &str, title: &str, blurb: &str, pill: &str, link: Option<&str>, path: &str, rows: Vec<Row>) -> Briefing {
@@ -783,50 +789,90 @@ async fn tailscale_devices() -> Vec<(String, String)> {
 
 
 
-// ---------- mail ----------
+// ---------- mail review page ----------
 
-/// One-word triage from a local model: `reply`, `fyi` or `noise`.
-pub fn parse_triage(raw: &str) -> Option<&'static str> {
-    let w = raw.trim().to_lowercase();
-    let w = w.trim_matches(|c: char| !c.is_alphabetic());
-    ["reply", "fyi", "noise"].into_iter().find(|k| w.starts_with(k))
+/// The inbox-review results as a briefing page (rows come from `mail_review::rows`). Sensitive: only served to the owner's own UI.
+pub fn mail_review_briefing(r: &crate::mail_review::Review, now_ms: i64) -> Briefing {
+    let rows: Vec<Row> = crate::mail_review::rows(r, now_ms)
+        .into_iter()
+        .map(|x| {
+            let mut out = row_l(&x.head, &x.text, x.link);
+            if !x.status.is_empty() {
+                out.status = Some(x.status.to_string());
+            }
+            out.group = Some(x.group);
+            out.heading = x.heading;
+            out
+        })
+        .collect();
+    let blurb = match r.status.as_str() {
+        "running" => format!("{} ({}/{})", r.phase, r.done, r.total),
+        "done" => format!("{} mailbox{} reviewed", r.accounts.len(), if r.accounts.len() == 1 { "" } else { "es" }),
+        "error" => r.error.clone().unwrap_or_else(|| "the review failed".into()),
+        _ => "Not run yet".to_string(),
+    };
+    briefing("mailreview", "Inbox review", &blurb, &r.status, Some("https://mail.google.com/"), "mail review (local)", rows)
 }
 
-/// The Mail card from per-account unread counts and messages, with the local model's triage tags.
-/// The card face (title + blurb) carries counts only; sender and subject lines are on the page.
+// ---------- mail ----------
+
+/// The Mail page: one column per mailbox, each with a summary and the newest unread mail grouped as
+/// needs action / to review / FYI, as sorted by the local model. The card face has counts only.
 pub fn mail_briefing(data: &[(String, Option<u64>, Vec<crate::mail::MsgMeta>)], triage: &HashMap<String, String>, now_ms: i64) -> Option<Briefing> {
     if data.is_empty() {
         return None;
     }
-    let tag = |m: &crate::mail::MsgMeta| triage.get(&format!("{}:{}", m.account, m.id)).map(String::as_str);
+    let class_of = |m: &crate::mail::MsgMeta| -> Option<&str> {
+        let h = crate::mail_review::Reviewed { account: m.account.clone(), id: m.id.clone(), from: m.from.clone(), subject: m.subject.clone(), age_days: 0, bucket: 0, bulk: m.bulk, category: m.labels.iter().find_map(|l| l.strip_prefix("CATEGORY_")).map(|c| c.to_lowercase()).unwrap_or_default(), snippet: String::new(), class: String::new(), why: String::new() };
+        if crate::mail_review::heuristic(&h).is_some() {
+            return Some("junk");
+        }
+        triage.get(&format!("{}:{}", m.account, m.id)).map(String::as_str)
+    };
+    let age = |at_ms: i64| {
+        let s = ((now_ms - at_ms) / 1000).max(0);
+        if s < 5400 { format!("{} min", (s / 60).max(1)) } else if s < 172_800 { format!("{} h", (s + 1800) / 3600) } else { format!("{} d", (s + 43_200) / 86_400) }
+    };
     let mut rows = Vec::new();
-    let mut unread_total = 0;
-    let mut reply = 0;
+    let (mut unread_total, mut action_total) = (0u64, 0usize);
     for (email, count, msgs) in data {
         unread_total += count.unwrap_or(0);
-        rows.push(row(email, &format!("{} unread in the inbox", count.map(|c| c.to_string()).unwrap_or_else(|| "?".into())), Some("https://mail.google.com/".to_string()).filter(|_| false)));
-        let mut order: Vec<&crate::mail::MsgMeta> = msgs.iter().collect();
-        order.sort_by_key(|m| match tag(m) { Some("reply") => 0, Some("fyi") | None => 1, _ => 2 });
-        let noise = order.iter().filter(|m| tag(m) == Some("noise")).count();
-        for m in order.iter().filter(|m| tag(m) != Some("noise")).take(8) {
-            let t = tag(m);
-            if t == Some("reply") {
-                reply += 1;
-            }
-            let age = {
-                let s = ((now_ms - m.at_ms) / 1000).max(0);
-                if s < 5400 { format!("{} min", (s / 60).max(1)) } else if s < 172_800 { format!("{} h", (s + 1800) / 3600) } else { format!("{} d", (s + 43_200) / 86_400) }
-            };
-            let subject = if m.subject.is_empty() { "(no subject)" } else { m.subject.as_str() };
-            let mut r = row_l(&crate::mail::sender_name(&m.from), &format!("{subject} · {age} ago{}", if t == Some("reply") { " · needs a reply" } else { "" }), Some(format!("https://mail.google.com/mail/?authuser={}#all/{}", m.account, m.id)));
-            r.status = Some(if t == Some("reply") { "warn" } else { "" }.to_string()).filter(|s| !s.is_empty());
+        let mut newest: Vec<&crate::mail::MsgMeta> = msgs.iter().collect();
+        newest.sort_by_key(|m| std::cmp::Reverse(m.at_ms));
+        let by = |c: &str| newest.iter().copied().filter(|m| class_of(m) == Some(c)).collect::<Vec<_>>();
+        let (action, review, fyi) = (by("action"), by("review"), by("fyi"));
+        let hidden = newest.iter().filter(|m| matches!(class_of(m), Some("junk") | Some("receipt") | Some("stale"))).count();
+        let pending: Vec<_> = newest.iter().copied().filter(|m| class_of(m).is_none() || class_of(m) == Some("unsure")).collect();
+        action_total += action.len();
+        let put = |rows: &mut Vec<Row>, mut r: Row| {
+            r.group = Some(email.clone());
             rows.push(r);
-        }
-        if noise > 0 {
-            rows.push(row("Promotions and notices", &format!("{noise} hidden"), None));
-        }
+        };
+        let mut h = row("Summary", &format!("{} unread in the inbox · newest {} sorted: {} need action · {} to review · {} FYI · {} receipts and junk hidden{}", count.map(|c| c.to_string()).unwrap_or_else(|| "?".into()), newest.len(), action.len(), review.len(), fyi.len(), hidden, if pending.is_empty() { String::new() } else { format!(" · {} still being read", pending.len()) }), None);
+        h.status = None;
+        put(&mut rows, h);
+        let section = |rows: &mut Vec<Row>, title: &str, list: &[&crate::mail::MsgMeta], status: &str| {
+            if list.is_empty() {
+                return;
+            }
+            let mut head = row(&format!("{title} ({})", list.len()), "", None);
+            head.heading = true;
+            put(rows, head);
+            for m in list.iter().take(12) {
+                let subject = if m.subject.is_empty() { "(no subject)" } else { m.subject.as_str() };
+                let mut r = row_l(&crate::mail::sender_name(&m.from), &format!("{subject} · {} ago", age(m.at_ms)), Some(format!("https://mail.google.com/mail/?authuser={}#all/{}", m.account, m.id)));
+                if !status.is_empty() {
+                    r.status = Some(status.to_string());
+                }
+                put(rows, r);
+            }
+        };
+        section(&mut rows, "Needs action", &action, "warn");
+        section(&mut rows, "To review", &review, "ok");
+        section(&mut rows, "FYI", &fyi, "");
+        section(&mut rows, "Still being read", &pending, "");
     }
-    let blurb = if reply > 0 { format!("{unread_total} unread · {reply} need a reply") } else { format!("{unread_total} unread") };
+    let blurb = if action_total > 0 { format!("{unread_total} unread · {action_total} need action") } else { format!("{unread_total} unread") };
     Some(briefing("mail", "Mail", &blurb, &format!("{} account{}", data.len(), if data.len() == 1 { "" } else { "s" }), Some("https://mail.google.com/"), "gmail", rows))
 }
 
@@ -1829,21 +1875,24 @@ mod tests {
     }
 
     #[test]
-    fn builds_the_mail_card_from_local_triage() {
-        let mk = |id: &str, from: &str, subj: &str| crate::mail::MsgMeta { account: "a@x".into(), id: id.into(), from: from.into(), subject: subj.into(), at_ms: 1_000_000, snippet: String::new(), unread: true };
-        let data = vec![("a@x".to_string(), Some(7u64), vec![mk("1", "Lee <s@x>", "Q3 numbers"), mk("2", "Promo <p@x>", "50% off"), mk("3", "Bank <b@x>", "Statement ready")])];
-        let tri: HashMap<String, String> = [("a@x:1", "reply"), ("a@x:2", "noise"), ("a@x:3", "fyi")].iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
+    fn builds_the_mail_page_with_a_column_per_mailbox() {
+        let mk = |acct: &str, id: &str, from: &str, subj: &str| crate::mail::MsgMeta { account: acct.into(), id: id.into(), from: from.into(), subject: subj.into(), at_ms: 1_000_000, snippet: String::new(), unread: true, labels: vec![], bulk: false };
+        let promo = { let mut m = mk("a@x", "2", "Promo <p@x>", "50% off"); m.bulk = true; m.labels = vec!["CATEGORY_PROMOTIONS".into()]; m };
+        let data = vec![
+            ("a@x".to_string(), Some(7u64), vec![mk("a@x", "1", "Lee <s@x>", "Q3 numbers"), promo, mk("a@x", "3", "Bank <b@x>", "Statement ready"), mk("a@x", "4", "Doc <d@x>", "Please review the draft")]),
+            ("b@x".to_string(), Some(3u64), vec![mk("b@x", "9", "Pat <p@y>", "Dinner Friday?")]),
+        ];
+        let tri: HashMap<String, String> = [("a@x:1", "action"), ("a@x:3", "fyi"), ("a@x:4", "review")].iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
         let b = mail_briefing(&data, &tri, 1_000_000 + 3 * 3600 * 1000).unwrap();
-        assert_eq!(b.blurb, "7 unread · 1 need a reply", "card face has counts only");
-        assert_eq!(b.rows[0].head, "a@x");
-        assert_eq!(b.rows[1].head, "Lee");
-        assert!(b.rows[1].text.contains("needs a reply") && b.rows[1].status.as_deref() == Some("warn"));
-        assert_eq!(b.rows[2].head, "Bank");
-        assert_eq!(b.rows.last().unwrap().text, "1 hidden");
-        assert!(!b.rows.iter().any(|r| r.head == "Promo"));
-        assert_eq!(parse_triage("Reply."), Some("reply"));
-        assert_eq!(parse_triage(" FYI \n"), Some("fyi"));
-        assert_eq!(parse_triage("I think it's noise"), None);
+        assert_eq!(b.blurb, "10 unread · 1 need action", "card face has counts only");
+        let col = |g: &str| b.rows.iter().filter(|r| r.group.as_deref() == Some(g)).collect::<Vec<_>>();
+        assert_eq!(col("a@x").len() + col("b@x").len(), b.rows.len(), "every row belongs to a mailbox column");
+        let a = col("a@x");
+        assert!(a[0].head == "Summary" && a[0].text.contains("1 need action") && a[0].text.contains("1 to review") && a[0].text.contains("1 FYI") && a[0].text.contains("1 receipts and junk hidden"), "{}", a[0].text);
+        assert!(a.iter().any(|r| r.heading && r.head == "Needs action (1)"));
+        assert!(a.iter().any(|r| r.head == "Lee" && r.status.as_deref() == Some("warn")));
+        assert!(!a.iter().any(|r| r.head == "Promo"), "junk stays hidden");
+        assert!(col("b@x").iter().any(|r| r.head == "Pat"), "unsorted mail is listed under 'still being read'");
     }
 
     #[test]

@@ -43,6 +43,7 @@ import NeedsYouPage from "./NeedsYou";
 import HomePage from "./HomePage";
 import NeedsPage from "./NeedsPage";
 import BriefingPage from "./BriefingPage";
+import MailReviewPage from "./MailReviewPage";
 import DayPage from "./DayPage";
 import ChatLanding from "./ChatLanding";
 import Toast, { type ToastData } from "./Toast";
@@ -744,6 +745,7 @@ function App() {
       {route.name === "needs" && <NeedsPage data={needs.data} error={needs.error} refresh={needs.refresh} onAsk={askLoki} />}
       {route.name === "needslist" && <NeedsYouPage onAsk={askLoki} />}
       {route.name === "brief" && <BriefingPage slug={route.slug} data={needs.data} onAsk={askLoki} />}
+      {route.name === "mailreview" && <MailReviewPage onAsk={askLoki} />}
       {route.name === "reports" && <Reports />}
       {route.name === "lessons" && <Lessons />}
       {route.name === "settings" && <Settings />}

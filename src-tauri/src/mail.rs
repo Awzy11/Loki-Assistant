@@ -121,6 +121,10 @@ pub struct MsgMeta {
     pub at_ms: i64,
     pub snippet: String,
     pub unread: bool,
+    /// Gmail labels (INBOX, UNREAD, CATEGORY_PROMOTIONS, …).
+    pub labels: Vec<String>,
+    /// Mass-mail signals in the headers: List-Unsubscribe, List-Id or a bulk Precedence.
+    pub bulk: bool,
 }
 
 /// One message's metadata from a `format=metadata` response.
@@ -134,6 +138,8 @@ pub fn parse_meta(account: &str, m: &Value) -> Option<MsgMeta> {
         at_ms: m["internalDate"].as_str().and_then(|s| s.parse().ok()).unwrap_or(0),
         snippet: html_unescape(m["snippet"].as_str().unwrap_or("")),
         unread: m["labelIds"].as_array().map(|l| l.iter().any(|x| x == "UNREAD")).unwrap_or(false),
+        labels: m["labelIds"].as_array().map(|l| l.iter().filter_map(|x| x.as_str().map(String::from)).collect()).unwrap_or_default(),
+        bulk: !header("List-Unsubscribe").is_empty() || !header("List-Id").is_empty() || matches!(header("Precedence").to_lowercase().as_str(), "bulk" | "list" | "junk"),
     })
 }
 
@@ -224,12 +230,52 @@ pub async fn list(cfg: &MailConfig, acct: &Account, query: &str, limit: usize) -
     let mut out = Vec::new();
     for m in ids["messages"].as_array().cloned().unwrap_or_default() {
         let Some(id) = m["id"].as_str() else { continue };
-        let q = [("format", "metadata".to_string()), ("metadataHeaders", "From".to_string()), ("metadataHeaders", "Subject".to_string())];
+        let q = [("format", "metadata".to_string()), ("metadataHeaders", "From".to_string()), ("metadataHeaders", "Subject".to_string()), ("metadataHeaders", "List-Unsubscribe".to_string()), ("metadataHeaders", "List-Id".to_string()), ("metadataHeaders", "Precedence".to_string())];
         if let Ok(full) = api_get(&token, &format!("messages/{id}"), &q).await {
             out.extend(parse_meta(&acct.email, &full));
         }
     }
     Ok(out)
+}
+
+/// Gmail's estimate of how many messages match a search (one cheap call).
+pub async fn count_matching(cfg: &MailConfig, acct: &Account, query: &str) -> Option<u64> {
+    let token = access_token(cfg, acct).await.ok()?;
+    api_get(&token, "messages", &[("q", query.to_string()), ("maxResults", "1".to_string())]).await.ok()?["resultSizeEstimate"].as_u64()
+}
+
+/// Up to `n` messages matching a search (newest first), metadata only, fetched a few at a time.
+pub async fn sample(cfg: &MailConfig, acct: &Account, query: &str, n: usize) -> Vec<MsgMeta> {
+    use futures_util::StreamExt;
+    let Ok(token) = access_token(cfg, acct).await else { return Vec::new() };
+    let mut ids: Vec<String> = Vec::new();
+    let mut page: Option<String> = None;
+    while ids.len() < n {
+        let mut q = vec![("q", query.to_string()), ("maxResults", (n - ids.len()).min(500).to_string())];
+        if let Some(p) = &page {
+            q.push(("pageToken", p.clone()));
+        }
+        let Ok(v) = api_get(&token, "messages", &q).await else { break };
+        ids.extend(v["messages"].as_array().into_iter().flatten().filter_map(|m| m["id"].as_str().map(String::from)));
+        page = v["nextPageToken"].as_str().map(String::from);
+        if page.is_none() {
+            break;
+        }
+    }
+    ids.truncate(n);
+    let hdrs = [("format", "metadata".to_string()), ("metadataHeaders", "From".to_string()), ("metadataHeaders", "Subject".to_string()), ("metadataHeaders", "List-Unsubscribe".to_string()), ("metadataHeaders", "List-Id".to_string()), ("metadataHeaders", "Precedence".to_string())];
+    let email = acct.email.clone();
+    futures_util::stream::iter(ids)
+        .map(|id| {
+            let token = token.clone();
+            let hdrs = hdrs.clone();
+            let email = email.clone();
+            async move { api_get(&token, &format!("messages/{id}"), &hdrs).await.ok().and_then(|m| parse_meta(&email, &m)) }
+        })
+        .buffer_unordered(6)
+        .filter_map(|x| async move { x })
+        .collect()
+        .await
 }
 
 /// Unread messages in the inbox (Gmail's own count).
@@ -298,7 +344,8 @@ pub async fn dashboard_data() -> Option<Vec<(String, Option<u64>, Vec<MsgMeta>)>
     let mut out = Vec::new();
     for acct in &cfg.accounts {
         let count = unread_count(&cfg, acct).await;
-        let msgs = list(&cfg, acct, "in:inbox is:unread category:primary", 8).await.unwrap_or_default();
+        let mut msgs = sample(&cfg, acct, "in:inbox is:unread", 40).await;
+        msgs.sort_by_key(|m| std::cmp::Reverse(m.at_ms));
         out.push((acct.email.clone(), count, msgs));
     }
     *data_cache().lock().unwrap() = Some((Instant::now(), out.clone()));
@@ -328,7 +375,7 @@ mod tests {
 
     #[test]
     fn describes_a_message_for_the_model() {
-        let m = MsgMeta { account: "a@x".into(), id: "1".into(), from: "Bo <bo@x>".into(), subject: "Lunch?".into(), at_ms: 1_000_000, snippet: "Are you free".into(), unread: true };
+        let m = MsgMeta { account: "a@x".into(), id: "1".into(), from: "Bo <bo@x>".into(), subject: "Lunch?".into(), at_ms: 1_000_000, snippet: "Are you free".into(), unread: true, labels: vec![], bulk: false };
         assert_eq!(describe(&m, 1_000_000 + 2 * 3600 * 1000), "[1] a@x | from Bo | Lunch? | 2 h ago | unread | Are you free");
     }
 }

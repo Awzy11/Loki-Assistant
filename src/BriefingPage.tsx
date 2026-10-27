@@ -32,6 +32,32 @@ function Sparkline({ points }: { points: (number | null)[] }) {
   );
 }
 
+function RowView({ r }: { r: Briefing["rows"][number] }) {
+  if (r.heading) return <div className="loki-brief-subhead">{r.head}</div>;
+  return (
+    <div className="loki-home-row">
+      <b>{r.status && <span className={`loki-dot loki-dot-${r.status}`} aria-hidden="true" />}{r.link ? <a {...linkProps(r.link)}>{r.head} ↗</a> : r.head}</b>
+      {r.text && <span>{r.text}</span>}
+    </div>
+  );
+}
+
+/** Rows in one list, or side by side (one column per group) when rows carry a group, e.g. one per mailbox. */
+function RowList({ rows }: { rows: Briefing["rows"] }) {
+  const groups = Array.from(new Set(rows.map((r) => r.group).filter((g): g is string => !!g)));
+  if (groups.length === 0) return <div className="loki-brief-rows">{rows.map((r, i) => <RowView r={r} key={i} />)}</div>;
+  return (
+    <div className="loki-brief-cols">
+      {groups.map((g) => (
+        <section className="loki-brief-col" key={g}>
+          <h3>{g}</h3>
+          <div className="loki-brief-rows">{rows.filter((r) => r.group === g).map((r, i) => <RowView r={r} key={i} />)}</div>
+        </section>
+      ))}
+    </div>
+  );
+}
+
 function Body({ b }: { b: Briefing }) {
   return (
     <>
@@ -51,14 +77,7 @@ function Body({ b }: { b: Briefing }) {
           })}
         </div>
       )}
-      <div className="loki-brief-rows">
-        {b.rows.map((r, i) => (
-          <div className="loki-home-row" key={i}>
-            <b>{r.status && <span className={`loki-dot loki-dot-${r.status}`} aria-hidden="true" />}{r.link ? <a {...linkProps(r.link)}>{r.head} ↗</a> : r.head}</b>
-            {r.text && <span>{r.text}</span>}
-          </div>
-        ))}
-      </div>
+      <RowList rows={b.rows} />
     </>
   );
 }
@@ -98,8 +117,9 @@ export function BriefingView({ b, onAsk, nav }: { b: Briefing; onAsk: (prompt: s
         <Body b={b} />
         <div className="loki-brief-actions">
           {b.link && <a className="loki-chipbtn" {...linkProps(b.link)}>Open {b.link.replace(/^https?:\/\//, "").replace(/\/$/, "")} ↗</a>}
+          {b.kind === "mail" && <button type="button" className="loki-chipbtn" onClick={() => navigate("/mail/review")}>Inbox review →</button>}
           {b.note && <a className="loki-chipbtn" {...linkProps(b.note)}>Open the note ↗</a>}
-          {b.kind !== "finance" && b.kind !== "mail" && <button type="button" className="loki-chipbtn" onClick={() => onAsk(ask)}>Ask Loki about this</button>}
+          {b.kind !== "finance" && b.kind !== "mail" && b.kind !== "mailreview" && <button type="button" className="loki-chipbtn" onClick={() => onAsk(ask)}>Ask Loki about this</button>}
           <span className="loki-ny-source">{b.source_path}</span>
         </div>
       </div>

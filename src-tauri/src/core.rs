@@ -133,6 +133,7 @@ pub struct Core {
     titling: Arc<std::sync::Mutex<std::collections::HashSet<String>>>,
     mail_triage: Arc<std::sync::Mutex<std::collections::HashMap<String, String>>>,
     mail_triaging: Arc<std::sync::atomic::AtomicBool>,
+    mail_review: crate::mail_review::Shared,
     claude: ClaudeClient,
     /// `[remote] hosts` from config, for the session host-grant route.
     remote_hosts: Vec<String>,
@@ -346,6 +347,7 @@ impl Core {
             titling: Arc::new(std::sync::Mutex::new(std::collections::HashSet::new())),
             mail_triage: Arc::new(std::sync::Mutex::new(std::collections::HashMap::new())),
             mail_triaging: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            mail_review: Arc::new(std::sync::Mutex::new(crate::mail_review::load())),
             claude,
             remote_hosts,
             tools,
@@ -1545,11 +1547,53 @@ impl Core {
         ny::zotero_briefing(&ny::parse_zotero_recent(&ny::unwrap_result(&text)), ny::now_unix())
     }
 
+    /// Starts the local-only inbox review in the background (local-model reads a sample of each mailbox's unread mail).
+    pub fn start_mail_review(&self) -> Result<(), String> {
+        if crate::mail::load_config().is_none() {
+            return Err("mail isn't set up".into());
+        }
+        if self.mail_review.lock().unwrap().status == "running" {
+            return Err("a review is already running".into());
+        }
+        let provider = std::iter::once(&self.llm).chain(self.fallbacks.iter()).find(|p| !p.is_cloud()).cloned().ok_or("the review needs a local model, and none is configured")?;
+        let shared = self.mail_review.clone();
+        {
+            let mut r = shared.lock().unwrap();
+            r.status = "running".into();
+            r.phase = "Starting".into();
+            r.done = 0;
+            r.total = 0;
+            r.error = None;
+        }
+        tokio::spawn(crate::mail_review::run(provider, shared));
+        Ok(())
+    }
+
+    /// Progress and per-class estimates only — no senders or subjects.
+    pub fn mail_review_status(&self) -> serde_json::Value {
+        crate::mail_review::status_json(&self.mail_review.lock().unwrap())
+    }
+
+    /// The full review as a page (senders and subjects: for the owner's own screens only).
+    pub fn mail_review_page(&self) -> crate::needs_you::Briefing {
+        crate::needs_you::mail_review_briefing(&self.mail_review.lock().unwrap(), crate::needs_you::now_unix() * 1000)
+    }
+
+    /// The drafted cleanup plan for every reviewed mailbox, as text.
+    pub fn mail_plan(&self) -> String {
+        let r = self.mail_review.lock().unwrap();
+        let date = crate::conversation_log::date_format("%Y-%m-%d").unwrap_or_default();
+        if r.accounts.is_empty() || r.status != "done" {
+            return "No finished review yet. Run the inbox review first.".to_string();
+        }
+        r.accounts.iter().map(|a| crate::mail_review::plan_text(a, &date)).collect::<Vec<_>>().join("\n\n---\n\n")
+    }
+
     /// The Mail card: unread counts and the newest unread primary messages from every authorized account, each
     /// tagged by the LOCAL model (reply / fyi / noise) in the background. Email text never leaves this machine.
     async fn mail_briefing(&self) -> Option<crate::needs_you::Briefing> {
         let data = crate::mail::dashboard_data().await?;
-        // tag anything not yet tagged, in the background, with a local model only
+        // sort anything not yet sorted, in the background, with a local model only (batches of 18, JSON out)
         let todo: Vec<crate::mail::MsgMeta> = {
             let cache = self.mail_triage.lock().unwrap();
             data.iter().flat_map(|(_, _, ms)| ms.iter()).filter(|m| !cache.contains_key(&format!("{}:{}", m.account, m.id))).cloned().collect()
@@ -1560,25 +1604,25 @@ impl Core {
                     let cache = self.mail_triage.clone();
                     let busy = self.mail_triaging.clone();
                     tokio::spawn(async move {
-                        for m in todo.iter().take(12) {
-                            let msgs = vec![
-                                Message::system(
-                                    "You triage the owner's email. Reply with exactly ONE word: reply (it needs his reply or a decision from him), \
-                                     fyi (worth knowing, nothing to do) or noise (promotion, newsletter, receipt or automated notice).",
-                                ),
-                                Message::user(format!("From: {}\nSubject: {}\nPreview: {}", m.from, m.subject, m.snippet)),
-                            ];
-                            match tokio::time::timeout(std::time::Duration::from_secs(40), provider.chat_low_effort(&msgs)).await {
-                                Ok(Ok(r)) => {
-                                    if let Some(t) = crate::needs_you::parse_triage(&r.content) {
-                                        let mut c = cache.lock().unwrap();
-                                        if c.len() > 600 {
-                                            c.clear();
-                                        }
-                                        c.insert(format!("{}:{}", m.account, m.id), t.to_string());
-                                    }
-                                }
-                                _ => break,
+                        let now_ms = crate::needs_you::now_unix() * 1000;
+                        let today = conversation_log::date_format("%Y-%m-%d").unwrap_or_default();
+                        let reviewed: Vec<crate::mail_review::Reviewed> = todo
+                            .iter()
+                            .map(|m| crate::mail_review::Reviewed { account: m.account.clone(), id: m.id.clone(), from: m.from.clone(), subject: m.subject.clone(), age_days: ((now_ms - m.at_ms) / 86_400_000).max(0), bucket: 0, bulk: m.bulk, category: m.labels.iter().find_map(|l| l.strip_prefix("CATEGORY_")).map(|c| c.to_lowercase()).unwrap_or_default(), snippet: m.snippet.clone(), class: String::new(), why: String::new() })
+                            .collect();
+                        let to_ask: Vec<&crate::mail_review::Reviewed> = reviewed.iter().filter(|r| crate::mail_review::heuristic(r).is_none()).collect();
+                        for chunk in to_ask.chunks(18) {
+                            let (system, user) = crate::mail_review::build_prompt(chunk, &today);
+                            let msgs = vec![Message::system(system), Message::user(user)];
+                            let Ok(Ok(reply)) = tokio::time::timeout(std::time::Duration::from_secs(150), provider.chat_low_effort(&msgs)).await else { break };
+                            let got = crate::mail_review::parse_classes(&reply.content);
+                            let mut c = cache.lock().unwrap();
+                            if c.len() > 800 {
+                                c.clear();
+                            }
+                            for (j, r) in chunk.iter().enumerate() {
+                                let class = got.iter().find(|(n, ..)| *n == j + 1).map(|(_, c, _)| c.clone()).unwrap_or_else(|| "unsure".into());
+                                c.insert(format!("{}:{}", r.account, r.id), class);
                             }
                         }
                         busy.store(false, std::sync::atomic::Ordering::SeqCst);

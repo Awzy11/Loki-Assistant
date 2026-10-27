@@ -851,11 +851,11 @@ export type NeedsItem = {
   link?: string | null;
   blurb?: string | null;
 };
-export type BriefingRow = { head: string; text: string; link: string | null; status?: "ok" | "fail" | "off" | "warn" | null };
+export type BriefingRow = { head: string; text: string; link: string | null; status?: "ok" | "fail" | "off" | "warn" | null; group?: string | null; heading?: boolean };
 export type BriefingSeries = { name: string; unit: string; points: (number | null)[] };
 export type Briefing = {
   id: string;
-  kind: "shape" | "week" | "weather" | "countdowns" | "backlog" | "rhythm" | "finance" | "news" | "signals" | "leads" | "mail" | "workflows" | "zotero" | "saved" | "network" | "loki" | "day";
+  kind: "shape" | "week" | "weather" | "countdowns" | "backlog" | "rhythm" | "finance" | "news" | "signals" | "leads" | "mail" | "mailreview" | "workflows" | "zotero" | "saved" | "network" | "loki" | "day";
   series: BriefingSeries[];
   title: string;
   blurb: string;
@@ -897,3 +897,16 @@ export async function getDay(date: string): Promise<Briefing> {
   if (!res.ok) throw new Error(await res.text());
   return res.json();
 }
+
+export type MailReviewStatus = { status: string; phase: string; done: number; total: number; error: string; accounts: { email: string; unread_total: number; sampled: number }[] };
+
+async function authed(path: string, init: RequestInit = {}): Promise<Response> {
+  const token = getStoredApiToken();
+  const res = await fetch(path, { ...init, headers: { ...(init.headers ?? {}), Authorization: `Bearer ${token}` } });
+  if (!res.ok) throw new Error(await res.text());
+  return res;
+}
+export const mailReviewStatus = async (): Promise<MailReviewStatus> => (await authed("/api/v1/mail/review/status")).json();
+export const mailReviewStart = async (): Promise<void> => void (await authed("/api/v1/mail/review/start", { method: "POST" }));
+export const mailReviewPage = async (): Promise<Briefing> => (await authed("/api/v1/mail/review")).json();
+export const mailPlanText = async (): Promise<string> => (await authed("/api/v1/mail/plan")).text();

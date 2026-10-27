@@ -466,6 +466,8 @@ async fn main() {
                 }
             }
             "commands" => print_json(Ctx::new(false)?.get("/api/v1/commands")).await,
+            "mail-review-start" => print_json(Ctx::new(false)?.post("/api/v1/mail/review/start")).await,
+            "mail-review-status" => print_json(Ctx::new(false)?.get("/api/v1/mail/review/status")).await,
             "mail-status" => print_json(Ctx::new(false)?.get("/api/v1/mail/status")).await,
             "needs" => print_json(Ctx::new(false)?.get("/api/v1/needs-you")).await,
             "needs-decide" if args.len() >= 4 => {

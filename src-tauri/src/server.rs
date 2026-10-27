@@ -308,6 +308,10 @@ pub fn router(core: Arc<Core>, static_dir: Option<PathBuf>) -> Router {
         .route("/api/v1/needs-you/decision", post(v1_needs_you_decision))
         .route("/api/v1/day", get(v1_day))
         .route("/api/v1/mail/status", get(v1_mail_status))
+        .route("/api/v1/mail/review/start", post(v1_mail_review_start))
+        .route("/api/v1/mail/review/status", get(v1_mail_review_status))
+        .route("/api/v1/mail/review", get(v1_mail_review))
+        .route("/api/v1/mail/plan", get(v1_mail_plan))
         .route("/api/v1/context", get(v1_context))
         .route("/api/v1/context/settings", post(v1_context_settings))
         .route("/api/v1/troubleshoot", post(v1_troubleshoot).layer(axum::extract::DefaultBodyLimit::max(40 * 1024 * 1024)))
@@ -690,6 +694,26 @@ async fn v1_audit_settings(Json(req): Json<AuditSettingsRequest>) -> Result<Stat
 /// `GET /api/v1/needs-you` — the ranked "Needs you" list (see `needs_you.rs`).
 async fn v1_needs_you(State(core): State<Arc<Core>>) -> Json<serde_json::Value> {
     Json(core.needs_you().await)
+}
+
+/// `POST /api/v1/mail/review/start` — begin the local-only inbox review (the local model reads a sample of unread mail).
+async fn v1_mail_review_start(State(core): State<Arc<Core>>) -> Result<StatusCode, (StatusCode, String)> {
+    core.start_mail_review().map(|_| StatusCode::ACCEPTED).map_err(|e| (StatusCode::CONFLICT, e))
+}
+
+/// `GET /api/v1/mail/review/status` — progress and estimated counts per class. Counts only.
+async fn v1_mail_review_status(State(core): State<Arc<Core>>) -> Json<serde_json::Value> {
+    Json(core.mail_review_status())
+}
+
+/// `GET /api/v1/mail/review` — the review as a page (contains senders and subjects: the owner's screens only).
+async fn v1_mail_review(State(core): State<Arc<Core>>) -> Json<crate::needs_you::Briefing> {
+    Json(core.mail_review_page())
+}
+
+/// `GET /api/v1/mail/plan` — the drafted cleanup plan as plain text.
+async fn v1_mail_plan(State(core): State<Arc<Core>>) -> String {
+    core.mail_plan()
 }
 
 /// `GET /api/v1/mail/status` — which mail accounts are authorized and their unread counts. Counts only: no sender,
