@@ -10,6 +10,11 @@ const PALETTES: Record<string, Palette> = {
   task: { bg: ["#0c2225", "#143b3a"], deep: "#12373a", mid: "#2a6f69", light: "#5fa596", accent: "#e8875a", warm: "#f0b27a", cream: "#f6d9b8" },
   event: { bg: ["#170f22", "#2c1740"], deep: "#2a1740", mid: "#5b3084", light: "#b0517a", accent: "#f08a5d", warm: "#f6b87a", cream: "#fbe0b8" },
   sprint: { bg: ["#0a1a2c", "#12304c"], deep: "#12304c", mid: "#2a6290", light: "#5fa3b8", accent: "#e7b56d", warm: "#efcf8e", cream: "#f7e8c4" },
+  shape: { bg: ["#0b2229", "#103a44"], deep: "#0f3b47", mid: "#2b7d86", light: "#6fb8b4", accent: "#f2a65a", warm: "#f6c987", cream: "#fbe7c4" },
+  week: { bg: ["#121a33", "#1f2d57"], deep: "#1d2c5a", mid: "#4256a8", light: "#7f8fd6", accent: "#f08fa0", warm: "#f5b9a8", cream: "#fbe1d6" },
+  news: { bg: ["#15181d", "#26303b"], deep: "#252f3b", mid: "#4d6478", light: "#8aa3b5", accent: "#e2a24a", warm: "#efc784", cream: "#f6e4c0" },
+  signals: { bg: ["#220f14", "#3b1a22"], deep: "#3a1a21", mid: "#8a3a3f", light: "#c9695a", accent: "#f0a35c", warm: "#f5c58a", cream: "#fbe3c4" },
+  leads: { bg: ["#1c1309", "#34240f"], deep: "#33240f", mid: "#8a5a22", light: "#c9944a", accent: "#4fb39a", warm: "#f0cd7a", cream: "#f8ecc4" },
   loki: { bg: ["#0b1f16", "#13402b"], deep: "#12402b", mid: "#2b7a4b", light: "#5fb27a", accent: "#e3b94f", warm: "#efcf6a", cream: "#f7ecb8" },
 };
 

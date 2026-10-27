@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { artUrl } from "./art";
 import { ActionPanel, KIND_LABELS } from "./NeedsYou";
-import { getNeedsYou, type NeedsYou } from "./transport";
+import { getNeedsYou, type Briefing, type NeedsItem, type NeedsYou } from "./transport";
 
 export type DockView = "chat" | "needs" | "needslist" | "reports" | "lessons" | "settings";
 
@@ -20,6 +20,27 @@ function Icon({ name }: { name: keyof typeof ICONS }) {
       <path d={ICONS[name]} />
     </svg>
   );
+}
+
+type Card =
+  | { type: "item"; id: string; kind: string; title: string; blurb: string; pill: string; item: NeedsItem }
+  | { type: "brief"; id: string; kind: string; title: string; blurb: string; pill: string; brief: Briefing };
+
+const BRIEF_LABEL: Record<string, string> = { shape: "Briefing · Today", week: "Briefing · Week", news: "Briefing · News", signals: "Briefing · Signals", leads: "Briefing · Leads" };
+
+function buildCards(data: NeedsYou | null): Card[] {
+  if (!data) return [];
+  const items: Card[] = data.items.map((it) => ({
+    type: "item",
+    id: it.id,
+    kind: it.kind,
+    title: it.title,
+    blurb: it.blurb ?? it.why,
+    pill: `${KIND_LABELS[it.kind] ?? it.kind}${it.when ? ` · ${it.when}` : ""}`,
+    item: it,
+  }));
+  const briefs: Card[] = (data.briefings ?? []).map((b) => ({ type: "brief", id: b.id, kind: b.kind, title: b.title, blurb: b.blurb, pill: `${BRIEF_LABEL[b.kind] ?? "Briefing"} · ${b.pill}`, brief: b }));
+  return [...items, ...briefs];
 }
 
 function weekDays(date: string): { label: string; day: number; today: boolean }[] {
@@ -75,7 +96,7 @@ export default function NeedsHome({
         setData(d);
         setError(null);
         onCount?.(d.items.length);
-        setIdx((i) => Math.min(i, Math.max(0, d.items.length - 1)));
+        setIdx((i) => Math.min(i, Math.max(0, d.items.length + (d.briefings?.length ?? 0) - 1)));
         // the local model writes the "why now" lines in the background: look again shortly
         if (d.blurbs_pending && pollsLeft.current > 0) {
           pollsLeft.current -= 1;
@@ -94,7 +115,8 @@ export default function NeedsHome({
     return () => window.clearInterval(t);
   }, [refresh]);
 
-  const items = data?.items ?? [];
+  const cards = buildCards(data);
+  const items = cards;
   const go = useCallback((delta: number) => setIdx((i) => Math.max(0, Math.min(items.length - 1, i + delta))), [items.length]);
 
   useEffect(() => {
@@ -110,7 +132,7 @@ export default function NeedsHome({
   }, [go, items.length]);
 
   const days = data ? weekDays(data.date) : [];
-  const current = items[idx];
+  const current = cards[idx];
   const time = now.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
   const dateLabel = now.toLocaleDateString([], { weekday: "long", month: "long", day: "numeric" });
 
@@ -138,7 +160,7 @@ export default function NeedsHome({
         ))}
         <button type="button" className="loki-home-needs" onClick={() => onNavigate("needs")} title="Refresh">
           <b>Needs you</b>
-          <small>{items.length} item{items.length === 1 ? "" : "s"}</small>
+          <small>{data?.items.length ?? 0} item{data?.items.length === 1 ? "" : "s"}</small>
         </button>
       </div>
 
@@ -182,9 +204,9 @@ export default function NeedsHome({
               aria-label={it.title}
             >
               <div className="loki-home-shade" />
-              <span className="loki-home-pill">{KIND_LABELS[it.kind] ?? it.kind}{it.when ? ` · ${it.when}` : ""}</span>
+              <span className="loki-home-pill">{it.pill}</span>
               <div className="loki-home-copy">
-                <small>{it.blurb ?? it.why}</small>
+                <small>{it.blurb}</small>
                 <h2>{it.title}</h2>
               </div>
               {o === 0 && <span className="loki-home-open">Open →</span>}
@@ -235,22 +257,41 @@ export default function NeedsHome({
           <div className="loki-home-sheet" onClick={(e) => e.stopPropagation()} role="dialog" aria-label={current.title}>
             <div className="loki-home-sheet-art" style={{ backgroundImage: artUrl(current.id, current.kind) }}>
               <div className="loki-home-shade" />
-              <span className="loki-home-pill">{KIND_LABELS[current.kind] ?? current.kind}{current.when ? ` · ${current.when}` : ""}</span>
+              <span className="loki-home-pill">{current.pill}</span>
               <h2>{current.title}</h2>
               <button type="button" className="loki-home-close" onClick={() => setOpen(false)} aria-label="Close">✕</button>
             </div>
-            <ActionPanel
-              item={current}
-              onDone={() => {
-                setOpen(false);
-                pollsLeft.current = 2;
-                refresh();
-              }}
-              onAsk={(p) => {
-                setOpen(false);
-                onAsk(p);
-              }}
-            />
+            {current.type === "item" ? (
+              <ActionPanel
+                item={current.item}
+                onDone={() => {
+                  setOpen(false);
+                  pollsLeft.current = 2;
+                  refresh();
+                }}
+                onAsk={(p) => {
+                  setOpen(false);
+                  onAsk(p);
+                }}
+              />
+            ) : (
+              <div className="loki-ny-panel">
+                {current.brief.rows.map((r, i) => (
+                  <div className="loki-home-row" key={i}>
+                    <b>{r.link ? <a href={r.link} target="_blank" rel="noreferrer">{r.head} ↗</a> : r.head}</b>
+                    {r.text && <span>{r.text}</span>}
+                  </div>
+                ))}
+                {current.brief.link && (
+                  <p className="loki-ny-source">
+                    <a href={current.brief.link} target="_blank" rel="noreferrer">Open {current.brief.link.replace(/^https?:\/\//, "").replace(/\/$/, "")} ↗</a>
+                    {" · "}
+                    {current.brief.source_path}
+                  </p>
+                )}
+                {!current.brief.link && <p className="loki-ny-source">{current.brief.source_path}</p>}
+              </div>
+            )}
           </div>
         </div>
       )}

@@ -264,6 +264,205 @@ pub fn adjust(items: &mut [Item], decisions: &[Decision], today: &str) {
     }
 }
 
+// ---------- briefings: passive cards (today's shape, the week, news, signals, leads) ----------
+
+#[derive(Debug, Clone, Serialize)]
+pub struct Row {
+    pub head: String,
+    pub text: String,
+    pub link: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct Briefing {
+    pub id: String,
+    pub kind: String,
+    pub title: String,
+    pub blurb: String,
+    pub pill: String,
+    pub link: Option<String>,
+    pub source_path: String,
+    pub rows: Vec<Row>,
+}
+
+fn row(head: &str, text: &str, link: Option<String>) -> Row {
+    Row { head: head.to_string(), text: text.to_string(), link }
+}
+
+fn briefing(kind: &str, title: &str, blurb: &str, pill: &str, link: Option<&str>, path: &str, rows: Vec<Row>) -> Briefing {
+    Briefing { id: fnv(&format!("brief|{kind}|{path}")), kind: kind.into(), title: title.into(), blurb: blurb.into(), pill: pill.into(), link: link.map(String::from), source_path: path.into(), rows }
+}
+
+/// First sentence (up to ~`max` characters) of a paragraph, markdown removed.
+pub fn first_sentence(text: &str, max: usize) -> String {
+    let t = clean_md(text);
+    let cut = t.find(". ").map(|i| i + 1).unwrap_or(t.len());
+    let s: String = t.chars().take(cut.min(max)).collect();
+    if s.chars().count() < t.chars().count() && cut > max { format!("{}…", s.trim_end()) } else { s }
+}
+
+/// Today's Focus Windows as a timeline, with the current block marked.
+pub fn shape_briefing(day: &str, now_min: u32, path: &str) -> Option<Briefing> {
+    let w = focus_windows(day);
+    if w.is_empty() {
+        return None;
+    }
+    let cur = w.iter().position(|(a, b, ..)| now_min >= *a && now_min < *b);
+    let nxt = w.iter().position(|(a, ..)| *a > now_min);
+    let blurb = match (cur, nxt) {
+        (Some(i), _) => format!("Now: {}", w[i].3),
+        (None, Some(i)) => format!("Next at {}: {}", fmt_min(w[i].0), w[i].3),
+        _ => "Today's blocks are done".to_string(),
+    };
+    let rows = w
+        .iter()
+        .enumerate()
+        .map(|(i, (a, b, t, who))| row(&format!("{}–{}{}", fmt_min(*a), fmt_min(*b), if Some(i) == cur { "  ◀ now" } else { "" }), &format!("{t}: {who}"), None))
+        .collect();
+    Some(briefing("shape", "Today's shape", &blurb, &format!("{} blocks", w.len()), None, path, rows))
+}
+
+/// The week note's goal, top 3, capacity and Active items.
+pub fn week_briefing(week: &str, today: &str, iso_week: &str, path: &str) -> Option<Briefing> {
+    if week.trim().is_empty() {
+        return None;
+    }
+    let cell = |label: &str| -> String {
+        week.lines().find(|l| l.starts_with('|') && l.contains(label)).and_then(|l| l.split('|').nth(2)).map(|c| clean_md(c)).unwrap_or_default()
+    };
+    let (avail, committed, buffer) = (cell("Available"), cell("Committed"), cell("Buffer"));
+    let active_line = week.lines().find(|l| l.contains("Active:") && l.contains("Done:")).map(clean_md).unwrap_or_default();
+    let active = Regex::new(r"Active:\s*(\d+/\d+)").unwrap().captures(&active_line).map(|c| c[1].to_string()).unwrap_or_default();
+    let left = frontmatter(week).get("dates").and_then(|d| d.split('/').nth(1).map(|e| e.trim().to_string())).and_then(|end| days_between(today, &end));
+    let mut bits: Vec<String> = Vec::new();
+    if !active.is_empty() {
+        bits.push(format!("{active} active"));
+    }
+    if !buffer.is_empty() {
+        bits.push(format!("buffer {buffer}"));
+    }
+    if let Some(d) = left {
+        bits.push(format!("{} day{} left", d + 1, if d == 0 { "" } else { "s" }));
+    }
+    let mut rows = Vec::new();
+    let goal = section(week, "## Sprint Goal");
+    if let Some(g) = goal.lines().map(clean_md).find(|l| !l.is_empty()) {
+        rows.push(row("Goal", &first_sentence(&g, 200), None));
+    }
+    for l in goal.lines().filter(|l| l.trim_start().chars().next().is_some_and(|c| c.is_ascii_digit()) && l.contains(". ")) {
+        if let Some((n, t)) = l.trim_start().split_once(". ") {
+            rows.push(row(&format!("Priority {n}"), &first_sentence(t, 160), None));
+        }
+    }
+    if !avail.is_empty() {
+        rows.push(row("Capacity", &format!("{avail} available · {committed} committed · {buffer} buffer"), None));
+    }
+    for (i, a) in active_items(week).iter().enumerate() {
+        rows.push(row(&format!("Active {}", i + 1), &first_sentence(a, 140), None));
+    }
+    Some(briefing("week", &format!("Week {}", iso_week.split('-').nth(1).unwrap_or(iso_week)), &bits.join(" · "), "This week", None, path, rows))
+}
+
+/// The news digest's per-category summaries (BLUF), one row each.
+pub fn news_briefing(text: &str, date: &str, path: &str) -> Option<Briefing> {
+    let bluf = section(text, "## BLUF");
+    let head = Regex::new(r"^\*\*([^*:]+):\*\*\s*(.+)$").unwrap();
+    let rows: Vec<Row> = bluf.split("\n\n").filter_map(|p| head.captures(p.trim()).map(|c| row(c[1].trim(), &first_sentence(&c[2], 230), None))).collect();
+    if rows.is_empty() {
+        return None;
+    }
+    let blurb = rows[0].text.clone();
+    let n = rows.len();
+    Some(briefing("news", "News digest", &blurb, &format!("{n} categories · {date}"), Some("https://news.lan/"), path, rows))
+}
+
+/// The digest's "Signals" (data-backed watch items), one row each with its source link.
+pub fn signals_briefing(text: &str, path: &str) -> Option<Briefing> {
+    let sig = section(text, "## Signals");
+    let src = Regex::new(r"^[^·]+·\s*\d{4}-\d{2}-\d{2}\s*·\s*(https?://\S+)").unwrap();
+    let mut rows = Vec::new();
+    for block in sig.split("\n### ").skip(1) {
+        let mut lines = block.lines();
+        let title = clean_md(lines.next().unwrap_or(""));
+        let rest: Vec<&str> = lines.collect();
+        let link = rest.iter().find_map(|l| src.captures(l).map(|c| c[1].to_string()));
+        let body = rest.iter().filter(|l| !src.is_match(l)).copied().collect::<Vec<_>>().join(" ");
+        if !title.is_empty() {
+            rows.push(row(&title, &first_sentence(&body, 220), link));
+        }
+    }
+    if rows.is_empty() {
+        return None;
+    }
+    let blurb = rows[0].head.clone();
+    let n = rows.len();
+    Some(briefing("signals", "Signals to watch", &blurb, &format!("{n} signals"), None, path, rows))
+}
+
+/// Today's lead scan: the ranked hire-me posts, plus the pipeline counts when the dashboard answered.
+pub fn leads_briefing(text: &str, path: &str, stats: Option<&Value>) -> Option<Briefing> {
+    let counts = Regex::new(r"Hire-me:\s*(\d+)\s*·\s*Fix-it:\s*(\d+)").unwrap().captures(text);
+    let (hire, fix) = counts.map(|c| (c[1].to_string(), c[2].to_string())).unwrap_or(("0".into(), "0".into()));
+    let url = Regex::new(r"(https?://\S+)").unwrap();
+    let mut rows = Vec::new();
+    for block in section(text, "## Hire-me (ranked)").split("\n### ").skip(1) {
+        let mut lines = block.lines();
+        let title = clean_md(lines.next().unwrap_or(""));
+        let title = title.split_once(". ").map(|(_, t)| t.to_string()).unwrap_or(title);
+        let meta = lines.next().unwrap_or("");
+        let link = url.captures(meta).map(|c| c[1].to_string());
+        let detail = meta.split(" · ").skip(1).collect::<Vec<_>>().join(" · ");
+        rows.push(row(&title, &clean_md(&detail), link));
+    }
+    if let Some(st) = stats {
+        let by = &st["by_status"];
+        let g = |k: &str| by[k].as_u64().unwrap_or(0);
+        rows.push(row("Pipeline", &format!("{} interested · {} replied · {} new", g("interested"), g("replied"), g("new")), Some("https://leads.lan/".into())));
+    }
+    if rows.is_empty() && hire == "0" {
+        return None;
+    }
+    let blurb = rows.first().filter(|r| r.head != "Pipeline").map(|r| r.head.clone()).unwrap_or_else(|| format!("{fix} fix-it posts today"));
+    Some(briefing("leads", &format!("Leads — {hire} hire-me, {fix} fix-it"), &blurb, "Today's scan", Some("https://leads.lan/"), path, rows))
+}
+
+/// Newest `YYYY-MM-DD<suffix>.md` file in a vault folder.
+async fn latest_dated(obs: &ObsidianClient, folder: &str, suffix: &str) -> Option<String> {
+    let re = Regex::new(&format!(r"^(\d{{4}}-\d{{2}}-\d{{2}}){}\.md$", regex::escape(suffix))).ok()?;
+    let mut names: Vec<String> = obs.list_files(Some(folder)).await.ok()?.into_iter().filter(|f| re.is_match(f)).collect();
+    names.sort();
+    names.pop().map(|n| format!("{folder}/{n}"))
+}
+
+fn leads_url() -> String {
+    std::env::var("LOKI_LEADS_URL").unwrap_or_else(|_| "http://100.64.0.12:8030".to_string())
+}
+
+async fn leads_stats() -> Option<Value> {
+    let c = reqwest::Client::builder().timeout(std::time::Duration::from_secs(4)).build().ok()?;
+    c.get(format!("{}/api/stats", leads_url())).send().await.ok()?.json().await.ok()
+}
+
+/// All briefing cards that have data today, in display order.
+pub async fn build_briefings(obs: &ObsidianClient, now: &Clock, day: &str, week: &str, day_path: &str, week_path: &str) -> Vec<Briefing> {
+    let mut out = Vec::new();
+    out.extend(shape_briefing(day, now.minutes, day_path));
+    out.extend(week_briefing(week, &now.date, &now.iso_week, week_path));
+    if let Some(path) = latest_dated(obs, "10 - Daily/News", "").await {
+        if let Ok(text) = obs.read_file(&path).await {
+            let date = path.rsplit('/').next().unwrap_or("").trim_end_matches(".md").to_string();
+            out.extend(news_briefing(&text, &date, &path));
+            out.extend(signals_briefing(&text, &path));
+        }
+    }
+    if let Some(path) = latest_dated(obs, "30 - Backlog/Tech/Scout Leads", " Leads").await {
+        if let Ok(text) = obs.read_file(&path).await {
+            out.extend(leads_briefing(&text, &path, leads_stats().await.as_ref()));
+        }
+    }
+    out
+}
+
 // ---------- ranking ----------
 
 /// How many items to show and the lowest score worth showing, from Starting state.
@@ -478,12 +677,16 @@ pub async fn build(obs: &ObsidianClient) -> Value {
     let next = windows.iter().find(|(a, ..)| *a > now.minutes);
     let block = |w: Option<&(u32, u32, String, String)>| w.map(|(a, b, t, who)| json!({ "start": fmt_min(*a), "end": fmt_min(*b), "type": t, "what": who }));
 
+    // Passive cards are hidden on a Depleted day, to keep only what matters.
+    let briefings = if mode == "low" { Vec::new() } else { build_briefings(obs, &now, &day, &week, &day_path, &week_path).await };
+
     json!({
         "date": now.date,
         "weekday": now.weekday,
         "state": { "starting_state": starting, "mode": mode,
                    "note": match mode { "low" => "Starting state Depleted — only what matters most today.", "gentle" => "Starting state Partial — a shorter list today.", _ => "" } },
         "items": ranked,
+        "briefings": briefings,
         "hidden_by_capacity": hidden_by_capacity,
         "snoozed": snoozed,
         "focus": { "current": block(current), "next": block(next) },
@@ -565,6 +768,43 @@ mod tests {
         let (low, _, mode) = rank(items, "Depleted");
         assert_eq!(mode, "low");
         assert_eq!(low.iter().map(|i| i.score).collect::<Vec<_>>(), vec![90, 75]);
+    }
+
+    const WEEK: &str = "---\nweek: 2026-W44\ndates: 2026-10-26 / 2026-11-01\n---\n\n# Week\n\n## Sprint Goal\n**Keep a good rhythm coming out of Exercise A, and take care of myself.** A cold is coming on.\n\n**Top 3 priorities (per the owner):**\n1. Keep a good rhythm.\n2. Take care of myself.\n\n---\n## Capacity\n\n| | Hours |\n|---|---|\n| Available (effective) | 10h |\n| Committed (Active + Queue) | 5.5h |\n| Buffer | **4.5h (45%)** |\n\n---\n> **Active: 4/5** | **Done: 0**\n\n**Active this sprint:** *(set)*\n1. research project 6100A/B timeline, ~4h\n2. [[Fix Broken Voicemail]], 30m\n\n### Standing\n";
+
+    #[test]
+    fn builds_the_week_and_shape_cards() {
+        let b = week_briefing(WEEK, "2026-10-27", "2026-W44", "20 - Weeks/2026-W44.md").unwrap();
+        assert_eq!(b.title, "Week W44");
+        assert_eq!(b.blurb, "4/5 active · buffer 4.5h (45%) · 6 days left");
+        assert!(b.rows.iter().any(|r| r.head == "Goal" && r.text.starts_with("Keep a good rhythm")), "{:?}", b.rows);
+        assert!(b.rows.iter().any(|r| r.head == "Capacity" && r.text.contains("10h available")));
+        assert_eq!(b.rows.iter().filter(|r| r.head.starts_with("Active ")).count(), 2);
+        let s = shape_briefing(DAY, 600, "p").unwrap();
+        assert_eq!(s.blurb, "Now: School lecture");
+        assert!(s.rows[0].head.ends_with("now"));
+        assert_eq!(shape_briefing(DAY, 1200, "p").unwrap().blurb, "Today's blocks are done");
+    }
+
+    #[test]
+    fn builds_news_signals_and_leads_cards() {
+        let news = "# News Digest\n\n## BLUF\n\n**Technology:** Tesla stretched its geofence. Elsewhere VW won a permit.\n\n**Defense Tech:** AUSA 2026 set the tone, with industry arguing over scale. More here.\n\n---\n\n## Signals\n\n### Oil and rates moved sharply\nWTI rose 13%. The yield fell.\nFRED · 2026-10-23 · https://fred.stlouisfed.org/series/DCOILWTICO\n\n### Red cyclone\nGDACS lists a Red cyclone.\nGDACS · 2026-10-26 · https://www.gdacs.org/x\n\n## Technology\n";
+        let n = news_briefing(news, "2026-10-26", "p").unwrap();
+        assert_eq!(n.rows.len(), 2);
+        assert_eq!(n.rows[0].text, "Tesla stretched its geofence.");
+        assert_eq!(n.pill, "2 categories · 2026-10-26");
+        let sg = signals_briefing(news, "p").unwrap();
+        assert_eq!(sg.rows.len(), 2);
+        assert_eq!(sg.rows[0].link.as_deref(), Some("https://fred.stlouisfed.org/series/DCOILWTICO"));
+        assert_eq!(sg.rows[0].text, "WTI rose 13%.");
+        let leads = "---\ntags: [leads]\n---\n\n*Scanned 134 entries. Hire-me: 3 · Fix-it: 7 · Skipped: 84.*\n\n## Hire-me (ranked)\n### 1. AI agent for WhatsApp — n8n Community\nhttps://community.n8n.io/t/x/1 · Effort: L · Budget: unstated\nText.\n\n### 2. Developers for chatbots\nhttps://community.n8n.io/t/x/2 · Effort: ongoing · Budget: unstated\n\n## Fix-it\n";
+        let stats = json!({"by_status": {"interested": 5, "replied": 1, "new": 316}});
+        let l = leads_briefing(leads, "p", Some(&stats)).unwrap();
+        assert_eq!(l.title, "Leads — 3 hire-me, 7 fix-it");
+        assert_eq!(l.blurb, "AI agent for WhatsApp — n8n Community");
+        assert_eq!(l.rows.len(), 3);
+        assert_eq!(l.rows[0].link.as_deref(), Some("https://community.n8n.io/t/x/1"));
+        assert_eq!(l.rows[2].text, "5 interested · 1 replied · 316 new");
     }
 
     #[test]

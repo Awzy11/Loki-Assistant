@@ -850,11 +850,23 @@ export type NeedsItem = {
   next_action: string | null;
   blurb?: string | null;
 };
+export type BriefingRow = { head: string; text: string; link: string | null };
+export type Briefing = {
+  id: string;
+  kind: "shape" | "week" | "news" | "signals" | "leads";
+  title: string;
+  blurb: string;
+  pill: string;
+  link: string | null;
+  source_path: string;
+  rows: BriefingRow[];
+};
 export type NeedsYou = {
   date: string;
   weekday: string;
   state: { starting_state: string; mode: string; note: string };
   items: NeedsItem[];
+  briefings?: Briefing[];
   hidden_by_capacity: number;
   snoozed: number;
   blurbs_pending?: boolean;
