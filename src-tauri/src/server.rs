@@ -679,7 +679,10 @@ struct LessonUpdate {
     text: Option<String>,
 }
 
-async fn v1_lessons_update(Json(req): Json<LessonUpdate>) -> Result<StatusCode, (StatusCode, String)> {
+async fn v1_lessons_update(State(core): State<Arc<Core>>, Json(req): Json<LessonUpdate>) -> Result<StatusCode, (StatusCode, String)> {
+    if req.action == "approve" {
+        core.apply_routine_edit(&req.id).await.map_err(|e| (StatusCode::BAD_REQUEST, e))?;
+    }
     crate::lessons::update(&req.id, &req.action, req.text.as_deref()).map(|_| StatusCode::OK).map_err(|e| (StatusCode::BAD_REQUEST, e))
 }
 

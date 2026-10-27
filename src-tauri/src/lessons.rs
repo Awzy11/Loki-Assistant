@@ -18,6 +18,40 @@ pub struct Lesson {
     /// Audit that suggested it (session id + turn index), if any.
     #[serde(default)]
     pub source: Option<String>,
+    /// "lesson" (default) | "tool_hint" | "routine_edit". Only the first two reach the model's prompt.
+    #[serde(default = "default_kind")]
+    pub kind: String,
+    /// tool_hint: the tool it is about.
+    #[serde(default)]
+    pub tool: Option<String>,
+    /// routine_edit: vault file to edit, and the text appended to it on approval (shown as a diff).
+    #[serde(default)]
+    pub target: Option<String>,
+    #[serde(default)]
+    pub append: Option<String>,
+    /// tool_hint: failures of that tool in the 7 days before it was proposed.
+    #[serde(default)]
+    pub baseline: Option<usize>,
+    #[serde(default)]
+    pub approved_at: Option<u64>,
+    /// Filled in a week after approval: what changed.
+    #[serde(default)]
+    pub effect: Option<String>,
+}
+
+fn default_kind() -> String {
+    "lesson".into()
+}
+
+/// A proposal not yet stored.
+#[derive(Debug, Clone, Default)]
+pub struct Proposal {
+    pub text: String,
+    pub kind: String,
+    pub tool: Option<String>,
+    pub target: Option<String>,
+    pub append: Option<String>,
+    pub baseline: Option<usize>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -90,11 +124,17 @@ pub fn set_auto(mode: &str) -> Result<(), String> {
 
 /// Adds suggested lessons as pending, skipping near-duplicates of existing ones.
 pub fn add_pending(texts: &[String], source: &str) -> usize {
+    let props: Vec<Proposal> = texts.iter().map(|t| Proposal { text: t.clone(), kind: "lesson".into(), ..Default::default() }).collect();
+    add_proposals(&props, source)
+}
+
+/// Adds proposals (any kind) as pending, skipping duplicates.
+pub fn add_proposals(props: &[Proposal], source: &str) -> usize {
     let _g = LOCK.lock().unwrap();
     let mut s = load();
     let mut added = 0;
-    for t in texts {
-        let t = t.trim();
+    for p in props {
+        let t = p.text.trim();
         if t.is_empty() || t.len() > 400 {
             continue;
         }
@@ -108,6 +148,13 @@ pub fn add_pending(texts: &[String], source: &str) -> usize {
             status: "pending".into(),
             created: now(),
             source: Some(source.to_string()),
+            kind: if p.kind.is_empty() { "lesson".into() } else { p.kind.clone() },
+            tool: p.tool.clone(),
+            target: p.target.clone(),
+            append: p.append.clone(),
+            baseline: p.baseline,
+            approved_at: None,
+            effect: None,
         });
         added += 1;
     }
@@ -117,13 +164,29 @@ pub fn add_pending(texts: &[String], source: &str) -> usize {
     added
 }
 
+pub fn get(id: &str) -> Option<Lesson> {
+    list().into_iter().find(|l| l.id == id)
+}
+
+pub fn set_effect(id: &str, effect: &str) {
+    let _g = LOCK.lock().unwrap();
+    let mut s = load();
+    if let Some(l) = s.lessons.iter_mut().find(|l| l.id == id) {
+        l.effect = Some(effect.to_string());
+        save(&s);
+    }
+}
+
 /// `action`: approve | reject | delete | edit (with `text`).
 pub fn update(id: &str, action: &str, text: Option<&str>) -> Result<(), String> {
     let _g = LOCK.lock().unwrap();
     let mut s = load();
     let Some(pos) = s.lessons.iter().position(|l| l.id == id) else { return Err("no such lesson".into()) };
     match action {
-        "approve" => s.lessons[pos].status = "approved".into(),
+        "approve" => {
+            s.lessons[pos].status = "approved".into();
+            s.lessons[pos].approved_at = Some(now());
+        }
         "reject" => s.lessons[pos].status = "rejected".into(),
         "delete" => {
             s.lessons.remove(pos);
@@ -141,7 +204,7 @@ pub fn update(id: &str, action: &str, text: Option<&str>) -> Result<(), String> 
 /// The block appended to the local model's system prompt: approved lessons, newest first,
 /// capped so it can't crowd out the context window.
 pub fn prompt_block() -> String {
-    let approved: Vec<Lesson> = list().into_iter().filter(|l| l.status == "approved").collect();
+    let approved: Vec<Lesson> = list().into_iter().filter(|l| l.status == "approved" && l.kind != "routine_edit").collect();
     if approved.is_empty() {
         return String::new();
     }
@@ -159,7 +222,7 @@ pub fn prompt_block() -> String {
 
 /// Short restatement placed just before the latest user message.
 pub fn reminder_block() -> String {
-    let approved: Vec<Lesson> = list().into_iter().filter(|l| l.status == "approved").collect();
+    let approved: Vec<Lesson> = list().into_iter().filter(|l| l.status == "approved" && l.kind != "routine_edit").collect();
     if approved.is_empty() {
         return String::new();
     }

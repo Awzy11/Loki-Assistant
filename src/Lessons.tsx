@@ -54,7 +54,14 @@ export default function Lessons() {
         <p className="loki-lessons-hint">{hint}</p>
         {items.map((l) => (
           <div key={l.id} className="loki-lesson">
-            <div className="loki-lesson-text">{l.text}</div>
+            <div className="loki-lesson-text">
+              {l.kind && l.kind !== "lesson" && <span className="loki-lesson-kind">{l.kind === "tool_hint" ? `Tool hint · ${l.tool ?? ""}` : "Routine edit"}</span>}
+              {l.text}
+            </div>
+            {l.kind === "routine_edit" && l.target && (
+              <pre className="loki-plan loki-diff"><b>{l.target}</b>{"\n"}{(l.append ?? "").split("\n").filter((x) => x.trim()).map((x) => `+ ${x}`).join("\n")}</pre>
+            )}
+            {l.effect && <div className="loki-lessons-hint">Effect: {l.effect}</div>}
             <div className="loki-lesson-actions">
               {status !== "approved" && <button onClick={() => act(l.id, "approve")}>Approve</button>}
               {status === "pending" && <button onClick={() => act(l.id, "reject")}>Reject</button>}
@@ -70,7 +77,7 @@ export default function Lessons() {
 
   return (
     <div className="loki-lessons">
-      <h2>Lessons</h2>
+      <h2>Proposals</h2>
       <p className="loki-lessons-hint">
         When Claude audits a local-model answer it can suggest a short rule. Approved lessons are added to the local model's
         instructions on every turn; nothing is used until you approve it.
@@ -91,8 +98,8 @@ export default function Lessons() {
         </select>
       </label>
       <div className="loki-lessons-find">
-        <button disabled={finding} onClick={() => void findLessons()}>{finding ? "Reading the last 7 days…" : "Find lessons from recent failures"}</button>
-        <span className="loki-lessons-hint"> Counts failed tool calls and step-limit hits; the local model drafts a few lessons that wait here for approval.</span>
+        <button disabled={finding} onClick={() => void findLessons()}>{finding ? "Reading the last 7 days…" : "Find proposals from failures and findings"}</button>
+        <span className="loki-lessons-hint"> Counts failed tool calls and step-limit hits, reads the findings files\u2019 rules, and drafts proposals that wait here. Approving a routine edit appends the line to that routine file in the vault.</span>
         {evidence && <pre className="loki-plan">{evidence}</pre>}
       </div>
       {error && <div className="loki-error">{error}</div>}

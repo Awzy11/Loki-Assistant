@@ -30,7 +30,19 @@ export type Audit = {
   auto?: boolean;
   at: number;
 };
-export type Lesson = { id: string; text: string; status: "pending" | "approved" | "rejected"; created: number; source?: string | null };
+export type Lesson = {
+  id: string;
+  text: string;
+  status: "pending" | "approved" | "rejected";
+  created: number;
+  source?: string | null;
+  kind?: "lesson" | "tool_hint" | "routine_edit";
+  tool?: string | null;
+  target?: string | null;
+  append?: string | null;
+  baseline?: number | null;
+  effect?: string | null;
+};
 
 export type ToolBlock = {
   kind: "tool";

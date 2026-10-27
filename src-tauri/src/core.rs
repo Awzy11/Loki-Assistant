@@ -1291,7 +1291,7 @@ impl Core {
         let events = crate::event_log::turn_events(session_id, ordinal);
         let process = crate::event_log::render(&events);
         let process = if process.chars().count() > 12000 { process.chars().take(12000).collect::<String>() + "\n… [truncated]" } else { process };
-        let lessons: String = crate::lessons::list().iter().filter(|l| l.status == "approved").map(|l| format!("- {}", l.text)).collect::<Vec<_>>().join("\n");
+        let lessons: String = crate::lessons::list().iter().filter(|l| l.status == "approved" && l.kind != "routine_edit").map(|l| format!("- {}", l.text)).collect::<Vec<_>>().join("\n");
         let prompt = crate::audit::build_prompt(
             conversation_log::strip_preamble(&question),
             &answer,
@@ -1584,27 +1584,92 @@ impl Core {
         crate::needs_you::mail_review_briefing(&self.mail_review.lock().unwrap(), crate::needs_you::now_unix() * 1000)
     }
 
-    /// Self-improvement step 1: summarize recent failures and have the local model draft pending lessons.
-    /// Returns the evidence digest plus how many lessons were queued.
+    /// Self-improvement loop. Gathers evidence (failed tool calls, step-limit hits, the findings files'
+    /// "Rule for next time" lines), queues *pending* proposals for the owner's approval, and checks what
+    /// approved tool hints did a week on. Nothing is applied here.
     pub async fn improve_run(&self) -> String {
         const DAYS: u64 = 7;
         let d = crate::improve::digest(DAYS);
-        let evidence = crate::improve::render(&d, DAYS);
-        if d.failures.is_empty() && d.step_limit_hits == 0 {
-            return format!("{evidence}\nNothing to learn from yet.");
+        let mut out = crate::improve::render(&d, DAYS);
+
+        // Effect tracking: approved tool hints a week old get a before/after failure count.
+        let now = crate::needs_you::now_unix().max(0) as u64;
+        for l in crate::lessons::list() {
+            if l.status == "approved" && l.effect.is_none() && l.approved_at.is_some_and(|t| now.saturating_sub(t) >= DAYS * 86_400) {
+                if let (Some(tool), Some(before)) = (&l.tool, l.baseline) {
+                    let after = d.by_tool.get(tool).copied().unwrap_or(0);
+                    let verdict = if after < before { "improved" } else { "no improvement" };
+                    crate::lessons::set_effect(&l.id, &format!("{verdict}: {before} → {after} failures of {tool} in 7 days"));
+                }
+            }
         }
-        let Some(provider) = std::iter::once(&self.llm).chain(self.fallbacks.iter()).find(|p| !p.is_cloud()).cloned() else {
-            return format!("{evidence}\nNo local model is available to draft lessons.");
-        };
-        let (system, user) = crate::improve::prompt(&d, DAYS);
-        let msgs = vec![Message::system(system), Message::user(user)];
-        let reply = match tokio::time::timeout(std::time::Duration::from_secs(150), provider.chat_low_effort(&msgs)).await {
-            Ok(Ok(r)) => r.content,
-            _ => return format!("{evidence}\nThe local model didn't answer in time; try again."),
-        };
-        let lessons = crate::improve::parse_lessons(&reply);
-        let added = crate::lessons::add_pending(&lessons, &format!("improve:{}", crate::conversation_log::date_format("%Y-%m-%d").unwrap_or_default()));
-        format!("{evidence}\nQueued {added} pending lesson(s) on the Lessons tab for your approval.")
+
+        let mut queued = 0;
+        // 1. Findings rules → routine edits (deterministic; no model needed).
+        let mut files = Vec::new();
+        if let Ok(names) = self.obsidian.list_files(Some("AI Infrastructure/findings")).await {
+            for n in names.iter().filter(|n| n.ends_with("-findings.md")) {
+                let path = format!("AI Infrastructure/findings/{}", n.trim_start_matches('/'));
+                if let Ok(text) = self.obsidian.read_file(&path).await {
+                    files.push((n.trim_end_matches("-findings.md").to_string(), text));
+                }
+            }
+        }
+        let date = crate::conversation_log::date_format("%Y-%m-%d").unwrap_or_default();
+        let mut props = Vec::new();
+        for (wf, rule) in crate::improve::findings_rules(&files) {
+            let target = format!("AI Infrastructure/{wf}.md");
+            let Ok(current) = self.obsidian.read_file(&target).await else { continue };
+            if crate::improve::already_present(&current, &rule) {
+                continue;
+            }
+            props.push(crate::lessons::Proposal {
+                text: format!("Add to {wf}.md: {rule}"),
+                kind: "routine_edit".into(),
+                target: Some(target),
+                append: Some(format!("\n- Learned rule ({date}): {rule}\n")),
+                ..Default::default()
+            });
+        }
+        queued += crate::lessons::add_proposals(&props, &format!("findings:{date}"));
+
+        // 2. Failure digest → lessons / tool hints, drafted by the local model.
+        if !d.failures.is_empty() || d.step_limit_hits > 0 {
+            match std::iter::once(&self.llm).chain(self.fallbacks.iter()).find(|p| !p.is_cloud()).cloned() {
+                None => out.push_str("\nNo local model is available to draft lessons."),
+                Some(provider) => {
+                    let (system, user) = crate::improve::prompt(&d, DAYS);
+                    let msgs = vec![Message::system(system), Message::user(user)];
+                    match tokio::time::timeout(std::time::Duration::from_secs(150), provider.chat_low_effort(&msgs)).await {
+                        Ok(Ok(r)) => {
+                            let props: Vec<_> = crate::improve::parse_lessons(&r.content).into_iter().map(|t| crate::improve::as_proposal(t, &d)).collect();
+                            queued += crate::lessons::add_proposals(&props, &format!("improve:{date}"));
+                        }
+                        _ => out.push_str("\nThe local model didn't answer in time; findings rules were still checked."),
+                    }
+                }
+            }
+        } else {
+            out.push_str("\nNo failures to learn from.");
+        }
+        format!("{out}\nQueued {queued} pending proposal(s) on the Improve tab for your approval.")
+    }
+
+    /// Approving a routine edit writes it to the vault. Returns an error (leaving it pending) if it can't.
+    pub async fn apply_routine_edit(&self, id: &str) -> Result<(), String> {
+        let l = crate::lessons::get(id).ok_or("no such proposal")?;
+        if l.kind != "routine_edit" {
+            return Ok(());
+        }
+        let (Some(target), Some(append)) = (l.target, l.append) else { return Err("proposal has no target".into()) };
+        if !target.starts_with("AI Infrastructure/") || !target.ends_with(".md") {
+            return Err("routine edits may only touch AI Infrastructure/*.md".into());
+        }
+        let current = self.obsidian.read_file(&target).await.map_err(|e| e.to_string())?;
+        if current.contains(append.trim()) {
+            return Ok(());
+        }
+        self.obsidian.append_content(&target, &append).await.map_err(|e| e.to_string())
     }
 
     /// The drafted cleanup plan for every reviewed mailbox, as text.

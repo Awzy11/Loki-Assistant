@@ -11,13 +11,15 @@ fn private_tool(name: &str) -> bool {
     name.starts_with("mail_") || name.contains("finance") || name.contains("firefly") || name.contains("ledger")
 }
 
-#[derive(Debug, Default, PartialEq)]
+#[derive(Debug, Default)]
 pub struct Digest {
     pub sessions: usize,
     pub calls: usize,
     /// (tool, error head, count), most frequent first.
     pub failures: Vec<(String, String, usize)>,
     pub step_limit_hits: usize,
+    /// Failures per tool over the whole window (not truncated).
+    pub by_tool: HashMap<String, usize>,
 }
 
 /// First line of an error, with numbers/ids squashed so near-identical errors group together.
@@ -79,6 +81,9 @@ pub fn digest(days: u64) -> Digest {
             tally(&events, since, &mut d, &mut counts);
         }
     }
+    for ((t, _), n) in &counts {
+        *d.by_tool.entry(t.clone()).or_default() += n;
+    }
     let mut f: Vec<(String, String, usize)> = counts.into_iter().map(|((t, e), n)| (t, e, n)).collect();
     f.sort_by(|a, b| b.2.cmp(&a.2).then(a.0.cmp(&b.0)));
     f.truncate(12);
@@ -109,6 +114,38 @@ pub fn parse_lessons(reply: &str) -> Vec<String> {
     serde_json::from_str::<Vec<String>>(&reply[a..=b]).unwrap_or_default().into_iter().map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).take(3).collect()
 }
 
+/// "Rule for next time" lines from findings files, as (workflow, rule). Only the latest 5 rules per file.
+pub fn findings_rules(files: &[(String, String)]) -> Vec<(String, String)> {
+    let mut out = Vec::new();
+    for (wf, text) in files {
+        let rules: Vec<String> = text
+            .lines()
+            .filter_map(|l| l.split_once("**Rule for next time:**").map(|(_, r)| r.trim().to_string()))
+            .filter(|r| r.len() > 10 && r.len() < 360)
+            .collect();
+        let skip = rules.len().saturating_sub(5);
+        out.extend(rules.into_iter().skip(skip).map(|r| (wf.clone(), r)));
+    }
+    out
+}
+
+/// True when the routine file already carries (most of) this rule.
+pub fn already_present(file: &str, rule: &str) -> bool {
+    let key = rule.chars().take(50).collect::<String>().to_lowercase();
+    let key = key.trim_end_matches(|c: char| !c.is_alphanumeric());
+    file.to_lowercase().contains(key)
+}
+
+/// A drafted lesson becomes a tool hint when it names one of the tools that failed.
+pub fn as_proposal(text: String, d: &Digest) -> crate::lessons::Proposal {
+    let lower = text.to_lowercase();
+    let tool = d.by_tool.keys().filter(|t| t.as_str() != "?").filter(|t| lower.contains(&t.to_lowercase()) || lower.contains(&t.rsplit("__").next().unwrap_or("").to_lowercase())).max_by_key(|t| d.by_tool[*t]).cloned();
+    match tool {
+        Some(t) => crate::lessons::Proposal { baseline: d.by_tool.get(&t).copied(), tool: Some(t), kind: "tool_hint".into(), text, ..Default::default() },
+        None => crate::lessons::Proposal { kind: "lesson".into(), text, ..Default::default() },
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -133,6 +170,18 @@ mod tests {
         assert_eq!(d.step_limit_hits, 1);
         assert_eq!(c.len(), 1);
         assert_eq!(c[&("patch_content".to_string(), "Error #: bad target #".to_string())], 2);
+    }
+
+    #[test]
+    fn extracts_rules_and_matches_tools() {
+        let f = vec![("bod".to_string(), "- **Rule for next time:** Use put_content for whole-note edits.\n- **Worked:** x".to_string())];
+        assert_eq!(findings_rules(&f), vec![("bod".to_string(), "Use put_content for whole-note edits.".to_string())]);
+        assert!(already_present("Use put_content for whole-note edits, always", "Use put_content for whole-note edits."));
+        let mut d = Digest::default();
+        d.by_tool.insert("mcp__obsidian__obsidian_patch_content".into(), 19);
+        let p = as_proposal("Before obsidian_patch_content, include the H1 title in the heading path.".into(), &d);
+        assert_eq!((p.kind.as_str(), p.baseline), ("tool_hint", Some(19)));
+        assert_eq!(as_proposal("Be brief.".into(), &d).kind, "lesson");
     }
 
     #[test]

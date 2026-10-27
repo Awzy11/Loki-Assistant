@@ -1109,3 +1109,7 @@ option { background-color: #0d1f2b; color: #f3e6d4; }
 .loki-brief-subhead { margin: 12px 0 2px; font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted, #9aa); }
 .loki-plan { white-space: pre-wrap; font-size: 12px; max-height: 60vh; overflow: auto; }
 @media (max-width: 720px) { .loki-brief-cols { grid-template-columns: 1fr; } .loki-brief-col { padding-left: 0; border-left: 0; } }
+
+.loki-lesson-kind { display: inline-block; margin-right: 8px; padding: 1px 8px; border-radius: 999px; font-size: 11px; background: var(--card2, #2a3140); color: var(--muted, #9aa); }
+.loki-diff { color: var(--ok, #7ee0a0); }
+.loki-diff b { color: var(--muted, #9aa); font-weight: 600; }
