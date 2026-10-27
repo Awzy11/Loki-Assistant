@@ -193,28 +193,68 @@ fn part_text(part: &Value, want: &str) -> Option<String> {
     part["parts"].as_array()?.iter().find_map(|p| part_text(p, want))
 }
 
-/// Crude tag stripper for HTML-only messages.
+/// HTML to readable text: `<script>`, `<style>`, `<head>` and comments are dropped whole (that is where JSON-LD and CSS
+/// live), block tags become line breaks, and entities are decoded.
 fn strip_html(h: &str) -> String {
-    let mut out = String::new();
-    let mut in_tag = false;
-    for c in h.chars() {
-        match c {
-            '<' => in_tag = true,
-            '>' => {
-                in_tag = false;
-                out.push(' ');
+    let lower = h.to_lowercase();
+    let mut src = String::with_capacity(h.len());
+    let mut i = 0;
+    'outer: while i < h.len() {
+        if h.is_char_boundary(i) {
+            for (open, close) in [("<script", "</script>"), ("<style", "</style>"), ("<head", "</head>"), ("<!--", "-->")] {
+                if lower[i..].starts_with(open) {
+                    match lower[i..].find(close) {
+                        Some(end) => i += end + close.len(),
+                        None => i = h.len(),
+                    }
+                    continue 'outer;
+                }
             }
-            _ if !in_tag => out.push(c),
-            _ => {}
+            let c = h[i..].chars().next().unwrap();
+            src.push(c);
+            i += c.len_utf8();
+        } else {
+            i += 1;
         }
     }
-    html_unescape(&out).split_whitespace().collect::<Vec<_>>().join(" ")
+    let mut out = String::new();
+    let mut tag = String::new();
+    let mut in_tag = false;
+    for c in src.chars() {
+        match c {
+            '<' => {
+                in_tag = true;
+                tag.clear();
+            }
+            '>' if in_tag => {
+                in_tag = false;
+                let name = tag.trim_start_matches('/').split(|c: char| !c.is_ascii_alphanumeric()).next().unwrap_or("").to_lowercase();
+                if matches!(name.as_str(), "br" | "p" | "div" | "tr" | "li" | "h1" | "h2" | "h3" | "h4" | "table" | "blockquote" | "hr") {
+                    out.push('\n');
+                } else {
+                    out.push(' ');
+                }
+            }
+            _ if in_tag => tag.push(c),
+            _ => out.push(c),
+        }
+    }
+    let text = html_unescape(&out).replace("&nbsp;", " ").replace('\u{a0}', " ");
+    let mut lines: Vec<String> = text.lines().map(|l| l.split_whitespace().collect::<Vec<_>>().join(" ")).collect();
+    lines.dedup_by(|a, b| a.is_empty() && b.is_empty());
+    lines.join("\n").trim().to_string()
+}
+
+/// A plain-text part that is really data (JSON), not prose.
+fn looks_like_json(s: &str) -> bool {
+    let t = s.trim();
+    (t.starts_with('{') || t.starts_with('[')) && serde_json::from_str::<Value>(t).is_ok()
 }
 
 /// The readable body of a `format=full` message: its plain-text part, else its HTML with tags removed.
 pub fn parse_body(m: &Value) -> String {
     let p = &m["payload"];
-    part_text(p, "text/plain").or_else(|| part_text(p, "text/html").map(|h| strip_html(&h))).unwrap_or_default()
+    part_text(p, "text/plain").filter(|t| !t.trim().is_empty() && !looks_like_json(t)).or_else(|| part_text(p, "text/html").map(|h| strip_html(&h))).unwrap_or_default()
 }
 
 fn pick<'a>(cfg: &'a MailConfig, account: Option<&str>) -> Vec<&'a Account> {
@@ -576,6 +616,15 @@ mod tests {
         for needle in [["messages", "/send"].concat(), ["drafts", "/send"].concat(), ["batch", "Delete"].concat(), ["messages", "/delete"].concat(), ["Method::", "DELETE"].concat()] {
             assert!(!src.contains(&needle), "found {needle}");
         }
+    }
+
+    #[test]
+    fn html_to_text_drops_script_and_style_and_keeps_breaks() {
+        let h = "<html><head><title>x</title><style>p{color:red}</style></head><body><script type=\"application/ld+json\">{\"@type\":\"Event\"}</script><p>Hello&nbsp;there</p><div>Line two<br>Line three</div><!-- hidden --></body></html>";
+        let t = super::strip_html(h);
+        assert_eq!(t, "Hello there\n\nLine two\nLine three");
+        assert!(!t.contains("@type") && !t.contains("color"));
+        assert!(super::looks_like_json("{\"a\":1}") && !super::looks_like_json("Hi {there}"));
     }
 
     #[test]
