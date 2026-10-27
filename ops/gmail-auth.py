@@ -4,7 +4,7 @@
 Run on the LAPTOP (it has a browser):
     ops/gmail-auth.py ~/Downloads/client_secret*.json someone@example.com
     ops/gmail-auth.py ~/Downloads/client_secret*.json someone@example.com
-    ops/gmail-auth.py ~/Downloads/client_secret*.json someone@example.com --modify   # wider scope: mark read, labels, Trash, drafts
+    ops/gmail-auth.py reuse someone@example.com --modify   # wider scope; "reuse" = use the client already on loki-host: mark read, labels, Trash, drafts
 
 What it does: opens Google's consent page for the read-only scope, waits for the approval on a
 loopback port, checks the approved account is the one you named, then copies the refresh token to
@@ -25,20 +25,27 @@ def main():
     if len(sys.argv) != 3:
         sys.exit(__doc__)
     client_path, email = os.path.expanduser(sys.argv[1]), sys.argv[2].strip().lower()
-    if not os.path.exists(client_path):
-        # "client_secret_XXXX.json" in the docs is a placeholder: use the newest real download if there is one.
-        import glob
-        found = sorted(glob.glob(os.path.expanduser("~/Downloads/client_secret*.json")), key=os.path.getmtime)
-        if not found:
-            sys.exit(f"No file at {client_path}, and no client_secret*.json in ~/Downloads.\n"
-                     "Finish the Google Cloud steps first (docs/MAIL.md, step 4): Credentials → Create credentials → OAuth client ID → "
-                     "Desktop app, then click Download JSON. The file is named like client_secret_<numbers>.apps.googleusercontent.com.json")
-        client_path = found[-1]
-        print("Using", client_path)
-    raw = json.load(open(client_path))
-    c = raw.get("installed") or raw.get("web")
-    if not c:
-        sys.exit("That doesn't look like an OAuth client file (no 'installed' section). Create a Desktop-app client.")
+    c = None
+    if client_path == "reuse" or (not os.path.exists(client_path) and not __import__("glob").glob(os.path.expanduser("~/Downloads/client_secret*.json"))):
+        # Reuse the OAuth client already stored in this account's token file on the server (read in memory, never printed).
+        r = subprocess.run(["ssh", HOST, f"cat ~/.config/loki/gmail_tokens/{email}.json"], capture_output=True, text=True)
+        try:
+            old = json.loads(r.stdout)
+            c = {"client_id": old["client_id"], "client_secret": old["client_secret"]}
+            print(f"Reusing the OAuth client already installed for {email} on {HOST}.")
+        except Exception:
+            sys.exit(f"No client file given and none found for {email} on {HOST}. Download one (docs/MAIL.md, step 4) and pass its path.")
+    if c is None:
+        if not os.path.exists(client_path):
+            # "client_secret_XXXX.json" in the docs is a placeholder: use the newest real download if there is one.
+            import glob
+            found = sorted(glob.glob(os.path.expanduser("~/Downloads/client_secret*.json")), key=os.path.getmtime)
+            client_path = found[-1]
+            print("Using", client_path)
+        raw = json.load(open(client_path))
+        c = raw.get("installed") or raw.get("web")
+        if not c:
+            sys.exit("That doesn't look like an OAuth client file (no 'installed' section). Create a Desktop-app client.")
     state = secrets.token_urlsafe(16)
     got = {}
 
