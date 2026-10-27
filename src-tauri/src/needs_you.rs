@@ -354,6 +354,9 @@ pub struct Briefing {
     pub rows: Vec<Row>,
     /// Numeric series for the page's sparklines (Rhythm); empty for other cards.
     pub series: Vec<Series>,
+    /// Structured data for the tab's dashboard (windows, tasks, capacity, …); the text rows stay for the card.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub data: Option<Value>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -377,7 +380,7 @@ fn row_s(head: &str, text: &str, status: &str) -> Row {
 }
 
 fn briefing(kind: &str, title: &str, blurb: &str, pill: &str, link: Option<&str>, path: &str, rows: Vec<Row>) -> Briefing {
-    Briefing { id: fnv(&format!("brief|{kind}|{path}")), kind: kind.into(), title: title.into(), blurb: blurb.into(), pill: pill.into(), link: link.map(String::from), source_path: path.into(), note: if path.ends_with(".md") { Some(note_url(path)) } else { None }, rows, series: Vec::new() }
+    Briefing { id: fnv(&format!("brief|{kind}|{path}")), kind: kind.into(), title: title.into(), blurb: blurb.into(), pill: pill.into(), link: link.map(String::from), source_path: path.into(), note: if path.ends_with(".md") { Some(note_url(path)) } else { None }, rows, series: Vec::new(), data: None }
 }
 
 /// First sentence (up to ~`max` characters) of a paragraph, markdown removed.
@@ -408,6 +411,134 @@ pub fn shape_briefing(day: &str, now_min: u32, path: &str) -> Option<Briefing> {
         .map(|(i, (a, b, t, who))| row_l(&format!("{}–{}{}", fmt_min(*a), fmt_min(*b), if Some(i) == cur { "  ◀ now" } else { "" }), &format!("{t}: {who}"), first_link(&raw[i].3)))
         .collect();
     Some(briefing("shape", "Today's shape", &blurb, &format!("{} blocks", w.len()), None, path, rows))
+}
+
+/// Every task under `## Tasks` (open and done), with its section, MIT number and links.
+pub struct TaskFull {
+    pub section: String,
+    pub text: String,
+    pub done: bool,
+    pub mit: Option<u8>,
+    pub link: Option<String>,
+}
+
+pub fn all_tasks(text: &str) -> Vec<TaskFull> {
+    let mit = Regex::new(r"MIT\s*(\d)").unwrap();
+    let mut sec = String::new();
+    let mut out = Vec::new();
+    for line in section(text, "\n## Tasks").lines() {
+        if let Some(h) = line.strip_prefix("### ") {
+            sec = h.trim().to_string();
+            continue;
+        }
+        let t = line.trim_start();
+        let (done, rest) = if let Some(r) = t.strip_prefix("- [ ] ") { (false, r) } else if let Some(r) = t.strip_prefix("- [x] ").or_else(|| t.strip_prefix("- [X] ")) { (true, r) } else { continue };
+        let clean = clean_md(rest);
+        if clean.is_empty() || clean.to_lowercase().starts_with("heads-up") {
+            continue;
+        }
+        out.push(TaskFull { section: sec.clone(), done, mit: mit.captures(rest).and_then(|c| c[1].parse().ok()), link: first_link(rest), text: clean });
+    }
+    out
+}
+
+/// Today's dashboard: the day's blocks with the current one marked, the three MITs with their state, and the tasks by section.
+pub fn shape_data(day: &str, now_min: u32) -> Value {
+    let windows: Vec<Value> = focus_windows_raw(day)
+        .iter()
+        .map(|(a, b, t, who)| json!({ "start": a, "end": b, "type": t, "what": clean_md(who), "link": first_link(who), "current": now_min >= *a && now_min < *b }))
+        .collect();
+    let tasks = all_tasks(day);
+    let mits: Vec<Value> = todays_three(day)
+        .iter()
+        .enumerate()
+        .map(|(i, t)| {
+            let n = (i + 1) as u8;
+            let linked: Vec<&TaskFull> = tasks.iter().filter(|x| x.mit == Some(n)).collect();
+            let state = if linked.is_empty() { "unknown" } else if linked.iter().all(|x| x.done) { "done" } else { "open" };
+            json!({ "n": n, "text": t, "state": state })
+        })
+        .collect();
+    let mut sections: Vec<Value> = Vec::new();
+    let mut names: Vec<String> = Vec::new();
+    for t in &tasks {
+        if !names.contains(&t.section) {
+            names.push(t.section.clone());
+        }
+    }
+    for name in names {
+        let items: Vec<Value> = tasks.iter().filter(|t| t.section == name).map(|t| json!({ "text": t.text, "done": t.done, "mit": t.mit, "link": t.link })).collect();
+        let done = items.iter().filter(|i| i["done"] == true).count();
+        sections.push(json!({ "name": name, "done": done, "total": items.len(), "items": items }));
+    }
+    let fm = frontmatter(day);
+    json!({ "now_min": now_min, "windows": windows, "mits": mits, "sections": sections, "state": fm.get("starting_state").cloned().unwrap_or_default(), "done": tasks.iter().filter(|t| t.done).count(), "total": tasks.len() })
+}
+
+fn first_number(s: &str) -> Option<f64> {
+    Regex::new(r"(\d+(?:\.\d+)?)").unwrap().captures(s).and_then(|c| c[1].parse().ok())
+}
+
+/// The sprint dashboard: goal, priorities, capacity, WIP, domain progress, active items, events and what's done.
+pub fn week_data(week: &str, today: &str, iso_week: &str) -> Value {
+    let cell = |label: &str| -> String { week.lines().find(|l| l.starts_with('|') && l.contains(label)).and_then(|l| l.split('|').nth(2)).map(clean_md).unwrap_or_default() };
+    let (avail, committed, buffer) = (cell("Available"), cell("Committed"), cell("Buffer"));
+    let pct = Regex::new(r"\((\d+)%\)").unwrap().captures(&buffer).and_then(|c| c[1].parse::<f64>().ok());
+    let wip_line = week.lines().find(|l| l.contains("Active:") && l.contains("Done:")).map(clean_md).unwrap_or_default();
+    let wip = Regex::new(r"Active:\s*(\d+)/(\d+).*Done:\s*(\d+)").unwrap().captures(&wip_line).map(|c| (c[1].parse::<u32>().unwrap_or(0), c[2].parse::<u32>().unwrap_or(5), c[3].parse::<u32>().unwrap_or(0)));
+    let goal_sec = section(week, "## Sprint Goal");
+    let goal = goal_sec.lines().map(clean_md).find(|l| !l.is_empty()).unwrap_or_default();
+    let priorities: Vec<String> = goal_sec.lines().filter_map(|l| { let (n, t) = l.trim_start().split_once(". ")?; n.chars().all(|c| c.is_ascii_digit()).then(|| first_sentence(t, 200)) }).collect();
+    let days_left = frontmatter(week).get("dates").and_then(|d| d.split('/').nth(1).map(|e| e.trim().to_string())).and_then(|end| days_between(today, &end)).map(|d| d + 1);
+    let active: Vec<Value> = active_items(week).iter().map(|a| json!({ "text": first_sentence(&a.replace("~~", ""), 150), "done": a.contains("~~"), "link": first_link(a) })).collect();
+    // domains: the ### sections under Sprint Backlog that hold checkboxes (not standing commitments, events, queue or done)
+    let backlog = section(week, "## Sprint Backlog");
+    let mut domains: Vec<Value> = Vec::new();
+    let (mut name, mut items): (String, Vec<Value>) = (String::new(), Vec::new());
+    let mut flush = |name: &str, items: &mut Vec<Value>, domains: &mut Vec<Value>| {
+        let skip = ["Standing Commitments", "Events this week"].iter().any(|s| name.starts_with(s)) || name.contains("Queue") || name.contains("Done");
+        if !name.is_empty() && !skip && !items.is_empty() {
+            let done = items.iter().filter(|i| i["done"] == true).count();
+            domains.push(json!({ "name": name, "done": done, "total": items.len(), "items": items.clone() }));
+        }
+        items.clear();
+    };
+    for line in backlog.lines() {
+        if let Some(h) = line.strip_prefix("### ") {
+            flush(&name, &mut items, &mut domains);
+            name = h.trim().to_string();
+            continue;
+        }
+        let t = line.trim_start();
+        let (done, rest) = if let Some(r) = t.strip_prefix("- [ ] ") { (false, r) } else if let Some(r) = t.strip_prefix("- [x] ").or_else(|| t.strip_prefix("- [X] ")) { (true, r) } else { continue };
+        items.push(json!({ "text": first_sentence(rest, 160), "done": done, "link": first_link(rest) }));
+    }
+    flush(&name, &mut items, &mut domains);
+    let ev_re = Regex::new(r"^- \*\*([^*]+)\*\*\s*[—-]\s*(.*)$").unwrap();
+    let events: Vec<Value> = section(&backlog, "### Events this week").lines().filter_map(|l| ev_re.captures(l.trim_start()).map(|c| json!({ "day": c[1].trim(), "text": first_sentence(&c[2], 220) }))).collect();
+    let queue: usize = section(&backlog, "### ⏳ Queue").lines().filter(|l| l.trim_start().starts_with("- [ ] ")).map(|l| l.split(" · ").count()).sum();
+    let done_items: Vec<String> = section(&backlog, "### ✅ Done").lines().filter(|l| l.trim_start().starts_with("- ")).map(|l| first_sentence(l.trim_start().trim_start_matches("- "), 160)).collect();
+    json!({
+        "week": iso_week, "days_left": days_left, "goal": first_sentence(&goal, 220), "priorities": priorities,
+        "capacity": { "available": first_number(&avail), "committed": first_number(&committed), "buffer": first_number(&buffer), "buffer_pct": pct },
+        "wip": wip.map(|(a, m, d)| json!({ "active": a, "max": m, "done": d })),
+        "active": active, "domains": domains, "events": events, "queue": queue, "done": done_items,
+    })
+}
+
+/// Countdowns dashboard: everything dated in the next 60 days, with a rough topic.
+pub fn countdowns_data(events: &str, today: &str) -> Value {
+    let topic = |t: &str| {
+        let l = t.to_lowercase();
+        if ["csc", "class", "lecture", "jrap", "6100", "assignment", "brief"].iter().any(|k| l.contains(k)) { "school" }
+        else if ["deka", "run", "mcm", "race", "cft", "workout", "spartan", "hyrox"].iter().any(|k| l.contains(k)) { "fitness" }
+        else if ["house", "family", "halloween", "kids"].iter().any(|k| l.contains(k)) { "home" }
+        else { "other" }
+    };
+    let mut list: Vec<(i64, String, String, Option<String>)> = upcoming_events_raw(events).into_iter().filter_map(|(d, t)| days_between(today, &d).filter(|n| (0..=60).contains(n)).map(|n| (n, d, t.clone(), first_link(&t)))).collect();
+    list.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.cmp(&b.1)));
+    let items: Vec<Value> = list.iter().map(|(n, d, t, l)| json!({ "date": d, "days": n, "text": first_sentence(t, 220), "topic": topic(t), "link": l })).collect();
+    json!({ "today": today, "events": items })
 }
 
 /// The week note's goal, top 3, capacity and Active items.
@@ -1365,18 +1496,75 @@ async fn leads_stats() -> Option<Value> {
     c.get(format!("{}/api/stats", leads_url())).send().await.ok()?.json().await.ok()
 }
 
+fn backlog_cache() -> &'static Mutex<Option<(std::time::Instant, Value)>> {
+    static C: std::sync::OnceLock<Mutex<Option<(std::time::Instant, Value)>>> = std::sync::OnceLock::new();
+    C.get_or_init(|| Mutex::new(None))
+}
+
+/// The Backlog dashboard: every backlog item with its estimate, next action and unlock, and whether the
+/// sprint has it Active or Queued. Reads each item's frontmatter (8 at a time), cached 5 minutes.
+pub async fn backlog_data(obs: &ObsidianClient, week: &str) -> Value {
+    use futures_util::StreamExt;
+    if let Some((at, v)) = backlog_cache().lock().unwrap().as_ref() {
+        if at.elapsed() < std::time::Duration::from_secs(300) {
+            return v.clone();
+        }
+    }
+    let link = Regex::new(r"\[\[([^\]|#]+)").unwrap();
+    let names = |s: &str| -> Vec<String> { link.captures_iter(s).map(|c| c[1].trim().to_lowercase()).collect() };
+    let active: Vec<String> = active_items(week).iter().flat_map(|a| names(a)).collect();
+    let queued: Vec<String> = names(&section(week, "### ⏳ Queue"));
+    let mut files: Vec<(String, String)> = Vec::new();
+    for area in ["Tech", "Home", "School", "Self"] {
+        if let Ok(list) = obs.list_files(Some(&format!("30 - Backlog/{area}"))).await {
+            files.extend(list.into_iter().filter(|f| f.ends_with(".md")).map(|f| (area.to_string(), f)));
+        }
+    }
+    let items: Vec<Value> = futures_util::stream::iter(files)
+        .map(|(area, f)| async move {
+            let path = format!("30 - Backlog/{area}/{}", f.trim_start_matches('/'));
+            let text = obs.read_file(&path).await.unwrap_or_default();
+            let fm = frontmatter(&text);
+            let get = |k: &str| fm.get(k).map(|v| clean_md(v)).unwrap_or_default();
+            let name = f.trim_end_matches(".md").to_string();
+            (area, name, path, get("estimate"), get("next_action"), get("unlock"))
+        })
+        .buffer_unordered(8)
+        .map(|(area, name, path, estimate, next_action, unlock)| {
+            let key = name.to_lowercase();
+            let sprint = if active.contains(&key) { "active" } else if queued.contains(&key) { "queue" } else { "" };
+            json!({ "area": area, "name": name, "estimate": estimate, "next_action": next_action, "unlock": unlock, "sprint": sprint, "link": note_url(&path) })
+        })
+        .collect()
+        .await;
+    let mut items = items;
+    items.sort_by(|a, b| {
+        let rank = |v: &Value| match v["sprint"].as_str() { Some("active") => 0, Some("queue") => 1, _ => 2 };
+        rank(a).cmp(&rank(b)).then(a["area"].as_str().cmp(&b["area"].as_str())).then(a["name"].as_str().cmp(&b["name"].as_str()))
+    });
+    let v = json!({ "items": items });
+    *backlog_cache().lock().unwrap() = Some((std::time::Instant::now(), v.clone()));
+    v
+}
+
 /// All briefing cards that have data today, in display order.
 pub async fn build_briefings(obs: &ObsidianClient, now: &Clock, day: &str, week: &str, day_path: &str, week_path: &str) -> Vec<Briefing> {
     let mut out = Vec::new();
-    out.extend(shape_briefing(day, now.minutes, day_path));
+    let mut shape_card = shape_briefing(day, now.minutes, day_path);
+    if let Some(b) = shape_card.as_mut() {
+        b.data = Some(shape_data(day, now.minutes));
+    }
+    out.extend(shape_card);
     let mut week_card = week_briefing(week, &now.date, &now.iso_week, week_path);
     if let Some(b) = week_card.as_mut() {
+        b.data = Some(week_data(week, &now.date, &now.iso_week));
         link_rows_by_search(obs, &mut b.rows, &["Active", "Priority"]).await;
     }
     out.extend(week_card);
     let events_text = obs.read_file("60 - MOCs/Upcoming Events.md").await.unwrap_or_default();
     let mut count_card = countdowns_briefing(&events_text, &now.date, "60 - MOCs/Upcoming Events.md");
     if let Some(b) = count_card.as_mut() {
+        b.data = Some(countdowns_data(&events_text, &now.date));
         link_rows_by_search(obs, &mut b.rows, &["in ", "tomorrow"]).await;
     }
     out.extend(count_card);
@@ -1388,6 +1576,7 @@ pub async fn build_briefings(obs: &ObsidianClient, now: &Clock, day: &str, week:
     }
     let mut backlog_card = backlog_briefing(&counts, week, week_path);
     if let Some(b) = backlog_card.as_mut() {
+        b.data = Some(backlog_data(obs, week).await);
         link_rows_by_search(obs, &mut b.rows, &["Queue"]).await;
     }
     out.extend(backlog_card);
@@ -1882,6 +2071,20 @@ mod tests {
         let nax = n.rows.iter().find(|r| r.head.starts_with("NetAlertX")).unwrap();
         assert_eq!((nax.text.as_str(), nax.status.as_deref()), ("exited", Some("warn")));
         assert_eq!(n.blurb, "1 thing to look at");
+    }
+
+    #[test]
+    fn dashboard_data_for_today_the_sprint_and_countdowns() {
+        let d = shape_data(DAY, 600);
+        assert!(d["windows"].as_array().is_some_and(|w| !w.is_empty()));
+        assert_eq!(d["now_min"], 600);
+        let w = week_data(WEEK, "2026-10-27", "2026-W44");
+        assert_eq!(w["week"], "2026-W44");
+        assert!(w["capacity"]["buffer_pct"].as_f64().is_some() || w["capacity"]["buffer"].as_f64().is_some());
+        let c = countdowns_data("## 2026-11\n### 2026-11-02 — Monday\n- race run at the track\n### 2026-10-28 — Wednesday\n- School lecture\n", "2026-10-27");
+        let e = c["events"].as_array().unwrap();
+        assert_eq!((e[0]["days"].as_i64(), e[0]["topic"].as_str()), (Some(1), Some("school")));
+        assert_eq!(e[1]["topic"], "fitness");
     }
 
     #[test]

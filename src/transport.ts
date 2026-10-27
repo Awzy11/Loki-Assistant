@@ -876,6 +876,8 @@ export type Briefing = {
   source_path: string;
   note?: string | null;
   rows: BriefingRow[];
+  /** Structured data for the tab's dashboard, when the server provides it. */
+  data?: unknown;
 };
 export type NeedsYou = {
   date: string;

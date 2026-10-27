@@ -1,6 +1,7 @@
 import { artUrl } from "./art";
 import { briefingPrompt } from "./askPrompts";
 import { navigate, kindOf } from "./router";
+import { dashboardFor } from "./dashboards";
 import type { Briefing, NeedsYou } from "./transport";
 
 /** Web links open in a new tab; `obsidian://` and `zotero://` links hand off to the app. */
@@ -96,7 +97,8 @@ export default function BriefingPage({ slug, data, onAsk }: { slug: string; data
       </div>
     );
   }
-  return <BriefingView b={b} onAsk={onAsk} />;
+  const dash = dashboardFor(b, onAsk);
+  return dash ?? <BriefingView b={b} onAsk={onAsk} />;
 }
 
 /** The hero + rows layout shared by the briefing pages and the day pages. */
