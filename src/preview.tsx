@@ -5,6 +5,7 @@ import BriefingPage from "./BriefingPage";
 import HomePage from "./HomePage";
 import NeedsPage from "./NeedsPage";
 import TopNav from "./TopNav";
+import ChatLanding from "./ChatLanding";
 import { parseRoute } from "./router";
 import type { Briefing, NeedsYou } from "./transport";
 
@@ -52,6 +53,22 @@ const page = q.get("page") ?? "home";
 const slug = q.get("slug") ?? "today";
 const route = parseRoute(page === "home" ? "/" : page === "needs" ? "/needs" : `/b/${slug}`);
 
+const chatLanding = (
+  <>
+    <div className="loki-messages" style={{ padding: "1rem 0" }}>
+      <ChatLanding onSuggest={() => {}} sessions={[
+        { session_id: "a", title: "Loki hook deploy plan", updated: Math.floor(Date.now() / 1000) - 7200, turns: 12 },
+        { session_id: "b", title: "EOD catch-up and BOW planning", updated: Math.floor(Date.now() / 1000) - 32000, turns: 8 },
+        { session_id: "c", title: "Obsidian as a backend video", updated: Math.floor(Date.now() / 1000) - 190000, turns: 4 },
+      ]} />
+    </div>
+    <div className="loki-engine-row">
+      <label>Model{" "}<select defaultValue="x"><option value="x">☁ Claude sonnet (Loki's loop)</option><option>🔒 Ollama local-model-1.5:35b-a3b</option></select></label>
+      <button type="button">Make default</button><button type="button">Back to default</button>
+    </div>
+  </>
+);
+
 const chat = (
   <div className="loki-messages" style={{ padding: "1rem 0" }}>
     <div className="loki-turn loki-turn-user"><div className="loki-turn-role">You</div>Catch me up on BOD and what's open today.</div>
@@ -68,6 +85,7 @@ createRoot(document.getElementById("root")!).render(
       {page === "needs" && <NeedsPage data={sample} error={null} refresh={() => {}} onAsk={() => {}} />}
       {page === "brief" && <BriefingPage slug={slug} data={sample} onAsk={() => {}} />}
       {page === "chat" && chat}
+      {page === "landing" && chatLanding}
     </main>
   ),
 );

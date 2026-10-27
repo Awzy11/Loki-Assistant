@@ -28,6 +28,7 @@ async fn main() -> anyhow::Result<()> {
     let cfg = config::load()?;
     let core = Arc::new(Core::new(cfg));
     core.spawn_knowledge_reconciliation();
+    core.spawn_title_backfill();
     core.spawn_mcp_connect();
 
     let bind = std::env::var("LOKI_BIND").unwrap_or_else(|_| "0.0.0.0".to_string());

@@ -1,5 +1,6 @@
 /* ---- shared theme (the Home look) ---- */
 :root {
+  color-scheme: dark;
   --bg0: #0a1420;
   --bg1: #0f2630;
   --bg2: #1d4b45;
@@ -761,7 +762,7 @@ body {
 
 /* ---- engine picker ---- */
 .loki-engine-row { display: flex; align-items: center; gap: 0.6rem; padding: 0.35rem 0 0.2rem; font-size: 0.75rem; color: var(--text-dim); flex-wrap: wrap; }
-.loki-engine-row select { background: var(--field); color: var(--text); border: 1px solid var(--line-2); border-radius: 6px; padding: 0.25rem 0.4rem; font-size: 0.78rem; max-width: 22rem; }
+.loki-engine-row select { max-width: 22rem; }
 .loki-engine-row button { background: transparent; border: 1px solid var(--line-2); color: var(--text-dim); border-radius: 6px; padding: 0.2rem 0.5rem; font-size: 0.72rem; cursor: pointer; }
 .loki-engine-row button:hover:not(:disabled) { border-color: var(--accent); color: var(--text); }
 
@@ -1045,3 +1046,42 @@ html, body { max-width: 100%; overflow-x: hidden; }
 .loki-dot-fail { background: var(--bad); box-shadow: 0 0 6px rgba(255, 143, 136, 0.6); }
 .loki-dot-warn { background: var(--warn); }
 .loki-dot-off { background: var(--text-faint); opacity: 0.6; }
+
+/* ---- form controls follow the theme (no white native widgets) ---- */
+select, input, textarea { color-scheme: dark; }
+select {
+  -webkit-appearance: none;
+  appearance: none;
+  background-color: #0d1f2b;
+  background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'><path d='M1 1.5l5 5 5-5' fill='none' stroke='%23f0b98a' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/></svg>");
+  background-repeat: no-repeat;
+  background-position: right 0.7rem center;
+  color: #f3e6d4;
+  border: 1px solid var(--line-2);
+  border-radius: 8px;
+  padding: 0.42rem 2rem 0.42rem 0.7rem;
+  font: inherit;
+  font-size: 0.85rem;
+  min-width: 14rem;
+  cursor: pointer;
+}
+select:hover:not(:disabled), select:focus { border-color: var(--accent); outline: none; }
+select:disabled { opacity: 0.55; cursor: default; }
+option { background-color: #0d1f2b; color: #f3e6d4; }
+.loki-engine-row { display: flex; align-items: center; gap: 0.6rem; flex-wrap: wrap; padding: 0.45rem 0; font-size: 0.8rem; color: var(--text-dim); }
+.loki-engine-row button { padding: 0.32rem 0.75rem; border-radius: 999px; border: 1px solid var(--line-2); background: var(--surface); color: var(--text); font-size: 0.78rem; cursor: pointer; }
+.loki-engine-row button:hover:not(:disabled) { border-color: var(--accent); }
+
+/* ---- chat landing ---- */
+.loki-landing { margin: auto; max-width: 44rem; padding: 2.5rem 0.5rem; text-align: center; display: grid; gap: 0.9rem; }
+.loki-landing h2 { margin: 0; font-size: 1.7rem; color: var(--accent-hi); }
+.loki-landing h3 { margin: 1.2rem 0 0; font-size: 0.78rem; text-transform: uppercase; letter-spacing: 0.06em; color: var(--text-faint); }
+.loki-landing p { margin: 0; color: var(--text-dim); }
+.loki-landing-chips { display: flex; flex-wrap: wrap; gap: 0.5rem; justify-content: center; }
+.loki-landing-chips button { padding: 0.45rem 0.95rem; border-radius: 999px; border: 1px solid var(--line-2); background: var(--surface); color: var(--text); font: inherit; font-size: 0.85rem; cursor: pointer; }
+.loki-landing-chips button:hover { border-color: var(--accent); background: var(--surface-2); }
+.loki-landing-recent { display: grid; grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr)); gap: 0.5rem; text-align: left; }
+.loki-landing-recent button { display: grid; gap: 0.15rem; padding: 0.6rem 0.8rem; border-radius: 12px; border: 1px solid var(--line); background: var(--surface); color: var(--text); font: inherit; cursor: pointer; text-align: left; }
+.loki-landing-recent button:hover { border-color: var(--accent); background: var(--surface-2); }
+.loki-landing-recent span { font-size: 0.88rem; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.loki-landing-recent small { color: var(--text-faint); font-size: 0.72rem; }

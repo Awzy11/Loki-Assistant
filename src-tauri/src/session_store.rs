@@ -26,6 +26,12 @@ pub struct Persisted {
     pub summarized_upto: usize,
     #[serde(default)]
     pub title: Option<String>,
+    /// The title was typed by the user: the AI never changes it again.
+    #[serde(default)]
+    pub title_manual: bool,
+    /// Transcript size (messages) when the AI last named this conversation; 0 = never.
+    #[serde(default)]
+    pub title_ai_at: usize,
     /// Unix seconds of the last completed turn.
     #[serde(default)]
     pub updated: u64,
@@ -113,6 +119,41 @@ pub fn list() -> Vec<SessionSummary> {
     out
 }
 
+/// A model's reply cleaned into a short title: first line, no quotes/markdown/"Title:", no final
+/// full stop, at most 8 words and 60 characters. `None` if nothing usable is left.
+pub fn clean_title(raw: &str) -> Option<String> {
+    let line = raw.trim().lines().map(str::trim).find(|l| !l.is_empty())?;
+    let line = line.trim_start_matches('#').trim();
+    let lower = line.to_lowercase();
+    let line = if lower.starts_with("title:") { line[6..].trim() } else { line };
+    let line = line.trim_matches(|c: char| matches!(c, '"' | '\'' | '`' | '*' | '“' | '”' | '‘' | '’')).trim_end_matches(['.', '!', ':']).trim();
+    let words: Vec<&str> = line.split_whitespace().collect();
+    if words.is_empty() || words.len() > 8 {
+        return None;
+    }
+    let t: String = words.join(" ").chars().take(60).collect();
+    Some(t)
+}
+
+/// Asks a local model for a 3–6 word title for a conversation (never a cloud model: the text is private).
+pub async fn generate_title(provider: &Arc<dyn LlmProvider>, first_user: &str, first_assistant: &str, last_user: Option<&str>) -> Option<String> {
+    let cap = |s: &str, n: usize| s.chars().take(n).collect::<String>();
+    let mut ask = format!("First message: {}\n\nFirst reply: {}", cap(first_user, 600), cap(first_assistant, 400));
+    if let Some(l) = last_user.filter(|l| *l != first_user) {
+        ask.push_str(&format!("\n\nMost recent message: {}", cap(l, 300)));
+    }
+    let msgs = vec![
+        Message::system(
+            "You name conversations. Reply with ONLY a title of 3 to 6 words that says what the conversation is about, in plain \
+             sentence case. No quotes, no trailing punctuation, no prefix like \"Title:\". If a command like /bod or /eod started it, \
+             name the subject, not the command.",
+        ),
+        Message::user(ask),
+    ];
+    let reply = tokio::time::timeout(std::time::Duration::from_secs(40), provider.chat_low_effort(&msgs)).await.ok()?.ok()?;
+    clean_title(&reply.content)
+}
+
 pub fn title_from(message: &str) -> String {
     let line = message.trim().lines().next().unwrap_or("").trim();
     let t: String = line.chars().take(60).collect();
@@ -166,6 +207,15 @@ mod tests {
         assert_ne!(a, b);
         assert!(!a.contains('/'));
         assert!(!file_name("../../etc/passwd").contains('/'));
+    }
+
+    #[test]
+    fn model_titles_are_cleaned() {
+        assert_eq!(clean_title("\"Loki hook deploy plan.\"\n"), Some("Loki hook deploy plan".into()));
+        assert_eq!(clean_title("Title: research project one-page ask"), Some("research project one-page ask".into()));
+        assert_eq!(clean_title("## **Weekly sprint review**"), Some("Weekly sprint review".into()));
+        assert_eq!(clean_title("  \n"), None);
+        assert_eq!(clean_title("This is a very long answer that is really a sentence not a title at all"), None);
     }
 
     #[test]

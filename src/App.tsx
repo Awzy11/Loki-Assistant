@@ -44,6 +44,7 @@ import HomePage from "./HomePage";
 import NeedsPage from "./NeedsPage";
 import BriefingPage from "./BriefingPage";
 import DayPage from "./DayPage";
+import ChatLanding from "./ChatLanding";
 import TopNav from "./TopNav";
 import { navigate, parseRoute, usePath } from "./router";
 import { useNeeds } from "./useNeeds";
@@ -226,14 +227,7 @@ function App() {
     // A tapped notification opens /?session=<id>: jump straight to that conversation.
     try {
       const target = new URLSearchParams(window.location.search).get("session");
-      if (target) {
-        navigate("/chat", { replace: true });
-        if (target !== getCurrentSessionId()) {
-          switchSession(target);
-          setCurrentId(target);
-          reloadHistory();
-        }
-      }
+      if (target) navigate(`/chat/${encodeURIComponent(target)}`, { replace: true });
     } catch {
       // not a browser context
     }
@@ -260,14 +254,44 @@ function App() {
   function openSession(id: string) {
     if (sending) return;
     closeDrawerIfNarrow();
-    if (id === currentId) return;
-    switchSession(id);
-    setCurrentId(id);
-    setError(null);
-    setHistory([]);
-    reloadHistory();
-    refreshEngines();
+    if (id === currentId && route.name === "chat" && route.id === id) return;
+    navigate(`/chat/${encodeURIComponent(id)}`);
   }
+
+  // The URL decides which conversation is on screen: /chat is a fresh landing page, /chat/<id> an existing one.
+  const chatId = route.name === "chat" ? route.id ?? "" : null;
+  useEffect(() => {
+    if (chatId === null || !loggedIn) return;
+    if (chatId) {
+      if (chatId !== getCurrentSessionId()) {
+        switchSession(chatId);
+        setCurrentId(chatId);
+        setError(null);
+        setHistory([]);
+        reloadHistory();
+        refreshEngines();
+      }
+    } else if (!sending && (history.length > 0 || clearedCount > 0)) {
+      clearConversation();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [chatId, loggedIn]);
+  // The first message from the landing page turns it into a real conversation URL.
+  useEffect(() => {
+    if (sending && chatId === "" && currentId) navigate(`/chat/${encodeURIComponent(currentId)}`, { replace: true });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sending]);
+  // The server names a conversation with the local model a few seconds after a turn ends; pick the title up.
+  useEffect(() => {
+    if (sending) return;
+    const t1 = window.setTimeout(refreshSessions, 6000);
+    const t2 = window.setTimeout(refreshSessions, 20000);
+    return () => {
+      window.clearTimeout(t1);
+      window.clearTimeout(t2);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sending]);
 
   function clearScreen() {
     setClearedCount(history.length);
@@ -701,8 +725,8 @@ function App() {
         </div>
       )}
       <div className="loki-messages">
-        {visibleHistory.length === 0 && clearedCount === 0 && (
-          <div className="loki-empty">Ask about your vault, your backlog, or today's plan.</div>
+        {visibleHistory.length === 0 && clearedCount === 0 && !live && (
+          <ChatLanding sessions={sessions} onSuggest={(t) => setInput(t)} />
         )}
         {visibleHistory.length === 0 && clearedCount > 0 && (
           <div className="loki-empty">Screen cleared — the conversation is still there, just hidden.</div>

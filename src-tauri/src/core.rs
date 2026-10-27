@@ -62,6 +62,10 @@ struct SessionState {
     summarized_upto: usize,
     summarizing: bool,
     title: Option<String>,
+    /// Typed by the user — the AI never renames it.
+    title_manual: bool,
+    /// Transcript size when the AI last named it (0 = never).
+    title_ai_at: usize,
     /// Transcript turn indices that stayed local for privacy; never forwarded to Claude or
     /// summarized. See `router::build_catchup`.
     private_turns: Vec<usize>,
@@ -93,6 +97,8 @@ fn persist_state(sessions: &StdMutex<HashMap<String, SessionState>>, session_id:
             summary: state.summary.clone(),
             summarized_upto: state.summarized_upto,
             title: state.title.clone(),
+            title_manual: state.title_manual,
+            title_ai_at: state.title_ai_at,
             updated: session_store::now_unix(),
             turns: router::convo_len(&state.history),
             private_turns: state.private_turns.clone(),
@@ -124,6 +130,7 @@ pub struct Core {
     obsidian: Arc<ObsidianClient>,
     needs_blurbs: Arc<std::sync::Mutex<std::collections::HashMap<String, String>>>,
     needs_blurbing: Arc<std::sync::atomic::AtomicBool>,
+    titling: Arc<std::sync::Mutex<std::collections::HashSet<String>>>,
     claude: ClaudeClient,
     /// `[remote] hosts` from config, for the session host-grant route.
     remote_hosts: Vec<String>,
@@ -328,6 +335,7 @@ impl Core {
             obsidian,
             needs_blurbs: Arc::new(std::sync::Mutex::new(std::collections::HashMap::new())),
             needs_blurbing: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            titling: Arc::new(std::sync::Mutex::new(std::collections::HashSet::new())),
             claude,
             remote_hosts,
             tools,
@@ -354,6 +362,103 @@ impl Core {
                 Arc::new(crate::bus::Bus::default()),
             )),
         }
+    }
+
+    /// Names a conversation with the local model after its first exchange, and again when it has
+    /// roughly tripled — unless the user has named it (`rename_session`), which is final.
+    fn maybe_auto_title(&self, session_id: &str) {
+        let Some(provider) = std::iter::once(&self.llm).chain(self.fallbacks.iter()).find(|p| !p.is_cloud()).cloned() else { return };
+        let (first_user, first_asst, last_user, len) = {
+            let sessions = self.sessions.lock().unwrap();
+            let Some(state) = sessions.get(session_id) else { return };
+            if state.title_manual {
+                return;
+            }
+            let len = router::convo_len(&state.history);
+            let due = (state.title_ai_at == 0 && len >= 2) || (state.title_ai_at > 0 && len >= state.title_ai_at * 3 && len >= 8);
+            if !due {
+                return;
+            }
+            let text = |m: &Message| conversation_log::strip_preamble(m.display.as_deref().unwrap_or(&m.content)).trim().to_string();
+            let convo: Vec<&Message> = state.history.iter().filter(|m| router::is_turn(m)).collect();
+            let fu = convo.iter().find(|m| m.role == "user").map(|m| text(m)).unwrap_or_default();
+            let fa = convo.iter().find(|m| m.role == "assistant").map(|m| m.content.clone()).unwrap_or_default();
+            let lu = convo.iter().rev().find(|m| m.role == "user").map(|m| text(m));
+            (fu, fa, lu, len)
+        };
+        if first_user.is_empty() || !self.titling.lock().unwrap().insert(session_id.to_string()) {
+            return;
+        }
+        let sessions = self.sessions.clone();
+        let titling = self.titling.clone();
+        let session_id = session_id.to_string();
+        tokio::spawn(async move {
+            let title = session_store::generate_title(&provider, &first_user, &first_asst, last_user.as_deref()).await;
+            {
+                let mut guard = sessions.lock().unwrap();
+                if let Some(state) = guard.get_mut(&session_id) {
+                    if !state.title_manual {
+                        if let Some(t) = &title {
+                            state.title = Some(t.clone());
+                        }
+                        state.title_ai_at = len;
+                    }
+                }
+            }
+            persist_state(&sessions, &session_id);
+            titling.lock().unwrap().remove(&session_id);
+        });
+    }
+
+    /// One-time (per conversation) pass over saved conversations that were never AI-named: a title that
+    /// still equals the first message's opening is replaced by an AI title; anything else is treated as
+    /// typed by the user and left alone (and marked manual). Newest first, one at a time, in the background.
+    pub fn spawn_title_backfill(self: &Arc<Self>) {
+        let core = self.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_secs(25)).await;
+            let Some(provider) = std::iter::once(&core.llm).chain(core.fallbacks.iter()).find(|p| !p.is_cloud()).cloned() else { return };
+            let mut done = 0;
+            for s in session_store::list().into_iter().filter(|s| s.turns >= 2).take(120) {
+                if done >= 60 {
+                    break;
+                }
+                let Some(mut p) = session_store::load(&s.session_id) else { continue };
+                if p.title_manual || p.title_ai_at > 0 {
+                    continue;
+                }
+                let Some(path) = conversation_log::find_log_path_for_session(&core.obsidian, &s.session_id).await else { continue };
+                let Ok(history) = conversation_log::load_history_from_log(&core.obsidian, &path).await else { continue };
+                let text = |m: &Message| conversation_log::strip_preamble(m.display.as_deref().unwrap_or(&m.content)).trim().to_string();
+                let convo: Vec<&Message> = history.iter().filter(|m| router::is_turn(m)).collect();
+                let Some(first_user) = convo.iter().find(|m| m.role == "user").map(|m| text(m)) else { continue };
+                let fallback = session_store::title_from(&first_user);
+                let cur = p.title.clone().unwrap_or_default();
+                if !cur.is_empty() && cur != fallback && cur != "Untitled conversation" {
+                    p.title_manual = true; // someone typed it
+                    session_store::save(&s.session_id, &p);
+                    continue;
+                }
+                let first_asst = convo.iter().find(|m| m.role == "assistant").map(|m| m.content.clone()).unwrap_or_default();
+                let last_user = convo.iter().rev().find(|m| m.role == "user").map(|m| text(m));
+                if let Some(t) = session_store::generate_title(&provider, &first_user, &first_asst, last_user.as_deref()).await {
+                    p.title = Some(t.clone());
+                    p.title_ai_at = convo.len().max(2);
+                    session_store::save(&s.session_id, &p);
+                    if let Some(state) = core.sessions.lock().unwrap().get_mut(&s.session_id) {
+                        if !state.title_manual {
+                            state.title = Some(t);
+                            state.title_ai_at = p.title_ai_at;
+                        }
+                    }
+                    done += 1;
+                }
+                tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+            }
+            if done > 0 {
+                eprintln!("[loki-debug] titled {done} older conversation(s) with the local model");
+            }
+        });
     }
 
     /// Runs `knowledge::reconcile::reconcile_deleted_notes` once immediately, then on a 6-hour
@@ -434,6 +539,8 @@ impl Core {
             summary: p.summary,
             summarized_upto: p.summarized_upto,
             title: p.title,
+            title_manual: p.title_manual,
+            title_ai_at: p.title_ai_at,
             private_turns: p.private_turns,
             engine: p.engine,
             feedback: p.feedback,
@@ -1067,6 +1174,7 @@ impl Core {
         persist_state(&self.sessions, session_id);
         self.offload_exchange(session_id);
         self.maybe_summarize(session_id);
+        self.maybe_auto_title(session_id);
         conversation_log::log_conversation_turn(
             self.obsidian.clone(),
             self.knowledge.clone(),
@@ -1094,6 +1202,7 @@ impl Core {
             match guard.get_mut(session_id) {
                 Some(state) => {
                     state.title = Some(title.clone());
+                    state.title_manual = true;
                     true
                 }
                 None => false,
@@ -1102,6 +1211,7 @@ impl Core {
         match session_store::load(session_id) {
             Some(mut p) => {
                 p.title = Some(title.clone());
+                p.title_manual = true;
                 session_store::save(session_id, &p);
             }
             None if in_memory => persist_state(&self.sessions, session_id),
