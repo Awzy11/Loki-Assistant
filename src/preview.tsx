@@ -6,6 +6,7 @@ import HomePage from "./HomePage";
 import NeedsPage from "./NeedsPage";
 import TopNav from "./TopNav";
 import ChatLanding from "./ChatLanding";
+import Toast from "./Toast";
 import { parseRoute } from "./router";
 import type { Briefing, NeedsYou } from "./transport";
 
@@ -53,6 +54,8 @@ const page = q.get("page") ?? "home";
 const slug = q.get("slug") ?? "today";
 const route = parseRoute(page === "home" ? "/" : page === "needs" ? "/needs" : `/b/${slug}`);
 
+const chat0 = (<div className="loki-messages" style={{ padding: "1rem 0", minHeight: "40vh" }}><div className="loki-turn loki-turn-user"><div className="loki-turn-role">You</div>Catch me up on BOD.</div></div>);
+
 const chatLanding = (
   <>
     <div className="loki-messages" style={{ padding: "1rem 0" }}>
@@ -66,6 +69,20 @@ const chatLanding = (
       <label>Model{" "}<select defaultValue="x"><option value="x">☁ Claude sonnet (Loki's loop)</option><option>🔒 Ollama local-model-1.5:35b-a3b</option></select></label>
       <button type="button">Make default</button><button type="button">Back to default</button>
     </div>
+  </>
+);
+
+const queuePreview = (
+  <>
+    {chat0}
+    <div className="loki-queue">
+      <span>Queued next:</span>
+      <span className="loki-queue-item"><span>Also check my EOD note from yesterday</span><button type="button">✕</button></span>
+      <span className="loki-queue-item"><span>Then draft the research project ask email</span><button type="button">✕</button></span>
+      <button type="button">Clear</button>
+    </div>
+    <form className="loki-input-row"><textarea rows={1} placeholder="Loki is working — type here to queue your next message…" /><button type="submit" className="loki-queue-btn" disabled>Queue</button><button type="button" className="loki-stop">■ Stop</button></form>
+    <Toast toast={{ id: 1, kind: "ok", text: "Loki finished", detail: "Loki hook deploy plan", action: { label: "View", run: () => {} } }} onClose={() => {}} />
   </>
 );
 
@@ -86,6 +103,7 @@ createRoot(document.getElementById("root")!).render(
       {page === "brief" && <BriefingPage slug={slug} data={sample} onAsk={() => {}} />}
       {page === "chat" && chat}
       {page === "landing" && chatLanding}
+      {page === "queue" && queuePreview}
     </main>
   ),
 );
