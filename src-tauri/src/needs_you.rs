@@ -386,7 +386,7 @@ fn briefing(kind: &str, title: &str, blurb: &str, pill: &str, link: Option<&str>
 /// First sentence (up to ~`max` characters) of a paragraph, markdown removed.
 pub fn first_sentence(text: &str, max: usize) -> String {
     let t = clean_md(text);
-    let cut = t.find(". ").map(|i| i + 1).unwrap_or(t.len());
+    let cut = t.find(". ").map(|i| t[..=i].chars().count()).unwrap_or_else(|| t.chars().count());
     let s: String = t.chars().take(cut.min(max)).collect();
     if s.chars().count() < t.chars().count() && cut > max { format!("{}…", s.trim_end()) } else { s }
 }
@@ -2166,6 +2166,11 @@ mod tests {
         let nax = n.rows.iter().find(|r| r.head.starts_with("NetAlertX")).unwrap();
         assert_eq!((nax.text.as_str(), nax.status.as_deref()), ("exited", Some("warn")));
         assert_eq!(n.blurb, "1 thing to look at");
+    }
+
+    #[test]
+    fn first_sentence_counts_characters_not_bytes() {
+        assert_eq!(first_sentence("Dash — then more – still. Next one here", 100), "Dash — then more – still.");
     }
 
     #[test]

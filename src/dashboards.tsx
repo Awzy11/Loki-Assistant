@@ -691,7 +691,7 @@ function Finance({ b }: { b: Briefing }) {
   const daysTo = (iso: string) => Math.round((new Date(`${iso}T12:00:00`).getTime() - Date.now()) / 86_400_000);
   return (
     <Shell b={b}>
-      <p className="mx-notice" style={{ color: "var(--text-dim)" }}>These figures are shown only on this page. They are never sent to any model, and Loki's assistants can't read them.</p>
+      <p className="mx-notice" style={{ color: "var(--text-dim)" }}>These figures are shown only on this page. Loki doesn't send them to any model.</p>
       <Kpis items={[
         { n: used !== null ? `${used}%` : "—", label: "Of the month's budget used", tone: used !== null && used > 100 ? "bad" : used !== null && used > 85 ? "warn" : "" },
         { n: money(spent), label: "Spent this month" },
