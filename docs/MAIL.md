@@ -18,11 +18,11 @@ local model as the `mail_inbox` and `mail_read` tools. **Email is Tier 3: it nev
    Add both accounts under **Test users**. Then click **Publish app** (status "In production") — in "Testing" status Google expires
    refresh tokens after 7 days. An unverified app only shows a warning ("Google hasn't verified this app" → Advanced → continue), and
    only for accounts you use.
-4. APIs & Services → Credentials → Create credentials → **OAuth client ID** → type **Desktop app** → download the JSON.
+4. APIs & Services → Credentials → Create credentials → **OAuth client ID** → type **Desktop app** → create → **Download JSON**. It lands in ~/Downloads as `client_secret_<numbers>.apps.googleusercontent.com.json` (the `*` in the commands below matches that name).
 5. On the laptop, once per account:
    ```
-   ~/Desktop/Loki/ops/gmail-auth.py ~/Downloads/client_secret_XXXX.json someone@example.com
-   ~/Desktop/Loki/ops/gmail-auth.py ~/Downloads/client_secret_XXXX.json someone@example.com
+   ~/Desktop/Loki/ops/gmail-auth.py ~/Downloads/client_secret*.json someone@example.com
+   ~/Desktop/Loki/ops/gmail-auth.py ~/Downloads/client_secret*.json someone@example.com
    ```
    Each opens Google's consent page for the **read-only** scope, checks you approved the right account, and installs the token on loki-host
    (`~/.config/loki/gmail_tokens/<email>.json`, mode 600; the client file goes to `~/.config/loki/gmail_client.json`). Tokens are never printed.

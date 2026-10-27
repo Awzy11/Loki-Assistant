@@ -2,8 +2,8 @@
 """Authorize one Gmail account for Loki's local models (read-only) and install its token on loki-host.
 
 Run on the LAPTOP (it has a browser):
-    ops/gmail-auth.py ~/Downloads/client_secret_XXXX.json someone@example.com
-    ops/gmail-auth.py ~/Downloads/client_secret_XXXX.json someone@example.com
+    ops/gmail-auth.py ~/Downloads/client_secret*.json someone@example.com
+    ops/gmail-auth.py ~/Downloads/client_secret*.json someone@example.com
 
 What it does: opens Google's consent page for the read-only scope, waits for the approval on a
 loopback port, checks the approved account is the one you named, then copies the refresh token to
@@ -20,6 +20,16 @@ def main():
     if len(sys.argv) != 3:
         sys.exit(__doc__)
     client_path, email = os.path.expanduser(sys.argv[1]), sys.argv[2].strip().lower()
+    if not os.path.exists(client_path):
+        # "client_secret_XXXX.json" in the docs is a placeholder: use the newest real download if there is one.
+        import glob
+        found = sorted(glob.glob(os.path.expanduser("~/Downloads/client_secret*.json")), key=os.path.getmtime)
+        if not found:
+            sys.exit(f"No file at {client_path}, and no client_secret*.json in ~/Downloads.\n"
+                     "Finish the Google Cloud steps first (docs/MAIL.md, step 4): Credentials → Create credentials → OAuth client ID → "
+                     "Desktop app, then click Download JSON. The file is named like client_secret_<numbers>.apps.googleusercontent.com.json")
+        client_path = found[-1]
+        print("Using", client_path)
     raw = json.load(open(client_path))
     c = raw.get("installed") or raw.get("web")
     if not c:
