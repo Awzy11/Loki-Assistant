@@ -910,3 +910,6 @@ export const mailReviewStatus = async (): Promise<MailReviewStatus> => (await au
 export const mailReviewStart = async (): Promise<void> => void (await authed("/api/v1/mail/review/start", { method: "POST" }));
 export const mailReviewPage = async (): Promise<Briefing> => (await authed("/api/v1/mail/review")).json();
 export const mailPlanText = async (): Promise<string> => (await authed("/api/v1/mail/plan")).text();
+export async function runImprove(): Promise<string> {
+  return (await authed("/api/v1/improve/run", { method: "POST" })).text();
+}

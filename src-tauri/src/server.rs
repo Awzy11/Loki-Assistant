@@ -312,6 +312,7 @@ pub fn router(core: Arc<Core>, static_dir: Option<PathBuf>) -> Router {
         .route("/api/v1/mail/review/status", get(v1_mail_review_status))
         .route("/api/v1/mail/review", get(v1_mail_review))
         .route("/api/v1/mail/plan", get(v1_mail_plan))
+        .route("/api/v1/improve/run", post(v1_improve_run))
         .route("/api/v1/context", get(v1_context))
         .route("/api/v1/context/settings", post(v1_context_settings))
         .route("/api/v1/troubleshoot", post(v1_troubleshoot).layer(axum::extract::DefaultBodyLimit::max(40 * 1024 * 1024)))
@@ -712,6 +713,10 @@ async fn v1_mail_review(State(core): State<Arc<Core>>) -> Json<crate::needs_you:
 }
 
 /// `GET /api/v1/mail/plan` — the drafted cleanup plan as plain text.
+async fn v1_improve_run(State(core): State<Arc<Core>>) -> String {
+    core.improve_run().await
+}
+
 async fn v1_mail_plan(State(core): State<Arc<Core>>) -> String {
     core.mail_plan()
 }

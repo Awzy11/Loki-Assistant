@@ -1580,6 +1580,29 @@ impl Core {
         crate::needs_you::mail_review_briefing(&self.mail_review.lock().unwrap(), crate::needs_you::now_unix() * 1000)
     }
 
+    /// Self-improvement step 1: summarize recent failures and have the local model draft pending lessons.
+    /// Returns the evidence digest plus how many lessons were queued.
+    pub async fn improve_run(&self) -> String {
+        const DAYS: u64 = 7;
+        let d = crate::improve::digest(DAYS);
+        let evidence = crate::improve::render(&d, DAYS);
+        if d.failures.is_empty() && d.step_limit_hits == 0 {
+            return format!("{evidence}\nNothing to learn from yet.");
+        }
+        let Some(provider) = std::iter::once(&self.llm).chain(self.fallbacks.iter()).find(|p| !p.is_cloud()).cloned() else {
+            return format!("{evidence}\nNo local model is available to draft lessons.");
+        };
+        let (system, user) = crate::improve::prompt(&d, DAYS);
+        let msgs = vec![Message::system(system), Message::user(user)];
+        let reply = match tokio::time::timeout(std::time::Duration::from_secs(150), provider.chat_low_effort(&msgs)).await {
+            Ok(Ok(r)) => r.content,
+            _ => return format!("{evidence}\nThe local model didn't answer in time; try again."),
+        };
+        let lessons = crate::improve::parse_lessons(&reply);
+        let added = crate::lessons::add_pending(&lessons, &format!("improve:{}", crate::conversation_log::date_format("%Y-%m-%d").unwrap_or_default()));
+        format!("{evidence}\nQueued {added} pending lesson(s) on the Lessons tab for your approval.")
+    }
+
     /// The drafted cleanup plan for every reviewed mailbox, as text.
     pub fn mail_plan(&self) -> String {
         let r = self.mail_review.lock().unwrap();

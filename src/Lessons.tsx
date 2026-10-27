@@ -1,10 +1,12 @@
 import { useEffect, useState } from "react";
-import { getLessons, setAuditAuto, updateLesson, type Lesson } from "./transport";
+import { getLessons, runImprove, setAuditAuto, updateLesson, type Lesson } from "./transport";
 
 export default function Lessons() {
   const [lessons, setLessons] = useState<Lesson[]>([]);
   const [auto, setAuto] = useState<"off" | "downvotes" | "all_local">("downvotes");
   const [error, setError] = useState<string | null>(null);
+  const [finding, setFinding] = useState(false);
+  const [evidence, setEvidence] = useState("");
 
   function refresh() {
     getLessons()
@@ -23,6 +25,18 @@ export default function Lessons() {
     } catch (e) {
       setError(String(e));
     }
+  }
+
+  async function findLessons() {
+    setFinding(true);
+    setEvidence("");
+    try {
+      setEvidence(await runImprove());
+      refresh();
+    } catch (e) {
+      setError(String(e));
+    }
+    setFinding(false);
   }
 
   function edit(l: Lesson) {
@@ -76,6 +90,11 @@ export default function Lessons() {
           <option value="all_local">Every local-model reply (uses more Claude)</option>
         </select>
       </label>
+      <div className="loki-lessons-find">
+        <button disabled={finding} onClick={() => void findLessons()}>{finding ? "Reading the last 7 days…" : "Find lessons from recent failures"}</button>
+        <span className="loki-lessons-hint"> Counts failed tool calls and step-limit hits; the local model drafts a few lessons that wait here for approval.</span>
+        {evidence && <pre className="loki-plan">{evidence}</pre>}
+      </div>
       {error && <div className="loki-error">{error}</div>}
       {group("pending", "Waiting for approval", "Suggested by audits.")}
       {group("approved", "In force", "Injected into the local model's prompt.")}
