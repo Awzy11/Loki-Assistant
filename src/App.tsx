@@ -126,7 +126,7 @@ function App() {
   routeRef.current = route;
   const queueSid = getCurrentSessionId() ?? "";
   useEffect(() => {
-    const names: Record<string, string> = { home: "Home", needs: "Needs you", needslist: "Needs you", chat: "Chat", reports: "Reports", lessons: "Lessons", settings: "Settings", brief: "Briefing", day: "Day" };
+    const names: Record<string, string> = { home: "Home", needs: "Needs you", needslist: "Needs you", chat: "Chat", improve: "Improve", reports: "Reports", lessons: "Lessons", settings: "Settings", brief: "Briefing", day: "Day" };
     document.title = route.name === "home" ? "Loki" : `Loki — ${names[route.name] ?? ""}`;
   }, [route.name]);
   const [showTroubleshoot, setShowTroubleshoot] = useState(false);
@@ -746,6 +746,7 @@ function App() {
       {route.name === "needslist" && <NeedsYouPage onAsk={askLoki} />}
       {route.name === "brief" && <BriefingPage slug={route.slug} data={needs.data} onAsk={askLoki} />}
       {route.name === "mailreview" && <MailReviewPage onAsk={askLoki} />}
+      {route.name === "improve" && <><Lessons /><Reports /></>}
       {route.name === "reports" && <Reports />}
       {route.name === "lessons" && <Lessons />}
       {route.name === "settings" && <Settings />}

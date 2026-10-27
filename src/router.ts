@@ -35,6 +35,7 @@ export type Route =
   | { name: "day"; date: string }
   | { name: "chat"; id?: string }
   | { name: "mailreview" }
+  | { name: "improve" }
   | { name: "reports" }
   | { name: "lessons" }
   | { name: "settings" };
@@ -49,6 +50,7 @@ export function parseRoute(path: string): Route {
   if (p === "/day" || p.startsWith("/day/")) return { name: "day", date: p.slice(5) };
   if (p === "/chat") return { name: "chat" };
   if (p.startsWith("/chat/")) return { name: "chat", id: decodeURIComponent(p.slice(6)) };
+  if (p === "/improve") return { name: "improve" };
   if (p === "/reports") return { name: "reports" };
   if (p === "/lessons") return { name: "lessons" };
   if (p === "/settings") return { name: "settings" };

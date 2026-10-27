@@ -16,8 +16,7 @@ export default function TopNav({ route, data, onTroubleshoot }: { route: Route; 
         </button>
         <nav className="loki-topnav-links" aria-label="App">
           <button type="button" className={cls(route.name === "chat")} onClick={() => navigate("/chat")}>Chat</button>
-          <button type="button" className={cls(route.name === "reports")} onClick={() => navigate("/reports")}>Reports</button>
-          <button type="button" className={cls(route.name === "lessons")} onClick={() => navigate("/lessons")}>Lessons</button>
+          <button type="button" className={cls(route.name === "improve" || route.name === "reports" || route.name === "lessons")} onClick={() => navigate("/improve")}>Improve</button>
           <button type="button" className={cls(route.name === "settings")} onClick={() => navigate("/settings")}>Settings</button>
           <button type="button" onClick={onTroubleshoot} title="Have Claude look at this chat, its logs and this screen">Troubleshoot</button>
         </nav>
