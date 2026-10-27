@@ -317,6 +317,7 @@ pub fn router(core: Arc<Core>, static_dir: Option<PathBuf>) -> Router {
         .route("/api/v1/mail/inbox/status", get(v1_mail_inbox_status))
         .route("/api/v1/mail/inbox/scan", post(v1_mail_inbox_scan))
         .route("/api/v1/mail/inbox/act", post(v1_mail_inbox_act))
+        .route("/api/v1/mail/inbox/message", get(v1_mail_inbox_message))
         .route("/api/v1/mail/inbox/draft", post(v1_mail_inbox_draft))
         .route("/api/v1/context", get(v1_context))
         .route("/api/v1/context/settings", post(v1_context_settings))
@@ -741,6 +742,12 @@ async fn v1_mail_inbox_scan(State(core): State<Arc<Core>>, Json(req): Json<Inbox
     let Some(p) = core.local_llm() else { return Err((StatusCode::SERVICE_UNAVAILABLE, "no local model is available".into())) };
     tokio::spawn(crate::mail_inbox::scan(p, req.matrix));
     Ok(StatusCode::ACCEPTED)
+}
+
+/// `GET /api/v1/mail/inbox/message?account=&id=` — one message's text for the in-app viewer.
+async fn v1_mail_inbox_message(Query(params): Query<HashMap<String, String>>) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    let (Some(a), Some(i)) = (params.get("account"), params.get("id")) else { return Err((StatusCode::BAD_REQUEST, "account and id are required".into())) };
+    crate::mail::read_message(a, i).await.map(Json).map_err(|e| (StatusCode::BAD_REQUEST, e))
 }
 
 #[derive(Deserialize)]

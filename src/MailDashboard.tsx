@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
 import { navigate } from "./router";
-import { mailInbox, mailInboxAct, mailInboxDraft, mailInboxScan, type InboxItem, type InboxPage } from "./transport";
+import { mailInbox, mailInboxAct, mailInboxDraft, mailInboxMessage, mailInboxScan, type InboxItem, type InboxMessage, type InboxPage } from "./transport";
 
 type Dim = "account" | "category" | "urgency" | "class" | "status" | "age" | "quadrant";
 type Filters = Record<Dim, Set<string>>;
@@ -36,6 +36,13 @@ const when = (ms: number) => {
   return new Date(ms).toLocaleDateString([], { month: "short", day: "numeric" });
 };
 const key = (i: InboxItem) => `${i.account}|${i.id}`;
+const gmailLink = (i: InboxItem) => `https://mail.google.com/mail/?authuser=${encodeURIComponent(i.account)}#all/${i.id}`;
+
+/** Plain text with links made clickable. Never rendered as HTML. */
+function Linked({ text }: { text: string }) {
+  const parts = text.split(/(https?:\/\/[^\s<>"')]+)/g);
+  return <>{parts.map((p, n) => (n % 2 ? <a key={n} href={p} target="_blank" rel="noreferrer noopener">{p}</a> : <Fragment key={n}>{p}</Fragment>))}</>;
+}
 
 function valueOf(i: InboxItem, d: Dim): string[] {
   switch (d) {
@@ -59,6 +66,8 @@ export default function MailDashboard() {
   const [sel, setSel] = useState<Set<string>>(new Set());
   const [busy, setBusy] = useState<string | null>(null);
   const [notice, setNotice] = useState("");
+  const [viewing, setViewing] = useState<InboxItem | null>(null);
+  const [msg, setMsg] = useState<InboxMessage | "loading" | null>(null);
   const [drafts, setDrafts] = useState<Record<string, { text: string; saved: string } | "busy">>({});
 
   const load = useCallback(async () => {
@@ -121,6 +130,28 @@ export default function MailDashboard() {
       setError(String(e));
     }
   }
+  async function openMessage(i: InboxItem) {
+    setViewing(i);
+    setMsg("loading");
+    try {
+      setMsg(await mailInboxMessage(i.account, i.id));
+    } catch (e) {
+      setMsg(null);
+      setViewing(null);
+      setError(String(e));
+    }
+  }
+  const closeViewer = () => {
+    setViewing(null);
+    setMsg(null);
+  };
+  useEffect(() => {
+    if (!viewing) return;
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && closeViewer();
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [viewing]);
+
   async function scan(matrix: boolean) {
     setError("");
     try {
@@ -162,7 +193,7 @@ export default function MailDashboard() {
       <div key={k} className={`mx-row ${i.unread ? "unread" : ""} ${i.urgency === "discard" ? "discard" : ""}`} style={{ ["--cat" as string]: `var(--cat-${i.category || "other"})` }}>
         <input type="checkbox" checked={sel.has(k)} onChange={() => setSel((s) => { const n = new Set(s); n.has(k) ? n.delete(k) : n.add(k); return n; })} aria-label="Select message" />
         <div className="mx-main">
-          <div className="mx-subject">{i.subject || "(no subject)"}</div>
+          <button type="button" className="mx-subject mx-open" onClick={() => void openMessage(i)} title="Read it here">{i.subject || "(no subject)"}</button>
           <div className="mx-meta">
             {sender(i.from)} · {when(i.at_ms)}
             {view === "list" && <> · {i.account}</>}
@@ -185,6 +216,8 @@ export default function MailDashboard() {
           )}
         </div>
         <div className="mx-acts">
+          <button type="button" title="Read it here" onClick={() => void openMessage(i)}>👁 View</button>
+          <a className="mx-link" href={gmailLink(i)} target="_blank" rel="noreferrer noopener" title="Open this message in Gmail">Gmail ↗</a>
           <button type="button" title={i.unread ? "Mark read" : "Mark unread"} disabled={!!busy} onClick={() => void act([i], i.unread ? "read" : "unread")}>{i.unread ? "✓ Mark read" : "Mark unread"}</button>
           <button type="button" title="Draft a reply with the local model (saved to Gmail drafts, never sent)" disabled={dr === "busy"} onClick={() => void draft(i)}>{dr === "busy" ? "Drafting…" : "✎ Draft"}</button>
           <button type="button" title="Move to Trash" disabled={!!busy} onClick={() => void act([i], "trash")}>🗑 Trash</button>
@@ -320,6 +353,53 @@ export default function MailDashboard() {
         </div>
       ) : (
         <div className="mx-col">{order(shown).map(row)}</div>
+      )}
+      {viewing && (
+        <div className="mx-overlay" onClick={closeViewer}>
+          <aside className="mx-viewer" onClick={(e) => e.stopPropagation()} role="dialog" aria-label="Message">
+            <div className="mx-viewer-top">
+              <div className="mx-tags">
+                <span className="mx-chip cat" style={{ ["--cat" as string]: `var(--cat-${viewing.category || "other"})` }}><i />{cap(viewing.category || "other")}</span>
+                <span className={`mx-chip urg urg-${viewing.urgency || "routine"}`}>{URG_ICON[viewing.urgency || "routine"]} {cap(viewing.urgency || "routine")}</span>
+                {viewing.quadrant && <span className="mx-chip q">{QUAD_LABEL[viewing.quadrant]}{viewing.gain ? ` · ${GAIN_LABEL[viewing.gain]}` : ""}</span>}
+              </div>
+              <button type="button" className="mx-x" onClick={closeViewer} aria-label="Close">✕</button>
+            </div>
+            {msg === "loading" || !msg ? (
+              <p className="loki-home-note">Loading the message…</p>
+            ) : (
+              <>
+                <h3 className="mx-viewer-subject">{msg.subject || "(no subject)"}</h3>
+                <dl className="mx-viewer-meta">
+                  <dt>From</dt><dd>{msg.from}</dd>
+                  <dt>To</dt><dd>{msg.to}</dd>
+                  {msg.cc && <><dt>Cc</dt><dd>{msg.cc}</dd></>}
+                  <dt>Date</dt><dd>{msg.date}</dd>
+                  <dt>Account</dt><dd>{msg.account}</dd>
+                </dl>
+                {(viewing.next || viewing.why) && <div className="mx-why">{viewing.next ? `Next: ${viewing.next}` : viewing.why}</div>}
+                {msg.attachments.length > 0 && <div className="mx-attach">Attachments: {msg.attachments.join(", ")} (open in Gmail to download)</div>}
+                <pre className="mx-viewer-body"><Linked text={msg.body || "(no text in this message)"} /></pre>
+                <div className="mx-viewer-actions">
+                  <a className="loki-chipbtn" href={msg.link} target="_blank" rel="noreferrer noopener">Open in Gmail ↗</a>
+                  <button type="button" className="loki-chipbtn" disabled={!!busy} onClick={() => void act([viewing], viewing.unread ? "read" : "unread").then(() => setViewing(null))}>{viewing.unread ? "Mark read & close" : "Mark unread & close"}</button>
+                  <button type="button" className="loki-chipbtn" disabled={drafts[key(viewing)] === "busy"} onClick={() => void draft(viewing)}>{drafts[key(viewing)] === "busy" ? "Drafting…" : "✎ Draft reply"}</button>
+                  <button type="button" className="loki-chipbtn" disabled={!!busy} onClick={() => void act([viewing], "trash").then(() => closeViewer())}>🗑 Trash</button>
+                </div>
+                {(() => {
+                  const dr = drafts[key(viewing)];
+                  return dr && dr !== "busy" ? (
+                    <div className="mx-draft">
+                      <div className="mx-draft-note">{dr.saved}</div>
+                      <pre>{dr.text}</pre>
+                      <button type="button" className="loki-chipbtn" onClick={() => void navigator.clipboard?.writeText(dr.text)}>Copy</button>
+                    </div>
+                  ) : null;
+                })()}
+              </>
+            )}
+          </aside>
+        </div>
       )}
     </div>
   );

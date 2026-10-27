@@ -512,6 +512,37 @@ pub async fn tool_read(args: &Value) -> Result<String, String> {
     Err("no message with that id in the accounts searched".into())
 }
 
+/// One message for the in-app viewer (the owner's own click): headers, readable text (HTML tags removed, never rendered as
+/// HTML), attachment names and a Gmail link. Reading does not mark it read.
+pub async fn read_message(account: &str, id: &str) -> Result<Value, String> {
+    let cfg = load_config().ok_or("Mail isn't set up on this server")?;
+    let acct = pick(&cfg, Some(account)).into_iter().next().ok_or("unknown account")?.clone();
+    if id.is_empty() || !id.chars().all(|c| c.is_ascii_alphanumeric()) {
+        return Err("bad message id".into());
+    }
+    let token = access_token(&cfg, &acct).await?;
+    let m = api_get(&token, &format!("messages/{id}"), &[("format", "full".to_string())]).await?;
+    let h = |n: &str| m["payload"]["headers"].as_array().and_then(|a| a.iter().find(|x| x["name"].as_str().is_some_and(|k| k.eq_ignore_ascii_case(n)))).and_then(|x| x["value"].as_str()).unwrap_or("").to_string();
+    fn names(p: &Value, out: &mut Vec<String>) {
+        if let Some(f) = p["filename"].as_str().filter(|f| !f.is_empty()) {
+            out.push(f.to_string());
+        }
+        for c in p["parts"].as_array().into_iter().flatten() {
+            names(c, out);
+        }
+    }
+    let mut attachments = Vec::new();
+    names(&m["payload"], &mut attachments);
+    let body = parse_body(&m);
+    let body: String = body.chars().take(40_000).collect();
+    Ok(json!({
+        "account": acct.email, "id": id, "from": h("From"), "to": h("To"), "cc": h("Cc"), "subject": h("Subject"), "date": h("Date"),
+        "body": body, "attachments": attachments,
+        "unread": m["labelIds"].as_array().is_some_and(|l| l.iter().any(|x| x == "UNREAD")),
+        "link": format!("https://mail.google.com/mail/?authuser={}#all/{}", urlencoding::encode(&acct.email), id),
+    }))
+}
+
 fn data_cache() -> &'static Mutex<Option<(Instant, Vec<(String, Option<u64>, Vec<MsgMeta>)>)>> {
     static C: OnceLock<Mutex<Option<(Instant, Vec<(String, Option<u64>, Vec<MsgMeta>)>)>>> = OnceLock::new();
     C.get_or_init(|| Mutex::new(None))

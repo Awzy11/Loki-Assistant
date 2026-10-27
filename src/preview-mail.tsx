@@ -25,9 +25,11 @@ const page = { status: "done", phase: "Finished", done: 0, total: 0, error: "", 
 const real = window.fetch.bind(window);
 window.fetch = (input: RequestInfo | URL, init?: RequestInit) => {
   const u = String(input);
+  if (u.includes("/api/v1/mail/inbox/message")) return Promise.resolve(new Response(JSON.stringify({ account: A, id: "2", from: "Course Office <office@school.example>", to: A, cc: "", subject: "Assignment 2304 due Friday", date: "Mon, 26 Oct 2026 09:12:00 -0400", body: "Hello,\n\nThis is a reminder that the 2304 writing assignment is due Friday at 1700.\nSubmission link: https://school.example/submit/2304\n\nThanks,\nCourse Office", attachments: ["Prompt.pdf"], unread: false, link: "https://mail.google.com/" })));
   if (u.includes("/api/v1/mail/inbox/draft")) return Promise.resolve(new Response(JSON.stringify({ draft: "Hi,\n\nThursday at 10:00 works for me.\n\nAustin", saved: "Saved as a draft in someone@example.com. Nothing was sent." })));
   if (u.includes("/api/v1/mail/inbox")) return Promise.resolve(new Response(JSON.stringify(page)));
   return real(input, init);
 };
 try { localStorage.setItem("loki_api_token", "preview"); } catch { /* ignore */ }
 createRoot(document.getElementById("root")!).render(<div className="loki-shell"><MailDashboard /></div>);
+if (location.search.includes("open=1")) setTimeout(() => (document.querySelectorAll(".mx-open")[1] as HTMLElement | undefined)?.click(), 600);

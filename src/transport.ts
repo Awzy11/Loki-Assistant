@@ -951,3 +951,6 @@ export const mailInboxAct = async (account: string, ids: string[], action: "read
   (await authed("/api/v1/mail/inbox/act", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ account, ids, action }) })).text();
 export const mailInboxDraft = async (account: string, id: string): Promise<{ draft: string; saved: string }> =>
   (await authed("/api/v1/mail/inbox/draft", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ account, id }) })).json();
+export type InboxMessage = { account: string; id: string; from: string; to: string; cc: string; subject: string; date: string; body: string; attachments: string[]; unread: boolean; link: string };
+export const mailInboxMessage = async (account: string, id: string): Promise<InboxMessage> =>
+  (await authed(`/api/v1/mail/inbox/message?account=${encodeURIComponent(account)}&id=${encodeURIComponent(id)}`)).json();
