@@ -240,8 +240,23 @@ pub async fn list(cfg: &MailConfig, acct: &Account, query: &str, limit: usize) -
 
 /// Gmail's estimate of how many messages match a search (one cheap call).
 pub async fn count_matching(cfg: &MailConfig, acct: &Account, query: &str) -> Option<u64> {
+    // resultSizeEstimate is capped (~200) and unreliable, so count exactly by paging ids (500 per call).
     let token = access_token(cfg, acct).await.ok()?;
-    api_get(&token, "messages", &[("q", query.to_string()), ("maxResults", "1".to_string())]).await.ok()?["resultSizeEstimate"].as_u64()
+    let mut total: u64 = 0;
+    let mut page: Option<String> = None;
+    for _ in 0..400 {
+        let mut q = vec![("q", query.to_string()), ("maxResults", "500".to_string()), ("fields", "nextPageToken,messages/id".to_string())];
+        if let Some(p) = &page {
+            q.push(("pageToken", p.clone()));
+        }
+        let v = api_get(&token, "messages", &q).await.ok()?;
+        total += v["messages"].as_array().map_or(0, |a| a.len() as u64);
+        page = v["nextPageToken"].as_str().map(String::from);
+        if page.is_none() {
+            break;
+        }
+    }
+    Some(total)
 }
 
 /// Up to `n` messages matching a search (newest first), metadata only, fetched a few at a time.
