@@ -4,8 +4,9 @@
 //!   (the file Google's console downloads) and one refresh token per account in
 //!   `~/.config/loki/gmail_tokens/<email>.json` (both mode 600, never in config.toml, the repo,
 //!   the vault or a chat). `ops/gmail-auth.py` creates the token files.
-//! * Scope today is `gmail.readonly`, enforced by Google itself. Mark-as-read, trash and drafts need
-//!   a later re-approval with a wider scope — and nothing here can send mail.
+//! * Scope is `gmail.modify` (re-authorized 2026-10-27): mark read, labels, Trash and drafts. That scope can also send
+//!   mail, so "no send, no permanent delete" is enforced here in code (see `tests::never_sends_or_deletes_for_good`).
+//!   Write tools are `ConfirmRequired`, work in batches with an exact count first, and Trash skips starred mail.
 //! * The agent tools built on this (`mail_inbox`, `mail_read`) are `Tier::LocalOnly` and are refused
 //!   outright when the model answering is a cloud one.
 
@@ -322,6 +323,134 @@ fn ago_ms(now_ms: i64, at_ms: i64) -> String {
     if s < 5400 { format!("{} min", (s / 60).max(1)) } else if s < 172_800 { format!("{} h", (s + 1800) / 3600) } else { format!("{} d", (s + 43_200) / 86_400) }
 }
 
+async fn api_post(token: &str, path: &str, body: &Value) -> Result<Value, String> {
+    let res = http().post(format!("https://gmail.googleapis.com/gmail/v1/users/me/{path}")).bearer_auth(token).json(body).send().await.map_err(|e| e.to_string())?;
+    if !res.status().is_success() {
+        let code = res.status();
+        let text = res.text().await.unwrap_or_default();
+        let why = if code.as_u16() == 403 && text.contains("insufficientPermissions") { " (this account is still on the read-only scope; re-run ops/gmail-auth.py with --modify)" } else { "" };
+        return Err(format!("Gmail returned {code}{why}"));
+    }
+    Ok(res.json().await.unwrap_or(Value::Null))
+}
+
+/// Message ids matching a search, newest first, up to `cap`.
+pub async fn all_ids(cfg: &MailConfig, acct: &Account, query: &str, cap: usize) -> Result<Vec<String>, String> {
+    let token = access_token(cfg, acct).await?;
+    let mut ids: Vec<String> = Vec::new();
+    let mut page: Option<String> = None;
+    while ids.len() < cap {
+        let mut q = vec![("q", query.to_string()), ("maxResults", (cap - ids.len()).min(500).to_string()), ("fields", "nextPageToken,messages/id".to_string())];
+        if let Some(p) = &page {
+            q.push(("pageToken", p.clone()));
+        }
+        let v = api_get(&token, "messages", &q).await?;
+        ids.extend(v["messages"].as_array().into_iter().flatten().filter_map(|m| m["id"].as_str().map(String::from)));
+        page = v["nextPageToken"].as_str().map(String::from);
+        if page.is_none() {
+            break;
+        }
+    }
+    Ok(ids)
+}
+
+/// A search must name what it selects (a label, tab, sender, age, …); a bare word could match anything.
+pub fn check_query(q: &str) -> Result<String, String> {
+    let q = q.trim();
+    const KEYS: [&str; 14] = ["in:", "label:", "category:", "from:", "to:", "subject:", "older_than:", "newer_than:", "before:", "after:", "is:", "has:", "list:", "larger:"];
+    if q.is_empty() || !KEYS.iter().any(|k| q.contains(k)) {
+        return Err("The query must use at least one Gmail operator such as in:inbox, category:updates, from:…, older_than:30d or label:…".into());
+    }
+    Ok(q.to_string())
+}
+
+/// The id of a label by name, created if it doesn't exist yet.
+async fn label_id(token: &str, name: &str) -> Result<String, String> {
+    let list = api_get(token, "labels", &[]).await?;
+    if let Some(id) = list["labels"].as_array().into_iter().flatten().find(|l| l["name"].as_str() == Some(name)).and_then(|l| l["id"].as_str()) {
+        return Ok(id.to_string());
+    }
+    let made = api_post(token, "labels", &json!({ "name": name, "labelListVisibility": "labelShow", "messageListVisibility": "show" })).await?;
+    made["id"].as_str().map(String::from).ok_or_else(|| "Gmail didn't return the new label's id".to_string())
+}
+
+/// Tool: exact count for a search in one account (counts only).
+pub async fn tool_count(args: &Value) -> Result<String, String> {
+    let cfg = load_config().ok_or("Mail isn't set up on this server")?;
+    let query = check_query(args["query"].as_str().unwrap_or(""))?;
+    let mut lines = Vec::new();
+    for acct in pick(&cfg, args["account"].as_str()) {
+        lines.push(format!("{}: {} messages match", acct.email, count_matching(&cfg, acct, &query).await.ok_or("couldn't count")?));
+    }
+    Ok(lines.join("\n"))
+}
+
+/// Tool: act on messages matching a search, one account at a time, in a capped batch. `action` is `read`, `label` or
+/// `trash`. The caller must pass the count it saw (`expected_count`); a search that now matches more than 20% above
+/// that is refused. Trash never takes starred, sent or draft mail and is never permanent.
+pub async fn tool_act(action: &str, args: &Value) -> Result<String, String> {
+    let cfg = load_config().ok_or("Mail isn't set up on this server")?;
+    let account = args["account"].as_str().filter(|a| !a.is_empty() && *a != "all").ok_or("name one account")?;
+    let acct = pick(&cfg, Some(account)).into_iter().next().ok_or("unknown account")?.clone();
+    let mut query = check_query(args["query"].as_str().unwrap_or(""))?;
+    let expected = args["expected_count"].as_u64().ok_or("expected_count is required: run mail_count first and pass its number")? as usize;
+    if action == "trash" {
+        query.push_str(" -is:starred -in:sent -in:drafts");
+    }
+    let limit = (args["limit"].as_u64().unwrap_or(500) as usize).clamp(1, 1000);
+    let actual = count_matching(&cfg, &acct, &query).await.ok_or("couldn't count")? as usize;
+    if actual == 0 {
+        return Ok("Nothing matches; nothing changed.".into());
+    }
+    if actual as f64 > expected as f64 * 1.2 + 5.0 {
+        return Err(format!("Stopped: the search matches {actual} messages, more than 20% above the {expected} you expected. Nothing changed. Re-check the query."));
+    }
+    let token = access_token(&cfg, &acct).await?;
+    let (add, remove, done): (Vec<String>, Vec<String>, &str) = match action {
+        "read" => (vec![], vec!["UNREAD".into()], "marked read"),
+        "trash" => (vec!["TRASH".into()], vec!["INBOX".into()], "moved to Trash"),
+        "label" => {
+            let name = args["label"].as_str().filter(|l| l.starts_with("Loki/")).ok_or("label must start with Loki/ (e.g. Loki/Junk)")?;
+            (vec![label_id(&token, name).await?], vec![], "labelled")
+        }
+        _ => return Err("unknown action".into()),
+    };
+    let ids = all_ids(&cfg, &acct, &query, limit).await?;
+    for chunk in ids.chunks(1000) {
+        api_post(&token, "messages/batchModify", &json!({ "ids": chunk, "addLabelIds": add, "removeLabelIds": remove })).await?;
+    }
+    *data_cache().lock().unwrap() = None;
+    Ok(format!("{}: {} messages {done}. {} more still match.", acct.email, ids.len(), actual.saturating_sub(ids.len())))
+}
+
+/// Tool: save a reply to one message as a Gmail DRAFT (never sent).
+pub async fn tool_draft(args: &Value) -> Result<String, String> {
+    use base64::Engine;
+    let cfg = load_config().ok_or("Mail isn't set up on this server")?;
+    let account = args["account"].as_str().filter(|a| !a.is_empty()).ok_or("name the account")?;
+    let acct = pick(&cfg, Some(account)).into_iter().next().ok_or("unknown account")?.clone();
+    let id = args["id"].as_str().ok_or("id is required")?;
+    let body = args["body"].as_str().filter(|b| !b.trim().is_empty()).ok_or("body is required")?;
+    let token = access_token(&cfg, &acct).await?;
+    let msg = api_get(&token, &format!("messages/{id}"), &[("format", "metadata".into()), ("metadataHeaders", "From".into()), ("metadataHeaders", "Reply-To".into()), ("metadataHeaders", "Subject".into()), ("metadataHeaders", "Message-ID".into()), ("metadataHeaders", "References".into())]).await?;
+    let h = |n: &str| msg["payload"]["headers"].as_array().and_then(|a| a.iter().find(|x| x["name"].as_str().is_some_and(|k| k.eq_ignore_ascii_case(n)))).and_then(|x| x["value"].as_str()).unwrap_or("").replace(['\r', '\n'], " ");
+    let to = if h("Reply-To").is_empty() { h("From") } else { h("Reply-To") };
+    if to.is_empty() {
+        return Err("that message has no sender to reply to".into());
+    }
+    let subject = h("Subject");
+    let subject = if subject.to_lowercase().starts_with("re:") { subject } else { format!("Re: {subject}") };
+    let refs = if h("References").is_empty() { h("Message-ID") } else { format!("{} {}", h("References"), h("Message-ID")) };
+    let raw = format!("To: {to}\r\nSubject: {subject}\r\nIn-Reply-To: {}\r\nReferences: {refs}\r\nContent-Type: text/plain; charset=UTF-8\r\n\r\n{body}", h("Message-ID"));
+    let mut payload = json!({ "message": { "raw": base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(raw) } });
+    if let Some(t) = msg["threadId"].as_str() {
+        payload["message"]["threadId"] = json!(t);
+    }
+    let d = api_post(&token, "drafts", &payload).await?;
+    *data_cache().lock().unwrap() = None;
+    Ok(format!("Saved as a draft in {} (draft id {}). Nothing was sent; the owner reviews and sends it himself.", acct.email, d["id"].as_str().unwrap_or("?")))
+}
+
 /// What the local model gets to read about one message, as text lines (for `mail_inbox`).
 pub fn describe(m: &MsgMeta, now_ms: i64) -> String {
     format!("[{}] {} | from {} | {} | {} ago{} | {}", m.id, m.account, sender_name(&m.from), if m.subject.is_empty() { "(no subject)" } else { &m.subject }, ago_ms(now_ms, m.at_ms), if m.unread { " | unread" } else { "" }, m.snippet.chars().take(160).collect::<String>())
@@ -389,6 +518,22 @@ pub async fn dashboard_data() -> Option<Vec<(String, Option<u64>, Vec<MsgMeta>)>
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn never_sends_or_deletes_for_good() {
+        // The wider scope could do both, so keep the code honest. The needles are built so this test never matches itself.
+        let src = [include_str!("mail.rs"), include_str!("agent/tools.rs")].concat();
+        for needle in [["messages", "/send"].concat(), ["drafts", "/send"].concat(), ["batch", "Delete"].concat(), ["messages", "/delete"].concat(), ["Method::", "DELETE"].concat()] {
+            assert!(!src.contains(&needle), "found {needle}");
+        }
+    }
+
+    #[test]
+    fn queries_must_name_what_they_select() {
+        assert!(super::check_query("").is_err());
+        assert!(super::check_query("newsletter").is_err());
+        assert!(super::check_query("in:inbox category:updates older_than:30d").is_ok());
+    }
+
     use super::*;
 
     #[test]

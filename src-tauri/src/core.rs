@@ -336,6 +336,11 @@ impl Core {
         if crate::mail::load_config().is_some() {
             tools.register(Box::new(crate::agent::tools::MailInbox));
             tools.register(Box::new(crate::agent::tools::MailRead));
+            tools.register(Box::new(crate::agent::tools::MailCount));
+            tools.register(Box::new(crate::agent::tools::MailAct("read")));
+            tools.register(Box::new(crate::agent::tools::MailAct("label")));
+            tools.register(Box::new(crate::agent::tools::MailAct("trash")));
+            tools.register(Box::new(crate::agent::tools::MailDraft));
         }
         tools.register(Box::new(crate::agent::tools::DelegateLocal));
         let routine_working_dir = config.claude.routine_working_dir.clone();

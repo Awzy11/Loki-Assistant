@@ -625,6 +625,81 @@ impl Tool for MailInbox {
     }
 }
 
+/// Exact count for a Gmail search (counts only), for the LOCAL model.
+pub struct MailCount;
+
+#[async_trait]
+impl Tool for MailCount {
+    fn def(&self) -> ToolDef {
+        ToolDef::function(
+            "mail_count",
+            "Exact number of messages matching a Gmail search, per account. Run this before mail_mark_read, mail_label or mail_trash and pass the number as expected_count.",
+            json!({"type":"object","properties":{
+                "query":{"type":"string","description":"Gmail search with an operator, e.g. 'in:inbox category:updates older_than:30d'"},
+                "account":{"type":"string","description":"One account's address, or omit for all"}},"required":["query"]}),
+        )
+    }
+    fn tier(&self) -> Tier {
+        Tier::LocalOnly
+    }
+    async fn execute(&self, args: &Value, _ctx: &ToolCtx<'_>) -> anyhow::Result<String> {
+        crate::mail::tool_count(args).await.map_err(|e| anyhow::anyhow!(e))
+    }
+}
+
+/// Mark read / label / trash a batch of messages. Each call is confirmed by the owner and stops if the count has drifted.
+pub struct MailAct(pub &'static str);
+
+#[async_trait]
+impl Tool for MailAct {
+    fn def(&self) -> ToolDef {
+        let (name, what) = match self.0 {
+            "read" => ("mail_mark_read", "Mark up to 1000 messages matching a Gmail search as read."),
+            "label" => ("mail_label", "Add a Loki/… label (e.g. Loki/Junk, Loki/Stale, Loki/Action, Loki/Review, Loki/Keep) to up to 1000 messages matching a Gmail search."),
+            _ => ("mail_trash", "Move up to 1000 messages matching a Gmail search to Trash (recoverable for 30 days; starred, sent and draft mail are skipped; never permanent)."),
+        };
+        let mut props = json!({
+            "account":{"type":"string","description":"Exactly one account's address"},
+            "query":{"type":"string","description":"Gmail search with an operator, e.g. 'in:inbox category:updates older_than:30d'"},
+            "expected_count":{"type":"integer","description":"The number mail_count returned for this same query. The call stops if the real count is more than 20% higher."},
+            "limit":{"type":"integer","description":"Messages per call, default 500, max 1000"}});
+        if self.0 == "label" {
+            props["label"] = json!({"type":"string","description":"Label name, must start with Loki/"});
+        }
+        let required = if self.0 == "label" { json!(["account", "query", "expected_count", "label"]) } else { json!(["account", "query", "expected_count"]) };
+        ToolDef::function(name, what, json!({"type":"object","properties":props,"required":required}))
+    }
+    fn tier(&self) -> Tier {
+        Tier::ConfirmRequired
+    }
+    async fn execute(&self, args: &Value, _ctx: &ToolCtx<'_>) -> anyhow::Result<String> {
+        crate::mail::tool_act(self.0, args).await.map_err(|e| anyhow::anyhow!(e))
+    }
+}
+
+/// Save a reply as a Gmail draft (never sent).
+pub struct MailDraft;
+
+#[async_trait]
+impl Tool for MailDraft {
+    fn def(&self) -> ToolDef {
+        ToolDef::function(
+            "mail_draft_reply",
+            "Save a reply to one message as a Gmail DRAFT for the owner to review and send himself. This cannot send anything.",
+            json!({"type":"object","properties":{
+                "account":{"type":"string","description":"The account address from mail_inbox"},
+                "id":{"type":"string","description":"Message id from mail_inbox"},
+                "body":{"type":"string","description":"Plain-text reply, in the owner's voice"}},"required":["account","id","body"]}),
+        )
+    }
+    fn tier(&self) -> Tier {
+        Tier::ConfirmRequired
+    }
+    async fn execute(&self, args: &Value, _ctx: &ToolCtx<'_>) -> anyhow::Result<String> {
+        crate::mail::tool_draft(args).await.map_err(|e| anyhow::anyhow!(e))
+    }
+}
+
 /// Read one email's text (read-only, truncated), for the LOCAL model.
 pub struct MailRead;
 
@@ -928,6 +1003,7 @@ impl Tool for DelegateLocal {
         if crate::mail::load_config().is_some() {
             reg.register(Box::new(MailInbox));
             reg.register(Box::new(MailRead));
+            reg.register(Box::new(MailCount));
         }
         reg.retain_read_only();
         let wrapped = format!(
