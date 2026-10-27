@@ -45,6 +45,8 @@ import NeedsPage from "./NeedsPage";
 import BriefingPage from "./BriefingPage";
 import DayPage from "./DayPage";
 import ChatLanding from "./ChatLanding";
+import Toast, { type ToastData } from "./Toast";
+import { desktopNotify, getAlertPrefs, playChime } from "./alerts";
 import TopNav from "./TopNav";
 import { navigate, parseRoute, usePath } from "./router";
 import { useNeeds } from "./useNeeds";
@@ -114,6 +116,14 @@ function App() {
   // Real URLs: / is Home, /needs, /b/<card>, /chat, /reports, /lessons, /settings (see router.ts).
   const route = parseRoute(usePath());
   const needs = useNeeds(loggedIn);
+  const sessionsRef = useRef<SessionSummary[]>([]);
+  // Messages typed while a reply is still running wait here and go out, in order, when it finishes.
+  const [queue, setQueue] = useState<{ id: number; sid: string; text: string }[]>([]);
+  const [queuePaused, setQueuePaused] = useState(false);
+  const [toast, setToast] = useState<ToastData | null>(null);
+  const routeRef = useRef(route);
+  routeRef.current = route;
+  const queueSid = getCurrentSessionId() ?? "";
   useEffect(() => {
     const names: Record<string, string> = { home: "Home", needs: "Needs you", needslist: "Needs you", chat: "Chat", reports: "Reports", lessons: "Lessons", settings: "Settings", brief: "Briefing", day: "Day" };
     document.title = route.name === "home" ? "Loki" : `Loki — ${names[route.name] ?? ""}`;
@@ -137,6 +147,9 @@ function App() {
   const [ctxReport, setCtxReport] = useState<ContextReport | null>(null);
   const [showCtx, setShowCtx] = useState(false);
   const [sessions, setSessions] = useState<SessionSummary[]>([]);
+  useEffect(() => {
+    sessionsRef.current = sessions;
+  }, [sessions]);
   const [engineList, setEngineList] = useState<EngineList | null>(null);
   const [currentId, setCurrentId] = useState<string | null>(getCurrentSessionId());
   // Refreshed when the conversation changes and after every turn (sending flips back to false).
@@ -539,6 +552,7 @@ function App() {
   }, []);
 
   function stop() {
+    if (queue.length > 0) setQueuePaused(true);
     abortRef.current?.abort();
     cancelTurn();
     if (!abortRef.current) {
@@ -561,9 +575,39 @@ function App() {
     return () => window.removeEventListener("keydown", onKey);
   }, [sending, remoteBusy]);
 
+  // Send the next queued message once the current reply is done (only for the conversation it was typed in).
+  useEffect(() => {
+    if (sending || remoteBusy || queuePaused) return;
+    const sid = getCurrentSessionId() ?? "";
+    const next = queue.find((q) => q.sid === sid);
+    if (!next) return;
+    setQueue((q) => q.filter((x) => x.id !== next.id));
+    void send(next.text);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sending, remoteBusy, queue, queuePaused]);
+
+  // The ✓ in the tab title clears when you come back.
+  useEffect(() => {
+    const clear = () => {
+      if (!document.hidden) document.title = document.title.replace(/^✓ /, "");
+    };
+    document.addEventListener("visibilitychange", clear);
+    window.addEventListener("focus", clear);
+    return () => {
+      document.removeEventListener("visibilitychange", clear);
+      window.removeEventListener("focus", clear);
+    };
+  }, []);
+
   async function send(override?: string) {
     const message = (override ?? input).trim();
-    if (!message || sending || remoteBusy) return;
+    if (!message) return;
+    if (sending || remoteBusy) {
+      // A reply is still running: queue this one instead of dropping it.
+      setQueue((q) => [...q, { id: Date.now() + Math.random(), sid: getCurrentSessionId() ?? "", text: message }]);
+      if (override === undefined) setInput("");
+      return;
+    }
     if (message.toLowerCase() === "/clear") {
       setInput("");
       clearConversation();
@@ -626,8 +670,24 @@ function App() {
       setLive(null);
       liveRef.current = [];
       setLiveStatus(null);
+      const wasStopped = abortRef.current?.signal.aborted ?? false;
       abortRef.current = null;
+      if (!wasStopped) announceDone(finished);
     }
+  }
+
+  /** "Loki finished" while you're elsewhere in the app, in another tab, or on another window. */
+  function announceDone(ok: boolean) {
+    const prefs = getAlertPrefs();
+    const looking = routeRef.current.name === "chat" && !document.hidden && document.hasFocus();
+    if (looking) return;
+    const sid = getCurrentSessionId() ?? "";
+    const title = sessionsRef.current.find((s) => s.session_id === sid)?.title ?? "your conversation";
+    const open = () => navigate(sid ? `/chat/${encodeURIComponent(sid)}` : "/chat");
+    if (prefs.toast) setToast({ id: Date.now(), kind: ok ? "ok" : "error", text: ok ? "Loki finished" : "Loki stopped with a problem", detail: title, action: { label: "View", run: open } });
+    if (prefs.sound) playChime();
+    if (prefs.desktop && (document.hidden || !document.hasFocus())) desktopNotify(ok ? "Loki finished" : "Loki hit a problem", title, open);
+    if (document.hidden) document.title = `✓ ${document.title.replace(/^✓ /, "")}`;
   }
 
   if (!loggedIn) {
@@ -673,6 +733,7 @@ function App() {
         </aside>
       )}
     <main className={`loki-shell ${route.name === "home" ? "loki-shell-home" : ""}`}>
+      <Toast toast={toast} onClose={() => setToast(null)} />
       {route.name !== "home" && <TopNav route={route} data={needs.data} onTroubleshoot={() => setShowTroubleshoot(true)} />}
       {showTroubleshoot && <Troubleshoot onClose={() => setShowTroubleshoot(false)} />}
       {showCtx && ctxReport && currentId && (
@@ -836,6 +897,20 @@ function App() {
         </div>
       )}
 
+      {(queue.some((q) => q.sid === queueSid) || queuePaused) && (
+        <div className="loki-queue" aria-label="Queued messages">
+          <span className={queuePaused ? "loki-queue-paused" : ""}>{queuePaused ? "Queue paused:" : "Queued next:"}</span>
+          {queue.filter((q) => q.sid === queueSid).map((q) => (
+            <span className="loki-queue-item" key={q.id} title={q.text}>
+              <span>{q.text}</span>
+              <button type="button" onClick={() => setQueue((all) => all.filter((x) => x.id !== q.id))} aria-label="Remove from the queue">✕</button>
+            </span>
+          ))}
+          {queuePaused && <button type="button" onClick={() => setQueuePaused(false)}>Resume</button>}
+          {queue.some((q) => q.sid === queueSid) && <button type="button" onClick={() => { setQueue((all) => all.filter((x) => x.sid !== queueSid)); setQueuePaused(false); }}>Clear</button>}
+        </div>
+      )}
+
       <form
         className="loki-input-row"
         onSubmit={(e) => {
@@ -902,21 +977,27 @@ function App() {
             }
           }}
           placeholder={
-            forceLocal
+            sending || remoteBusy
+              ? "Loki is working — type here to queue your next message…"
+              : forceLocal
               ? `Local-only — type /exit to go back to Claude, or /clear for a new conversation...${isTouchDevice() ? "" : " (Shift+Enter for a new line)"}`
               : isTouchDevice()
                 ? "Message Loki… (type / for commands)"
                 : "Message Loki, or type /exit to force local-only, /clear to start over... (Shift+Enter for a new line)"
           }
-          disabled={sending || remoteBusy}
         />
+        {sending && (
+          <button type="submit" className="loki-queue-btn" disabled={!input.trim()} title="Send this after the current reply finishes">
+            Queue
+          </button>
+        )}
         {sending ? (
           <button type="button" className="loki-stop" onClick={stop} title="Stop this reply (Esc)">
             ■ Stop
           </button>
         ) : (
           <button type="submit" disabled={!input.trim()}>
-            Send
+            {remoteBusy ? "Queue" : "Send"}
           </button>
         )}
       </form>

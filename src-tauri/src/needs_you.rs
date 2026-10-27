@@ -23,6 +23,8 @@ pub struct Item {
     pub score: i32,
     pub when: Option<String>,
     pub next_action: Option<String>,
+    /// Where this item leads: a URL in its line, a linked note, or its source note.
+    pub link: Option<String>,
     /// One calm sentence from the local model on why this is worth attention today (filled in later).
     pub blurb: Option<String>,
 }
@@ -97,6 +99,8 @@ pub struct Task {
     pub section: String,
     pub text: String,
     pub mit: bool,
+    /// The line as written (wikilinks and URLs intact), for links.
+    pub raw: String,
 }
 
 /// Unchecked top-level tasks under `## Tasks`, with their `### Section` and whether they're tagged MIT.
@@ -112,7 +116,7 @@ pub fn open_tasks(text: &str) -> Vec<Task> {
             if clean.to_lowercase().starts_with("heads-up") {
                 continue;
             }
-            out.push(Task { section: sec.clone(), mit: t.contains("MIT"), text: clean });
+            out.push(Task { section: sec.clone(), mit: t.contains("MIT"), text: clean, raw: t.to_string() });
         }
     }
     out
@@ -125,6 +129,18 @@ pub fn todays_three(text: &str) -> Vec<String> {
         .filter_map(|l| {
             let (n, rest) = l.split_once(". ")?;
             n.trim().chars().all(|c| c.is_ascii_digit()).then(|| clean_md(rest))
+        })
+        .filter(|s| !s.is_empty())
+        .collect()
+}
+
+/// Today's 3 as written (links intact).
+pub fn todays_three_raw(text: &str) -> Vec<String> {
+    section(text, "## Today's 3")
+        .lines()
+        .filter_map(|l| {
+            let (n, rest) = l.split_once(". ")?;
+            n.trim().chars().all(|c| c.is_ascii_digit()).then(|| rest.trim().to_string())
         })
         .filter(|s| !s.is_empty())
         .collect()
@@ -148,6 +164,11 @@ pub fn active_items(text: &str) -> Vec<String> {
 
 /// `(date, bullet text)` for the `### YYYY-MM-DD — Day` blocks of Upcoming Events.
 pub fn upcoming_events(text: &str) -> Vec<(String, String)> {
+    upcoming_events_raw(text).into_iter().map(|(d, t)| (d, clean_md(&t))).collect()
+}
+
+/// Same, with each bullet as written (links intact).
+pub fn upcoming_events_raw(text: &str) -> Vec<(String, String)> {
     let head = Regex::new(r"^### (\d{4}-\d{2}-\d{2})").unwrap();
     let mut date: Option<String> = None;
     let mut out = Vec::new();
@@ -157,7 +178,7 @@ pub fn upcoming_events(text: &str) -> Vec<(String, String)> {
         } else if line.starts_with('#') {
             date = None;
         } else if let (Some(d), Some(b)) = (&date, line.strip_prefix("- ")) {
-            out.push((d.clone(), clean_md(b)));
+            out.push((d.clone(), b.to_string()));
         }
     }
     out
@@ -165,6 +186,11 @@ pub fn upcoming_events(text: &str) -> Vec<(String, String)> {
 
 /// `(start_min, end_min, type, assigned)` rows of today's Focus Windows table.
 pub fn focus_windows(text: &str) -> Vec<(u32, u32, String, String)> {
+    focus_windows_raw(text).into_iter().map(|(a, b, t, who)| (a, b, t, clean_md(&who))).collect()
+}
+
+/// Same, with the assignment as written (links intact).
+pub fn focus_windows_raw(text: &str) -> Vec<(u32, u32, String, String)> {
     let range = Regex::new(r"(\d{4})\s*[–-]\s*(\d{4})").unwrap();
     section(text, "## Focus Windows")
         .lines()
@@ -173,7 +199,7 @@ pub fn focus_windows(text: &str) -> Vec<(u32, u32, String, String)> {
             let cells: Vec<&str> = l.split('|').map(str::trim).collect();
             let c = range.captures(cells.get(1)?)?;
             let m = |s: &str| s.parse::<u32>().ok().map(|v| v / 100 * 60 + v % 100);
-            Some((m(&c[1])?, m(&c[2])?, clean_md(cells.get(2)?), clean_md(cells.get(3)?)))
+            Some((m(&c[1])?, m(&c[2])?, clean_md(cells.get(2)?), cells.get(3)?.to_string()))
         })
         .collect()
 }
@@ -185,6 +211,37 @@ pub fn clean_md(s: &str) -> String {
     let s = s.replace(['*', '`'], "");
     let s = Regex::new(r"\(MIT[^)]*\)").unwrap().replace_all(&s, "").to_string();
     s.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn urlenc(s: &str) -> String {
+    let mut out = String::new();
+    for b in s.bytes() {
+        match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => out.push(b as char),
+            _ => out.push_str(&format!("%{b:02X}")),
+        }
+    }
+    out
+}
+
+/// `obsidian://` link that opens a vault note by path or by name (Obsidian resolves names like a wikilink).
+pub fn note_url(path_or_name: &str) -> String {
+    let vault = std::env::var("LOKI_OBSIDIAN_VAULT").unwrap_or_else(|_| "Obsidian Vault".to_string());
+    format!("obsidian://open?vault={}&file={}", urlenc(&vault), urlenc(path_or_name.trim_end_matches(".md")))
+}
+
+/// The first useful link in a line of markdown: a `[text](https://…)` link, a bare URL, else a `[[wikilink]]` as an Obsidian link.
+pub fn first_link(raw: &str) -> Option<String> {
+    let md = Regex::new(r"\[[^\]]*\]\((https?://[^)\s]+)\)").unwrap();
+    if let Some(c) = md.captures(raw) {
+        return Some(c[1].to_string());
+    }
+    let bare = Regex::new(r"https?://[^\s)\]>]+").unwrap();
+    if let Some(m) = bare.find(raw) {
+        return Some(m.as_str().trim_end_matches(['.', ',', ';']).to_string());
+    }
+    let wiki = Regex::new(r"\[\[([^\]|#]+)").unwrap();
+    wiki.captures(raw).map(|c| note_url(c[1].trim()))
 }
 
 fn wikilinks(s: &str) -> Vec<String> {
@@ -233,6 +290,7 @@ fn item(kind: &str, title: &str, why: String, source: &str, path: &str, score: i
         score,
         when: None,
         next_action: None,
+        link: if path.ends_with(".md") { Some(note_url(path)) } else { None },
         blurb: None,
     }
 }
@@ -284,6 +342,8 @@ pub struct Briefing {
     pub pill: String,
     pub link: Option<String>,
     pub source_path: String,
+    /// Opens the source note in Obsidian, when the card comes from one.
+    pub note: Option<String>,
     pub rows: Vec<Row>,
     /// Numeric series for the page's sparklines (Rhythm); empty for other cards.
     pub series: Vec<Series>,
@@ -301,12 +361,16 @@ fn row(head: &str, text: &str, link: Option<String>) -> Row {
     Row { head: head.to_string(), text: text.to_string(), link, status: None }
 }
 
+fn row_l(head: &str, text: &str, link: Option<String>) -> Row {
+    Row { head: head.to_string(), text: text.to_string(), link, status: None }
+}
+
 fn row_s(head: &str, text: &str, status: &str) -> Row {
     Row { head: head.to_string(), text: text.to_string(), link: None, status: Some(status.to_string()) }
 }
 
 fn briefing(kind: &str, title: &str, blurb: &str, pill: &str, link: Option<&str>, path: &str, rows: Vec<Row>) -> Briefing {
-    Briefing { id: fnv(&format!("brief|{kind}|{path}")), kind: kind.into(), title: title.into(), blurb: blurb.into(), pill: pill.into(), link: link.map(String::from), source_path: path.into(), rows, series: Vec::new() }
+    Briefing { id: fnv(&format!("brief|{kind}|{path}")), kind: kind.into(), title: title.into(), blurb: blurb.into(), pill: pill.into(), link: link.map(String::from), source_path: path.into(), note: if path.ends_with(".md") { Some(note_url(path)) } else { None }, rows, series: Vec::new() }
 }
 
 /// First sentence (up to ~`max` characters) of a paragraph, markdown removed.
@@ -319,7 +383,8 @@ pub fn first_sentence(text: &str, max: usize) -> String {
 
 /// Today's Focus Windows as a timeline, with the current block marked.
 pub fn shape_briefing(day: &str, now_min: u32, path: &str) -> Option<Briefing> {
-    let w = focus_windows(day);
+    let raw = focus_windows_raw(day);
+    let w: Vec<(u32, u32, String, String)> = raw.iter().map(|(a, b, t, who)| (*a, *b, t.clone(), clean_md(who))).collect();
     if w.is_empty() {
         return None;
     }
@@ -333,7 +398,7 @@ pub fn shape_briefing(day: &str, now_min: u32, path: &str) -> Option<Briefing> {
     let rows = w
         .iter()
         .enumerate()
-        .map(|(i, (a, b, t, who))| row(&format!("{}–{}{}", fmt_min(*a), fmt_min(*b), if Some(i) == cur { "  ◀ now" } else { "" }), &format!("{t}: {who}"), None))
+        .map(|(i, (a, b, t, who))| row_l(&format!("{}–{}{}", fmt_min(*a), fmt_min(*b), if Some(i) == cur { "  ◀ now" } else { "" }), &format!("{t}: {who}"), first_link(&raw[i].3)))
         .collect();
     Some(briefing("shape", "Today's shape", &blurb, &format!("{} blocks", w.len()), None, path, rows))
 }
@@ -367,14 +432,14 @@ pub fn week_briefing(week: &str, today: &str, iso_week: &str, path: &str) -> Opt
     }
     for l in goal.lines().filter(|l| l.trim_start().chars().next().is_some_and(|c| c.is_ascii_digit()) && l.contains(". ")) {
         if let Some((n, t)) = l.trim_start().split_once(". ") {
-            rows.push(row(&format!("Priority {n}"), &first_sentence(t, 160), None));
+            rows.push(row_l(&format!("Priority {n}"), &first_sentence(t, 160), first_link(t)));
         }
     }
     if !avail.is_empty() {
         rows.push(row("Capacity", &format!("{avail} available · {committed} committed · {buffer} buffer"), None));
     }
     for (i, a) in active_items(week).iter().enumerate() {
-        rows.push(row(&format!("Active {}", i + 1), &first_sentence(a, 140), None));
+        rows.push(row_l(&format!("Active {}", i + 1), &first_sentence(a, 140), first_link(a)));
     }
     Some(briefing("week", &format!("Week {}", iso_week.split('-').nth(1).unwrap_or(iso_week)), &bits.join(" · "), "This week", None, path, rows))
 }
@@ -383,7 +448,7 @@ pub fn week_briefing(week: &str, today: &str, iso_week: &str, path: &str) -> Opt
 pub fn news_briefing(text: &str, date: &str, path: &str) -> Option<Briefing> {
     let bluf = section(text, "## BLUF");
     let head = Regex::new(r"^\*\*([^*:]+):\*\*\s*(.+)$").unwrap();
-    let rows: Vec<Row> = bluf.split("\n\n").filter_map(|p| head.captures(p.trim()).map(|c| row(c[1].trim(), &first_sentence(&c[2], 230), None))).collect();
+    let rows: Vec<Row> = bluf.split("\n\n").filter_map(|p| head.captures(p.trim()).map(|c| row_l(c[1].trim(), &first_sentence(&c[2], 230), Some(note_url(path))))).collect();
     if rows.is_empty() {
         return None;
     }
@@ -447,7 +512,7 @@ pub fn leads_briefing(text: &str, path: &str, stats: Option<&Value>) -> Option<B
 
 /// The next dated events (beyond today, within 45 days) as "in N days" rows.
 pub fn countdowns_briefing(events: &str, today: &str, path: &str) -> Option<Briefing> {
-    let mut upcoming: Vec<(i64, String, String)> = upcoming_events(events)
+    let mut upcoming: Vec<(i64, String, String)> = upcoming_events_raw(events)
         .into_iter()
         .filter_map(|(d, t)| days_between(today, &d).filter(|n| (1..=45).contains(n)).map(|n| (n, d, t)))
         .collect();
@@ -457,7 +522,7 @@ pub fn countdowns_briefing(events: &str, today: &str, path: &str) -> Option<Brie
         return None;
     }
     let when = |n: i64| if n == 1 { "tomorrow".to_string() } else { format!("in {n} days") };
-    let rows: Vec<Row> = upcoming.iter().map(|(n, d, t)| row(&format!("{} · {d}", when(*n)), &first_sentence(t, 150), None)).collect();
+    let rows: Vec<Row> = upcoming.iter().map(|(n, d, t)| row_l(&format!("{} · {d}", when(*n)), &first_sentence(t, 150), first_link(t))).collect();
     let blurb = format!("{} — {}", first_sentence(&upcoming[0].2, 70), when(upcoming[0].0));
     Some(briefing("countdowns", "Countdowns", &blurb, &format!("{} ahead", upcoming.len()), None, path, rows))
 }
@@ -691,7 +756,7 @@ pub fn saved_briefing(text: &str) -> Option<Briefing> {
         let name = path.rsplit('/').next().unwrap_or(path).trim_end_matches(".md");
         let folder = path.trim_start_matches("70 - Sources/").rsplit_once('/').map(|(f, _)| f).unwrap_or("");
         let when = p[1].split('.').next().and_then(|s| s.parse::<i64>().ok()).map(|t| crate::conversation_log::date_format_at(t, "%b %-d")).unwrap_or_default();
-        rows.push(row(name, &format!("{folder} · {when}"), None));
+        rows.push(row_l(name, &format!("{folder} · {when}"), Some(note_url(path))));
     }
     let k = kv(&text.lines().filter(|l| !l.starts_with("src|")).collect::<Vec<_>>().join("\n"));
     let old: u32 = k.get("inbox_old").and_then(|v| v.parse().ok()).unwrap_or(0);
@@ -752,7 +817,7 @@ pub fn mail_briefing(data: &[(String, Option<u64>, Vec<crate::mail::MsgMeta>)], 
                 if s < 5400 { format!("{} min", (s / 60).max(1)) } else if s < 172_800 { format!("{} h", (s + 1800) / 3600) } else { format!("{} d", (s + 43_200) / 86_400) }
             };
             let subject = if m.subject.is_empty() { "(no subject)" } else { m.subject.as_str() };
-            let mut r = row(&crate::mail::sender_name(&m.from), &format!("{subject} · {age} ago{}", if t == Some("reply") { " · needs a reply" } else { "" }), None);
+            let mut r = row_l(&crate::mail::sender_name(&m.from), &format!("{subject} · {age} ago{}", if t == Some("reply") { " · needs a reply" } else { "" }), Some(format!("https://mail.google.com/mail/?authuser={}#all/{}", m.account, m.id)));
             r.status = Some(if t == Some("reply") { "warn" } else { "" }.to_string()).filter(|s| !s.is_empty());
             rows.push(r);
         }
@@ -895,10 +960,14 @@ pub fn n8n_briefing(workflows: &[Workflow], execs: &[Exec], schedules: &HashMap<
         if runs > 1 {
             bits.push(format!("{runs} recent runs"));
         }
-        rows.push(row_s(&w.name, &bits.join(" · "), status));
+        let mut r = row_s(&w.name, &bits.join(" · "), status);
+        r.link = Some(format!("https://automate.lan/workflow/{}", w.id));
+        rows.push(r);
     }
     for w in &inactive {
-        rows.push(row_s(&w.name, "inactive", "off"));
+        let mut r = row_s(&w.name, "inactive", "off");
+        r.link = Some(format!("https://automate.lan/workflow/{}", w.id));
+        rows.push(r);
     }
     // runs per day, last 7 days (from the recent executions n8n returned)
     let today_idx = now.div_euclid(86400);
@@ -922,6 +991,7 @@ pub struct ZItem {
     pub kind: String,
     pub authors: String,
     pub added: String,
+    pub key: String,
 }
 
 /// Items of Zotero's "Most Recently Added" markdown.
@@ -932,7 +1002,7 @@ pub fn parse_zotero_recent(text: &str) -> Vec<ZItem> {
         let title = lines.next().unwrap_or("").split_once(". ").map(|(_, t)| t.trim().to_string()).unwrap_or_default();
         let field = |name: &str| block.lines().find_map(|l| l.strip_prefix(&format!("**{name}:** "))).unwrap_or("").trim().to_string();
         if !title.is_empty() {
-            out.push(ZItem { title, kind: field("Type"), authors: field("Authors"), added: field("Added") });
+            out.push(ZItem { title, kind: field("Type"), authors: field("Authors"), added: field("Added"), key: field("Item Key") });
         }
     }
     out
@@ -950,7 +1020,8 @@ pub fn zotero_briefing(items: &[ZItem], now: i64) -> Option<Briefing> {
         .map(|i| {
             let when = parse_iso_unix(&i.added).map(|t| ago(now - t)).unwrap_or_default();
             let who = if i.authors.starts_with("No authors") { String::new() } else { format!(" · {}", i.authors) };
-            row(&first_sentence(&i.title, 140), &format!("{}{} · added {}", i.kind, who, when), None)
+            let link = if i.title.starts_with("http") { Some(i.title.clone()) } else if !i.key.is_empty() { Some(format!("zotero://select/library/items/{}", i.key)) } else { None };
+            row_l(&first_sentence(&i.title, 140), &format!("{}{} · added {}", i.kind, who, when), link)
         })
         .collect();
     let blurb = format!("{week} added this week · {}", first_sentence(&shown[0].title, 70));
@@ -1050,19 +1121,19 @@ pub fn now_unix() -> i64 {
 pub fn day_briefing(date: &str, label: &str, note: Option<&str>, events: &str, path: &str) -> Briefing {
     let mut rows: Vec<Row> = Vec::new();
     let mut bits: Vec<String> = Vec::new();
-    for (i, t) in note.map(todays_three).unwrap_or_default().iter().enumerate() {
-        rows.push(row(&format!("Today's 3 · {}", i + 1), t, None));
+    for (i, t) in note.map(todays_three_raw).unwrap_or_default().iter().enumerate() {
+        rows.push(row_l(&format!("Today's 3 · {}", i + 1), &clean_md(t), first_link(t)));
     }
-    let wins = note.map(focus_windows).unwrap_or_default();
+    let wins = note.map(focus_windows_raw).unwrap_or_default();
     for (a, b, t, who) in &wins {
-        rows.push(row(&format!("{}–{}", fmt_min(*a), fmt_min(*b)), &format!("{t}: {who}"), None));
+        rows.push(row_l(&format!("{}–{}", fmt_min(*a), fmt_min(*b)), &format!("{t}: {}", clean_md(who)), first_link(who)));
     }
     if !wins.is_empty() {
         bits.push(format!("{} blocks", wins.len()));
     }
     let open = note.map(open_tasks).unwrap_or_default();
     for t in open.iter().take(10) {
-        rows.push(row(&format!("Open · {}", t.section), &t.text, None));
+        rows.push(row_l(&format!("Open · {}", t.section), &t.text, first_link(&t.raw)));
     }
     if !open.is_empty() {
         bits.push(format!("{} open", open.len()));
@@ -1072,9 +1143,9 @@ pub fn day_briefing(date: &str, label: &str, note: Option<&str>, events: &str, p
         rows.push(row("Done", &format!("{done} task{} checked off", if done == 1 { "" } else { "s" }), None));
         bits.push(format!("{done} done"));
     }
-    for (d, text) in upcoming_events(events).into_iter().filter(|(d, _)| d == date) {
+    for (d, text) in upcoming_events_raw(events).into_iter().filter(|(d, _)| d == date) {
         let _ = d;
-        rows.push(row("Event", &text, None));
+        rows.push(row_l("Event", &clean_md(&text), first_link(&text)));
         bits.push("event".into());
     }
     if let Some(n) = note {
@@ -1125,14 +1196,15 @@ pub fn backlog_briefing(counts: &[(String, usize)], week: &str, path: &str) -> O
         return None;
     }
     let mut rows: Vec<Row> = counts.iter().map(|(a, n)| row(a, &format!("{n} item{}", if *n == 1 { "" } else { "s" }), None)).collect();
-    let queue: Vec<String> = section(week, "### ⏳ Queue")
+    let queue: Vec<(String, Option<String>)> = section(week, "### ⏳ Queue")
         .lines()
         .filter(|l| l.trim_start().starts_with("- [ ] "))
-        .map(|l| first_sentence(l.trim_start().trim_start_matches("- [ ] "), 110))
-        .filter(|l| !l.is_empty())
+        .map(|l| l.trim_start().trim_start_matches("- [ ] ").to_string())
+        .map(|raw| (first_sentence(&raw, 110), first_link(&raw)))
+        .filter(|(t, _)| !t.is_empty())
         .collect();
-    for q in queue.iter().take(8) {
-        rows.push(row("Queue", q, None));
+    for (q, link) in queue.iter().take(8) {
+        rows.push(row_l("Queue", q, link.clone()));
     }
     let blurb = format!("{total} items{}", if queue.is_empty() { String::new() } else { format!(" · {} queued for the sprint", queue.len()) });
     Some(briefing("backlog", "Backlog", &blurb, &format!("{total} items"), None, path, rows))
@@ -1367,7 +1439,9 @@ pub async fn build(obs: &ObsidianClient) -> Value {
     let tasks = open_tasks(&day);
     let mit_count = tasks.iter().filter(|t| t.mit).count();
     for (i, t) in tasks.iter().filter(|t| t.mit).enumerate() {
-        items.push(item("task", &t.text, format!("One of today's 3, still open (today's note, {})", t.section), "Today's note", &day_path, 90 - i as i32));
+        let mut it = item("task", &t.text, format!("One of today's 3, still open (today's note, {})", t.section), "Today's note", &day_path, 90 - i as i32);
+        it.link = first_link(&t.raw).or(it.link);
+        items.push(it);
     }
     if mit_count == 0 {
         for (i, t) in todays_three(&day).iter().enumerate() {
@@ -1375,12 +1449,15 @@ pub async fn build(obs: &ObsidianClient) -> Value {
         }
     }
     for t in tasks.iter().filter(|t| !t.mit).take(6) {
-        items.push(item("task", &t.text, format!("Open in today's note ({})", t.section), "Today's note", &day_path, 35));
+        let mut it = item("task", &t.text, format!("Open in today's note ({})", t.section), "Today's note", &day_path, 35);
+        it.link = first_link(&t.raw).or(it.link);
+        items.push(it);
     }
 
     // Dated events from Upcoming Events: today (with times), then the next week.
     let range = Regex::new(r"(\d{4})\s*[–-]\s*(\d{4})").unwrap();
-    for (date, text) in upcoming_events(&events) {
+    for (date, text_raw) in upcoming_events_raw(&events) {
+        let text = clean_md(&text_raw);
         let Some(delta) = days_between(&now.date, &date) else { continue };
         if !(0..=7).contains(&delta) {
             continue;
@@ -1410,6 +1487,7 @@ pub async fn build(obs: &ObsidianClient) -> Value {
         };
         let mut it = item("event", &text, format!("{label}, from Upcoming Events"), "Upcoming Events", events_path, score);
         it.when = when.or(Some(date.clone()));
+        it.link = first_link(&text_raw).or(it.link);
         items.push(it);
     }
 
@@ -1417,6 +1495,7 @@ pub async fn build(obs: &ObsidianClient) -> Value {
     for a in active_items(&week) {
         let title = clean_md(&a);
         let mut it = item("sprint", &title, format!("Active in this week's sprint ({})", now.iso_week), "Week note", &week_path, 50);
+        it.link = first_link(&a).or(it.link);
         for link in wikilinks(&a) {
             for folder in ["Home", "School", "Self", "Tech"] {
                 if let Ok(note) = obs.read_file(&format!("30 - Backlog/{folder}/{link}.md")).await {
@@ -1717,6 +1796,34 @@ mod tests {
         assert_eq!(parse_triage("Reply."), Some("reply"));
         assert_eq!(parse_triage(" FYI \n"), Some("fyi"));
         assert_eq!(parse_triage("I think it's noise"), None);
+    }
+
+    #[test]
+    fn items_with_something_to_link_to_get_links() {
+        assert_eq!(first_link("see [the post](https://forum.example/t/1) now").as_deref(), Some("https://forum.example/t/1"));
+        assert_eq!(first_link("read https://a.example/x, then reply").as_deref(), Some("https://a.example/x"));
+        assert_eq!(first_link("[[Fix Broken Voicemail]], 30m").as_deref(), Some("obsidian://open?vault=Obsidian%20Vault&file=Fix%20Broken%20Voicemail"));
+        assert_eq!(first_link("[[Some Note#Heading|alias]]").as_deref(), Some("obsidian://open?vault=Obsidian%20Vault&file=Some%20Note"));
+        assert_eq!(first_link("nothing to link"), None);
+        assert_eq!(note_url("70 - Sources/Technology/A & B.md"), "obsidian://open?vault=Obsidian%20Vault&file=70%20-%20Sources%2FTechnology%2FA%20%26%20B");
+        // week: active sprint items link to their note
+        let b = week_briefing(WEEK, "2026-10-27", "2026-W44", "20 - Weeks/2026-W44.md").unwrap();
+        let voicemail = b.rows.iter().find(|r| r.head == "Active 2").unwrap();
+        assert!(voicemail.link.as_deref().unwrap().ends_with("file=Fix%20Broken%20Voicemail"));
+        assert!(b.rows.iter().find(|r| r.head == "Active 1").unwrap().link.is_none());
+        assert!(b.note.as_deref().unwrap().contains("20%20-%20Weeks%2F2026-W44"));
+        // day page: a wikilinked task and a linked event
+        let day = "# d\n\n## Tasks\n\n### Home\n- [ ] [[Fix Broken Voicemail]] later\n- [ ] Plain task\n";
+        let d = day_briefing("2026-10-27", "Tue", Some(day), "### 2026-10-27 — Tue\n- Call [[Maj Morgan]] https://meet.example/x\n", "10 - Daily/2026-10-27.md");
+        assert!(d.rows.iter().find(|r| r.text == "Fix Broken Voicemail later").unwrap().link.is_some());
+        assert!(d.rows.iter().find(|r| r.text == "Plain task").unwrap().link.is_none());
+        assert_eq!(d.rows.iter().find(|r| r.head == "Event").unwrap().link.as_deref(), Some("https://meet.example/x"));
+        // saved items link to their notes; zotero to the page or the item
+        let sv = saved_briefing("src|1792957598.39|70 - Sources/Technology/Eric Michaud - Backend.md\n").unwrap();
+        assert!(sv.rows[0].link.as_deref().unwrap().contains("Eric%20Michaud%20-%20Backend"));
+        let z = zotero_briefing(&[ZItem { title: "https://www.cisa.gov/x".into(), kind: "webpage".into(), authors: "No authors listed".into(), added: "2026-10-26T17:48:12Z".into(), key: "Z6CAVZ8U".into() }, ZItem { title: "How China Fights".into(), kind: "report".into(), authors: "G-2".into(), added: "2026-10-24T00:35:35Z".into(), key: "3Q35W7G6".into() }], parse_iso_unix("2026-10-27T00:00:00Z").unwrap()).unwrap();
+        assert_eq!(z.rows[0].link.as_deref(), Some("https://www.cisa.gov/x"));
+        assert_eq!(z.rows[1].link.as_deref(), Some("zotero://select/library/items/3Q35W7G6"));
     }
 
     #[test]

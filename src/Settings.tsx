@@ -335,7 +335,7 @@ function TrustedHostsSettings() {
   );
 }
 
-import NotificationSettings from "./Notifications";
+import NotificationSettings, { InAppAlertSettings } from "./Notifications";
 
 function TrustedFoldersSettings() {
   const [data, setData] = useState<{ workspaces: TrustedFolder[]; hosts: string[] } | null>(null);
@@ -411,6 +411,7 @@ export default function Settings() {
       </p>
       <ApiTokenSettings />
       <NotificationSettings />
+      <InAppAlertSettings />
       <BackendForm section="llm" label="Chat model" />
       <BackendForm section="embedding" label="Embedding model" />
       <ClaudeConfigForm />

@@ -38,6 +38,11 @@ export function ActionPanel({ item, onDone, onAsk }: { item: NeedsItem; onDone: 
       <p className="loki-ny-why">{item.blurb ?? item.why}</p>
       {item.blurb && <p className="loki-ny-source">{item.why}</p>}
       {item.next_action && <p className="loki-ny-next"><b>Next:</b> {item.next_action}</p>}
+      {item.link && (
+        <p className="loki-ny-next">
+          <a href={item.link} target={item.link.startsWith("http") ? "_blank" : undefined} rel="noreferrer">{item.link.startsWith("obsidian://") ? "Open the note ↗" : "Open the link ↗"}</a>
+        </p>
+      )}
       <input className="loki-ny-reason" value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Reason for future-you (optional)" disabled={busy} />
       <div className="loki-ny-actions">
         <button type="button" disabled={busy} onClick={() => act("done")}>Done</button>

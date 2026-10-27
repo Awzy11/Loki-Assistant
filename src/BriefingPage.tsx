@@ -3,6 +3,9 @@ import { briefingPrompt } from "./askPrompts";
 import { navigate, kindOf } from "./router";
 import type { Briefing, NeedsYou } from "./transport";
 
+/** Web links open in a new tab; `obsidian://` and `zotero://` links hand off to the app. */
+const linkProps = (url: string) => ({ href: url, target: url.startsWith("http") ? "_blank" : undefined, rel: "noreferrer" });
+
 function Sparkline({ points }: { points: (number | null)[] }) {
   const vals = points.filter((p): p is number => p !== null);
   if (vals.length < 2) return <svg className="loki-spark" viewBox="0 0 220 48" aria-hidden="true" />;
@@ -51,7 +54,7 @@ function Body({ b }: { b: Briefing }) {
       <div className="loki-brief-rows">
         {b.rows.map((r, i) => (
           <div className="loki-home-row" key={i}>
-            <b>{r.status && <span className={`loki-dot loki-dot-${r.status}`} aria-hidden="true" />}{r.link ? <a href={r.link} target="_blank" rel="noreferrer">{r.head} ↗</a> : r.head}</b>
+            <b>{r.status && <span className={`loki-dot loki-dot-${r.status}`} aria-hidden="true" />}{r.link ? <a {...linkProps(r.link)}>{r.head} ↗</a> : r.head}</b>
             {r.text && <span>{r.text}</span>}
           </div>
         ))}
@@ -94,7 +97,8 @@ export function BriefingView({ b, onAsk, nav }: { b: Briefing; onAsk: (prompt: s
       <div className="loki-brief-body">
         <Body b={b} />
         <div className="loki-brief-actions">
-          {b.link && <a className="loki-chipbtn" href={b.link} target="_blank" rel="noreferrer">Open {b.link.replace(/^https?:\/\//, "").replace(/\/$/, "")} ↗</a>}
+          {b.link && <a className="loki-chipbtn" {...linkProps(b.link)}>Open {b.link.replace(/^https?:\/\//, "").replace(/\/$/, "")} ↗</a>}
+          {b.note && <a className="loki-chipbtn" {...linkProps(b.note)}>Open the note ↗</a>}
           {b.kind !== "finance" && b.kind !== "mail" && <button type="button" className="loki-chipbtn" onClick={() => onAsk(ask)}>Ask Loki about this</button>}
           <span className="loki-ny-source">{b.source_path}</span>
         </div>

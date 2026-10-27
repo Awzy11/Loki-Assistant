@@ -1085,3 +1085,19 @@ option { background-color: #0d1f2b; color: #f3e6d4; }
 .loki-landing-recent button:hover { border-color: var(--accent); background: var(--surface-2); }
 .loki-landing-recent span { font-size: 0.88rem; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .loki-landing-recent small { color: var(--text-faint); font-size: 0.72rem; }
+
+/* ---- queued messages + turn-finished toast ---- */
+.loki-queue { display: flex; flex-wrap: wrap; gap: 0.4rem; align-items: center; padding: 0.35rem 0; font-size: 0.78rem; color: var(--text-dim); }
+.loki-queue-item { display: inline-flex; align-items: center; gap: 0.4rem; max-width: 22rem; padding: 0.25rem 0.3rem 0.25rem 0.7rem; border-radius: 999px; border: 1px solid var(--line-2); background: var(--surface); color: var(--text); }
+.loki-queue-item span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.loki-queue-item button, .loki-queue > button { border: 1px solid var(--line-2); background: transparent; color: var(--text-dim); border-radius: 999px; padding: 0.1rem 0.5rem; font-size: 0.72rem; cursor: pointer; }
+.loki-queue-item button:hover, .loki-queue > button:hover { border-color: var(--accent); color: var(--text); }
+.loki-queue-paused { color: var(--warn); }
+.loki-input-row .loki-queue-btn { background: var(--surface-2); color: var(--text); border: 1px solid var(--line-2); }
+.loki-toast { position: fixed; right: 1.2rem; bottom: 1.2rem; z-index: 90; display: flex; align-items: center; gap: 0.7rem; max-width: min(26rem, calc(100vw - 2rem)); padding: 0.7rem 0.8rem 0.7rem 1rem; border-radius: 14px; background: rgba(12, 24, 34, 0.94); border: 1px solid rgba(240, 185, 138, 0.5); box-shadow: 0 14px 40px rgba(0, 0, 0, 0.5); backdrop-filter: blur(8px); animation: loki-toast-in 0.25s ease; }
+.loki-toast-error { border-color: rgba(255, 143, 136, 0.6); }
+.loki-toast-text { display: grid; gap: 0.1rem; min-width: 0; font-size: 0.85rem; }
+.loki-toast-text span { color: var(--text-dim); font-size: 0.78rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.loki-toast button { padding: 0.3rem 0.8rem; border-radius: 999px; border: 1px solid var(--accent); background: var(--accent); color: var(--accent-ink); font-weight: 600; font-size: 0.78rem; cursor: pointer; }
+.loki-toast .loki-toast-x { background: transparent; border: 0; color: var(--text-dim); padding: 0.2rem 0.4rem; font-weight: 400; }
+@keyframes loki-toast-in { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }

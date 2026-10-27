@@ -848,6 +848,7 @@ export type NeedsItem = {
   score: number;
   when: string | null;
   next_action: string | null;
+  link?: string | null;
   blurb?: string | null;
 };
 export type BriefingRow = { head: string; text: string; link: string | null; status?: "ok" | "fail" | "off" | "warn" | null };
@@ -861,6 +862,7 @@ export type Briefing = {
   pill: string;
   link: string | null;
   source_path: string;
+  note?: string | null;
   rows: BriefingRow[];
 };
 export type NeedsYou = {

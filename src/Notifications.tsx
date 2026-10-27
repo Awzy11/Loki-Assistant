@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { askDesktopPermission, getAlertPrefs, playChime, setAlertPrefs } from "./alerts";
 import { getPushStatus, removePushSubscription, sendPushSubscription, sendTestPush } from "./transport";
 
 function keyToBytes(b64url: string): Uint8Array {
@@ -98,5 +99,49 @@ export default function NotificationSettings() {
       )}
       {msg && <p className="loki-lessons-hint">{msg}</p>}
     </section>
+  );
+}
+
+/** What happens when a reply finishes while the app is open but you're somewhere else in it (or in another window). */
+export function InAppAlertSettings() {
+  const [prefs, setPrefs] = useState(getAlertPrefs());
+  const [note, setNote] = useState<string | null>(null);
+  function change(patch: Partial<typeof prefs>) {
+    const next = { ...prefs, ...patch };
+    setPrefs(next);
+    setAlertPrefs(next);
+  }
+  return (
+    <div className="loki-settings-section">
+      <h2>Alerts while the app is open</h2>
+      <p className="loki-settings-note">
+        When a reply finishes and you are on another page, tab or window, Loki can tell you. (When the app is closed, phone notifications above take over.)
+      </p>
+      <div className="loki-rule-row">
+        <label><input type="checkbox" checked={prefs.toast} onChange={(e) => change({ toast: e.target.checked })} /> Show a "Loki finished" card with a View button</label>
+      </div>
+      <div className="loki-rule-row">
+        <label><input type="checkbox" checked={prefs.sound} onChange={(e) => change({ sound: e.target.checked })} /> Play a short chime</label>
+        <button type="button" onClick={playChime}>Test</button>
+      </div>
+      <div className="loki-rule-row">
+        <label>
+          <input
+            type="checkbox"
+            checked={prefs.desktop}
+            onChange={async (e) => {
+              if (e.target.checked && !(await askDesktopPermission())) {
+                setNote("The browser didn't allow system notifications; the card and chime still work.");
+              } else {
+                setNote(null);
+              }
+              change({ desktop: e.target.checked });
+            }}
+          />{" "}
+          Also show a system notification when this window isn't in front
+        </label>
+      </div>
+      {note && <div className="loki-settings-status">{note}</div>}
+    </div>
   );
 }
