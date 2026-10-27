@@ -560,6 +560,177 @@ function Rhythm({ b, onAsk }: { b: Briefing; onAsk: (p: string) => void }) {
   );
 }
 
+// ---------- Signals ----------
+type SigItem = { title: string; text: string; link?: string | null; domain: string };
+
+function Signals({ b, onAsk }: { b: Briefing; onAsk: (p: string) => void }) {
+  const items = (b.data as { items: SigItem[] }).items;
+  const [dom, setDom] = useState<Set<string>>(new Set());
+  const domains = Array.from(new Set(items.map((i) => i.domain || "no link")));
+  const opts: Opt[] = domains.map((d) => ({ key: d, label: d, n: items.filter((i) => (i.domain || "no link") === d).length, color: "#3987e5" }));
+  const flip = (k: string) => setDom((s) => { const n = new Set(s); n.has(k) ? n.delete(k) : n.add(k); return n; });
+  const shown = items.filter((i) => dom.size === 0 || dom.has(i.domain || "no link"));
+  return (
+    <Shell b={b} onAsk={onAsk}>
+      <Kpis items={[{ n: items.length, label: "Signals today", onClick: () => setDom(new Set()) }, { n: domains.length, label: "Sources" }, { n: items.filter((i) => i.link).length, label: "With a source link" }]} />
+      {domains.length > 1 && <section className="mx-card"><h3>By source</h3><BarList opts={opts} active={dom} onToggle={flip} /></section>}
+      <div className="db-cards" style={{ marginTop: 14 }}>
+        {shown.map((i, k) => (
+          <article key={k} className="db-card" style={{ ["--c" as string]: "#3987e5" }}>
+            <h4>{i.title}</h4>
+            <p>{i.text}</p>
+            <div className="mx-tags">{i.domain && <span className="mx-chip">{i.domain}</span>}{i.link && <a className="loki-chipbtn" {...href(i.link)}>Read the source ↗</a>}</div>
+          </article>
+        ))}
+      </div>
+    </Shell>
+  );
+}
+
+// ---------- Saved ----------
+type SavedItem = { name: string; folder: string; at?: number | null; link: string };
+const FOLDER_COLOR = ["#9085e9", "#199e70", "#d55181", "#c98500", "#3987e5", "#2f9e4a"];
+
+function Saved({ b, onAsk }: { b: Briefing; onAsk: (p: string) => void }) {
+  const d = b.data as { items: SavedItem[]; inbox_all: number; inbox_old: number };
+  const [folder, setFolder] = useState<Set<string>>(new Set());
+  const folders = Array.from(new Set(d.items.map((i) => i.folder || "Sources")));
+  const col = (f: string) => FOLDER_COLOR[folders.indexOf(f) % FOLDER_COLOR.length];
+  const opts: Opt[] = folders.map((f) => ({ key: f, label: f, n: d.items.filter((i) => (i.folder || "Sources") === f).length, color: col(f) }));
+  const flip = (k: string) => setFolder((s) => { const n = new Set(s); n.has(k) ? n.delete(k) : n.add(k); return n; });
+  const shown = d.items.filter((i) => folder.size === 0 || folder.has(i.folder || "Sources"));
+  const day = (t?: number | null) => (t ? new Date(t * 1000).toLocaleDateString([], { month: "short", day: "numeric" }) : "");
+  return (
+    <Shell b={b} onAsk={onAsk}>
+      <Kpis items={[
+        { n: d.items.length, label: "Saved in the last 14 days", onClick: () => setFolder(new Set()) },
+        { n: d.inbox_all, label: "Waiting in the Inbox" },
+        { n: d.inbox_old, label: "Inbox items over 48 hours", tone: d.inbox_old ? "warn" : "" },
+      ]} />
+      {d.inbox_old > 0 && <p className="mx-notice" style={{ color: "var(--warn)" }}>{d.inbox_old} inbox item{d.inbox_old === 1 ? " is" : "s are"} past the 48-hour rule. Run /inbox-triage when you have a block for it.</p>}
+      {folders.length > 1 && <section className="mx-card"><h3>By section</h3><BarList opts={opts} active={folder} onToggle={flip} /></section>}
+      <div className="db-cards" style={{ marginTop: 14 }}>
+        {shown.map((i, k) => (
+          <article key={k} className="db-card" style={{ ["--c" as string]: col(i.folder || "Sources") }}>
+            <h4><a {...href(i.link)}>{i.name}</a></h4>
+            <div className="mx-tags"><span className="mx-chip cat" style={{ ["--cat" as string]: col(i.folder || "Sources") }}><i />{i.folder || "Sources"}</span><span className="mx-chip">{day(i.at)}</span></div>
+          </article>
+        ))}
+      </div>
+    </Shell>
+  );
+}
+
+// ---------- Zotero ----------
+type ZIt = { title: string; kind: string; authors: string; added?: string | null; added_at?: number | null; link?: string | null };
+const KIND_LABEL: Record<string, string> = { journalArticle: "Journal article", webpage: "Web page", book: "Book", report: "Report", conferencePaper: "Conference paper", document: "Document", thesis: "Thesis", preprint: "Preprint" };
+
+function Zotero({ b, onAsk }: { b: Briefing; onAsk: (p: string) => void }) {
+  const d = b.data as { items: ZIt[]; week: number };
+  const [kind, setKind] = useState<Set<string>>(new Set());
+  const kinds = Array.from(new Set(d.items.map((i) => i.kind)));
+  const opts: Opt[] = kinds.map((k, n) => ({ key: k, label: KIND_LABEL[k] ?? k, n: d.items.filter((i) => i.kind === k).length, color: FOLDER_COLOR[n % FOLDER_COLOR.length] }));
+  const flip = (k: string) => setKind((s) => { const n = new Set(s); n.has(k) ? n.delete(k) : n.add(k); return n; });
+  const shown = d.items.filter((i) => kind.size === 0 || kind.has(i.kind));
+  return (
+    <Shell b={b} onAsk={onAsk}>
+      <Kpis items={[{ n: d.items.length, label: "Recently added", onClick: () => setKind(new Set()) }, { n: d.week, label: "Added this week" }, { n: kinds.length, label: "Kinds of item" }]} />
+      {kinds.length > 1 && <section className="mx-card"><h3>By type</h3><BarList opts={opts} active={kind} onToggle={flip} /></section>}
+      <div className="db-cards" style={{ marginTop: 14 }}>
+        {shown.map((i, k) => (
+          <article key={k} className="db-card" style={{ ["--c" as string]: FOLDER_COLOR[kinds.indexOf(i.kind) % FOLDER_COLOR.length] }}>
+            <h4>{i.link ? <a {...href(i.link)}>{i.title}</a> : i.title}</h4>
+            {i.authors && <p className="mx-meta">{i.authors}</p>}
+            <div className="mx-tags"><span className="mx-chip">{KIND_LABEL[i.kind] ?? i.kind}</span>{i.added && <span className="mx-chip">added {i.added}</span>}</div>
+          </article>
+        ))}
+      </div>
+    </Shell>
+  );
+}
+
+// ---------- Loki ----------
+type LokiData = { engine: string; model: { loaded?: boolean; name?: string; vram_gb?: number; context_k?: number } | null; mcp: { up: number; total: number; tools: number; down: string[] }; context: { window_k: number; autocompact: boolean }; staged_fixes: number; step_limits: { ordinary: number; routine: number } };
+
+function LokiCard({ b, onAsk }: { b: Briefing; onAsk: (p: string) => void }) {
+  const d = b.data as LokiData;
+  const tiles: { label: string; value: string; sub: string; state: "ok" | "warn" | "info" }[] = [
+    { label: "Default engine", value: d.engine, sub: "Chat uses this unless you pick another", state: "info" },
+    { label: "Local model", value: d.model?.loaded ? "Loaded" : "Idle", sub: d.model?.loaded ? `${d.model.name} · ${d.model.vram_gb} GB on the GPU · ${d.model.context_k}k context` : "It loads on the next message", state: d.model?.loaded ? "ok" : "info" },
+    { label: "Tools (MCP)", value: `${d.mcp.up}/${d.mcp.total}`, sub: d.mcp.down.length ? `Not connected: ${d.mcp.down.join(", ")}` : `${d.mcp.tools} tools available`, state: d.mcp.down.length ? "warn" : "ok" },
+    { label: "Context window", value: `${d.context.window_k}k`, sub: `Autocompact ${d.context.autocompact ? "on" : "off"}`, state: "info" },
+    { label: "Steps per turn", value: `${d.step_limits.ordinary} / ${d.step_limits.routine}`, sub: "Ordinary / routines. Change it with /steps", state: "info" },
+    { label: "Waiting on you", value: String(d.staged_fixes), sub: d.staged_fixes ? "Fixes ready to review on the Improve tab" : "Nothing to review", state: d.staged_fixes ? "warn" : "ok" },
+  ];
+  return (
+    <Shell b={b} onAsk={onAsk}>
+      <div className="db-cards">
+        {tiles.map((t) => (
+          <article key={t.label} className="db-card" style={{ ["--c" as string]: t.state === "ok" ? "var(--good)" : t.state === "warn" ? "var(--warn)" : "#6f8fb0" }}>
+            <p className="mx-meta">{t.label}</p>
+            <div className="db-big">{t.value}</div>
+            <p className="mx-meta">{t.sub}</p>
+          </article>
+        ))}
+      </div>
+      <p style={{ marginTop: 14 }}><button type="button" className="loki-chipbtn" onClick={() => navigate("/improve")}>Open the Improve tab →</button></p>
+    </Shell>
+  );
+}
+
+// ---------- Finance (figures shown only on this page; never sent to a model) ----------
+type FData = { month: { spent?: number | null; budget?: number | null; income?: number | null }; networth: { net?: number | null; assets?: number | null; liabilities?: number | null }; bills: { date: string; kind: string; name: string; amount?: number | null }[]; uncalibrated: number };
+const money = (v?: number | null) => (v === null || v === undefined ? "—" : `${v < 0 ? "-" : ""}$${Math.abs(Math.round(v)).toLocaleString()}`);
+
+function Finance({ b }: { b: Briefing }) {
+  const d = b.data as FData;
+  const { spent = 0, budget = 0, income = 0 } = d.month;
+  const used = budget ? Math.round(((spent ?? 0) / budget) * 100) : null;
+  const top = Math.max(1, income ?? 0, spent ?? 0, budget ?? 0);
+  const assets = d.networth.assets ?? 0, liab = Math.abs(d.networth.liabilities ?? 0);
+  const daysTo = (iso: string) => Math.round((new Date(`${iso}T12:00:00`).getTime() - Date.now()) / 86_400_000);
+  return (
+    <Shell b={b}>
+      <p className="mx-notice" style={{ color: "var(--text-dim)" }}>These figures are shown only on this page. They are never sent to any model, and Loki's assistants can't read them.</p>
+      <Kpis items={[
+        { n: used !== null ? `${used}%` : "—", label: "Of the month's budget used", tone: used !== null && used > 100 ? "bad" : used !== null && used > 85 ? "warn" : "" },
+        { n: money(spent), label: "Spent this month" },
+        { n: money(income), label: "Income this month" },
+        { n: money(d.networth.net), label: "Net worth" },
+        { n: d.bills.length, label: "Bills coming up" },
+      ]} />
+      <div className="mx-charts">
+        <section className="mx-card">
+          <h3>This month</h3>
+          {[["Income", income ?? 0, "var(--good)"], ["Spent", spent ?? 0, "var(--urg-priority, #e6a04b)"], ...(budget ? [["Budget", budget ?? 0, "#6f8fb0"]] : [])].map(([label, v, c]) => (
+            <div key={label as string} className="db-dom"><span>{label as string}</span><span className="db-prog" style={{ margin: 0 }}><span style={{ width: `${((v as number) / top) * 100}%`, background: c as string }} /></span><em>{money(v as number)}</em></div>
+          ))}
+          {budget ? <p className="mx-meta">{used}% of the budget is spent{used !== null && used > 100 ? ", over by " + money((spent ?? 0) - budget) : ""}.</p> : <p className="mx-meta">No budget set for this month.</p>}
+        </section>
+        <section className="mx-card">
+          <h3>Net worth</h3>
+          <div className="db-big">{money(d.networth.net)}</div>
+          <div className="db-cap" role="img" aria-label="Assets and liabilities">
+            <span className="free" style={{ flexGrow: assets }}>Assets {money(assets)}</span>
+            {liab > 0 && <span className="used" style={{ flexGrow: liab, background: "var(--bad)" }}>Debts {money(liab)}</span>}
+          </div>
+        </section>
+      </div>
+      <section className="mx-card" style={{ marginTop: 14 }}>
+        <h3>Coming up</h3>
+        {d.bills.length === 0 && <p className="mx-meta">Nothing due in the next 7 days.</p>}
+        <div className="db-items">
+          {d.bills.map((x, i) => { const n = daysTo(x.date); return (
+            <div key={i} className="db-item"><span className={`mx-chip ${n <= 2 ? "slip" : ""}`}>{n <= 0 ? "Today" : n === 1 ? "Tomorrow" : `${n} days`}</span><span>{x.name}</span><em className="db-dim">{x.kind} · {money(x.amount)}</em></div>
+          ); })}
+        </div>
+      </section>
+      {d.uncalibrated > 0 && <p className="mx-notice" style={{ color: "var(--warn)" }}>{d.uncalibrated} account{d.uncalibrated === 1 ? " has" : "s have"} no starting balance in the Ledger, so its totals may be off.</p>}
+      {b.link && <p style={{ marginTop: 14 }}><a className="loki-chipbtn" {...href(b.link)}>Open the Ledger ↗</a></p>}
+    </Shell>
+  );
+}
+
 /** The dashboard for a briefing, when the server sent structured data for it. */
 export function dashboardFor(b: Briefing, onAsk: (p: string) => void): ReactNode | null {
   if (!b.data) return null;
@@ -573,6 +744,11 @@ export function dashboardFor(b: Briefing, onAsk: (p: string) => void): ReactNode
     case "network": return <Network b={b} onAsk={onAsk} />;
     case "weather": return <Weather b={b} onAsk={onAsk} />;
     case "rhythm": return <Rhythm b={b} onAsk={onAsk} />;
+    case "signals": return <Signals b={b} onAsk={onAsk} />;
+    case "saved": return <Saved b={b} onAsk={onAsk} />;
+    case "zotero": return <Zotero b={b} onAsk={onAsk} />;
+    case "loki": return <LokiCard b={b} onAsk={onAsk} />;
+    case "finance": return <Finance b={b} />;
     default: return null;
   }
 }

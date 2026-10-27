@@ -621,7 +621,11 @@ pub fn signals_briefing(text: &str, path: &str) -> Option<Briefing> {
     }
     let blurb = rows[0].head.clone();
     let n = rows.len();
-    Some(briefing("signals", "Signals to watch", &blurb, &format!("{n} signals"), None, path, rows))
+    let host = Regex::new(r"^https?://(?:www\.)?([^/]+)").unwrap();
+    let items: Vec<Value> = rows.iter().map(|r| json!({ "title": r.head, "text": r.text, "link": r.link, "domain": r.link.as_deref().and_then(|l| host.captures(l)).map(|c| c[1].to_string()).unwrap_or_default() })).collect();
+    let mut b = briefing("signals", "Signals to watch", &blurb, &format!("{n} signals"), None, path, rows);
+    b.data = Some(json!({ "items": items }));
+    Some(b)
 }
 
 /// Today's lead scan: the ranked hire-me posts, plus the pipeline counts when the dashboard answered.
@@ -951,7 +955,16 @@ pub fn saved_briefing(text: &str) -> Option<Briefing> {
         return None;
     }
     let blurb = rows.iter().find(|r| r.head != "Inbox").map(|r| r.head.clone()).unwrap_or_else(|| format!("{old} inbox items past 48 hours"));
-    Some(briefing("saved", "Recently saved", &blurb, &format!("{} new", rows.iter().filter(|r| r.head != "Inbox").count()), None, "70 - Sources", rows))
+    let sitems: Vec<Value> = text.lines().filter(|l| l.starts_with("src|")).filter_map(|l| {
+        let p: Vec<&str> = l.splitn(3, '|').collect();
+        if p.len() < 3 { return None; }
+        let path = p[2];
+        let at = p[1].split('.').next().and_then(|s| s.parse::<i64>().ok());
+        Some(json!({ "name": path.rsplit('/').next().unwrap_or(path).trim_end_matches(".md"), "folder": path.trim_start_matches("70 - Sources/").rsplit_once('/').map(|(f, _)| f).unwrap_or(""), "at": at, "link": note_url(path) }))
+    }).collect();
+    let mut b = briefing("saved", "Recently saved", &blurb, &format!("{} new", rows.iter().filter(|r| r.head != "Inbox").count()), None, "70 - Sources", rows);
+    b.data = Some(json!({ "items": sitems, "inbox_all": all, "inbox_old": old }));
+    Some(b)
 }
 
 /// Reads `tailscale status` on this machine.
@@ -1269,7 +1282,14 @@ pub fn zotero_briefing(items: &[ZItem], now: i64) -> Option<Briefing> {
         })
         .collect();
     let blurb = format!("{week} added this week · {}", first_sentence(&shown[0].title, 70));
-    Some(briefing("zotero", "Zotero", &blurb, &format!("{} recent", shown.len()), Some("https://zotero.lan/"), "zotero", rows))
+    let zitems: Vec<Value> = shown.iter().map(|i| {
+        let at = parse_iso_unix(&i.added);
+        let link = if i.title.starts_with("http") { Some(i.title.clone()) } else if !i.key.is_empty() { Some(format!("zotero://select/library/items/{}", i.key)) } else { None };
+        json!({ "title": clip(&i.title, 160), "kind": i.kind, "authors": if i.authors.starts_with("No authors") { String::new() } else { i.authors.clone() }, "added": at.map(|t| ago(now - t)), "added_at": at, "link": link })
+    }).collect();
+    let mut b = briefing("zotero", "Zotero", &blurb, &format!("{} recent", shown.len()), Some("https://zotero.lan/"), "zotero", rows);
+    b.data = Some(json!({ "items": zitems, "week": week }));
+    Some(b)
 }
 
 fn weather_text(code: i64) -> &'static str {
@@ -1496,7 +1516,15 @@ pub fn finance_briefing(overview: &Value) -> Option<Briefing> {
         bits.push(format!("{} bill{} in 7 days", bills.len(), if bills.len() == 1 { "" } else { "s" }));
     }
     let blurb = if bits.is_empty() { "Ledger connected".to_string() } else { bits.join(" · ") };
-    Some(briefing("finance", "Finance", &blurb, "Ledger", Some("https://finance.lan/"), "finance.lan", rows))
+    let mut b = briefing("finance", "Finance", &blurb, "Ledger", Some("https://finance.lan/"), "finance.lan", rows);
+    // Tier 3: the figures go only to the signed-in user's own page, never to a model.
+    b.data = Some(json!({
+        "month": { "spent": m["spent"], "budget": m["budget"], "income": m["income"] },
+        "networth": { "net": n["net"], "assets": n["assets"], "liabilities": n["liabilities"] },
+        "bills": bills.iter().take(12).map(|x| json!({ "date": x["date"], "kind": x["kind"], "name": x["name"], "amount": x["amount"] })).collect::<Vec<_>>(),
+        "uncalibrated": uncal,
+    }));
+    Some(b)
 }
 
 fn fmt_thousands(n: i64) -> String {
@@ -2138,6 +2166,18 @@ mod tests {
         let nax = n.rows.iter().find(|r| r.head.starts_with("NetAlertX")).unwrap();
         assert_eq!((nax.text.as_str(), nax.status.as_deref()), ("exited", Some("warn")));
         assert_eq!(n.blurb, "1 thing to look at");
+    }
+
+    #[test]
+    fn dashboard_data_for_batch_three_cards() {
+        let s = signals_briefing("## Signals\n### A signal\nSome detail text.\nsource · 2026-10-26 · https://www.example.com/a\n", "p").unwrap();
+        assert_eq!(s.data.unwrap()["items"][0]["domain"], "example.com");
+        let z = zotero_briefing(&[ZItem { title: "A paper".into(), kind: "journalArticle".into(), authors: "Doe".into(), added: "2026-10-26T10:00:00Z".into(), key: "ABCD".into() }], 1_793_000_000).unwrap();
+        assert_eq!(z.data.unwrap()["items"][0]["link"], "zotero://select/library/items/ABCD");
+        let sv = saved_briefing("src|1793000000.5|70 - Sources/Philosophy/Some Note.md\ninbox_old=1\ninbox_all=3\n").unwrap().data.unwrap();
+        assert_eq!((sv["items"][0]["folder"].as_str(), sv["inbox_all"].as_u64()), (Some("Philosophy"), Some(3)));
+        let f = finance_briefing(&serde_json::json!({ "month": { "spent": 1.0, "budget": 2.0, "income": 3.0 }, "upcoming": [{ "date": "2026-11-01", "kind": "bill", "name": "Rent", "amount": 5.0 }] })).unwrap().data.unwrap();
+        assert_eq!(f["bills"][0]["name"], "Rent");
     }
 
     #[test]

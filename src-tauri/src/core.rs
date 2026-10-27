@@ -1819,6 +1819,7 @@ impl Core {
         let row = |head: &str, text: String| serde_json::json!({ "head": head, "text": text, "link": null });
         let mut rows = Vec::new();
         let mut notes: Vec<String> = Vec::new();
+        let mut model = serde_json::Value::Null;
         rows.push(row("Engine", format!("{} (default)", self.configured_label)));
         if let Some((host, port)) = &self.ollama_endpoint {
             let url = format!("http://{host}:{port}/api/ps");
@@ -1828,10 +1829,12 @@ impl Core {
                     let vram = m["size_vram"].as_f64().unwrap_or(0.0) / 1e9;
                     let ctx = m["context_length"].as_u64().unwrap_or(0) / 1024;
                     rows.push(row("Local model", format!("{} loaded, {:.0} GB on the GPU, {}k context", m["name"].as_str().unwrap_or("?"), vram, ctx)));
+                    model = serde_json::json!({ "loaded": true, "name": m["name"], "vram_gb": vram.round(), "context_k": ctx });
                     notes.push("model loaded".into());
                 }
                 None => {
                     rows.push(row("Local model", "not loaded right now (it loads on the next message)".into()));
+                    model = serde_json::json!({ "loaded": false });
                     notes.push("model idle".into());
                 }
             }
@@ -1854,7 +1857,14 @@ impl Core {
             notes.push(format!("{staged} fix to review"));
         }
         let blurb = if notes.is_empty() { "All systems normal".to_string() } else { notes.join(" · ") };
-        serde_json::json!({ "id": "loki-status", "kind": "loki", "title": "Loki", "blurb": blurb, "pill": "status", "link": null, "source_path": "loki-server", "rows": rows, "series": [] })
+        let data = serde_json::json!({
+            "engine": self.configured_label, "model": model,
+            "mcp": { "up": up, "total": mcp.len(), "tools": tools, "down": down },
+            "context": { "window_k": ctx.num_ctx / 1024, "autocompact": ctx.autocompact },
+            "staged_fixes": staged,
+            "step_limits": { "ordinary": crate::agent_limits::ordinary(), "routine": crate::agent_limits::routine() },
+        });
+        serde_json::json!({ "id": "loki-status", "kind": "loki", "title": "Loki", "blurb": blurb, "pill": "status", "link": null, "source_path": "loki-server", "rows": rows, "series": [], "data": data })
     }
 
     /// Adds the cached "why now" sentence to each item; any item without one is written in the
