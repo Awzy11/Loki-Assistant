@@ -466,6 +466,7 @@ async fn main() {
                 }
             }
             "commands" => print_json(Ctx::new(false)?.get("/api/v1/commands")).await,
+            "mail-status" => print_json(Ctx::new(false)?.get("/api/v1/mail/status")).await,
             "needs" => print_json(Ctx::new(false)?.get("/api/v1/needs-you")).await,
             "needs-decide" if args.len() >= 4 => {
                 let ctx = Ctx::new(false)?;

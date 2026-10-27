@@ -94,7 +94,7 @@ export function BriefingView({ b, onAsk, nav }: { b: Briefing; onAsk: (prompt: s
         <Body b={b} />
         <div className="loki-brief-actions">
           {b.link && <a className="loki-chipbtn" href={b.link} target="_blank" rel="noreferrer">Open {b.link.replace(/^https?:\/\//, "").replace(/\/$/, "")} ↗</a>}
-          {b.kind !== "finance" && <button type="button" className="loki-chipbtn" onClick={() => onAsk(ask)}>Ask Loki about this</button>}
+          {b.kind !== "finance" && b.kind !== "mail" && <button type="button" className="loki-chipbtn" onClick={() => onAsk(ask)}>Ask Loki about this</button>}
           <span className="loki-ny-source">{b.source_path}</span>
         </div>
       </div>

@@ -58,7 +58,7 @@ export default function HomePage({ data, error, onAsk }: { data: NeedsYou | null
           return (
             <>
               <button type="button" className="primary" onClick={() => navigate(pageOf(b, today))}>Open</button>
-              {b.kind !== "finance" && (
+              {b.kind !== "finance" && b.kind !== "mail" && (
                 <button type="button" onClick={() => onAsk(`Tell me what stands out in "${b.title}" (${b.blurb}) and what, if anything, I should do about it today.`)}>Ask Loki</button>
               )}
               {b.link && (

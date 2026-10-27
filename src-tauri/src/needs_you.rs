@@ -717,6 +717,53 @@ async fn tailscale_devices() -> Vec<(String, String)> {
 
 
 
+// ---------- mail ----------
+
+/// One-word triage from a local model: `reply`, `fyi` or `noise`.
+pub fn parse_triage(raw: &str) -> Option<&'static str> {
+    let w = raw.trim().to_lowercase();
+    let w = w.trim_matches(|c: char| !c.is_alphabetic());
+    ["reply", "fyi", "noise"].into_iter().find(|k| w.starts_with(k))
+}
+
+/// The Mail card from per-account unread counts and messages, with the local model's triage tags.
+/// The card face (title + blurb) carries counts only; sender and subject lines are on the page.
+pub fn mail_briefing(data: &[(String, Option<u64>, Vec<crate::mail::MsgMeta>)], triage: &HashMap<String, String>, now_ms: i64) -> Option<Briefing> {
+    if data.is_empty() {
+        return None;
+    }
+    let tag = |m: &crate::mail::MsgMeta| triage.get(&format!("{}:{}", m.account, m.id)).map(String::as_str);
+    let mut rows = Vec::new();
+    let mut unread_total = 0;
+    let mut reply = 0;
+    for (email, count, msgs) in data {
+        unread_total += count.unwrap_or(0);
+        rows.push(row(email, &format!("{} unread in the inbox", count.map(|c| c.to_string()).unwrap_or_else(|| "?".into())), Some("https://mail.google.com/".to_string()).filter(|_| false)));
+        let mut order: Vec<&crate::mail::MsgMeta> = msgs.iter().collect();
+        order.sort_by_key(|m| match tag(m) { Some("reply") => 0, Some("fyi") | None => 1, _ => 2 });
+        let noise = order.iter().filter(|m| tag(m) == Some("noise")).count();
+        for m in order.iter().filter(|m| tag(m) != Some("noise")).take(8) {
+            let t = tag(m);
+            if t == Some("reply") {
+                reply += 1;
+            }
+            let age = {
+                let s = ((now_ms - m.at_ms) / 1000).max(0);
+                if s < 5400 { format!("{} min", (s / 60).max(1)) } else if s < 172_800 { format!("{} h", (s + 1800) / 3600) } else { format!("{} d", (s + 43_200) / 86_400) }
+            };
+            let subject = if m.subject.is_empty() { "(no subject)" } else { m.subject.as_str() };
+            let mut r = row(&crate::mail::sender_name(&m.from), &format!("{subject} · {age} ago{}", if t == Some("reply") { " · needs a reply" } else { "" }), None);
+            r.status = Some(if t == Some("reply") { "warn" } else { "" }.to_string()).filter(|s| !s.is_empty());
+            rows.push(r);
+        }
+        if noise > 0 {
+            rows.push(row("Promotions and notices", &format!("{noise} hidden"), None));
+        }
+    }
+    let blurb = if reply > 0 { format!("{unread_total} unread · {reply} need a reply") } else { format!("{unread_total} unread") };
+    Some(briefing("mail", "Mail", &blurb, &format!("{} account{}", data.len(), if data.len() == 1 { "" } else { "s" }), Some("https://mail.google.com/"), "gmail", rows))
+}
+
 // ---------- n8n workflows, Zotero, weather ----------
 
 /// MCP text results come back as `{"result": "..."}` or as the bare text; give the text.
@@ -1652,6 +1699,24 @@ mod tests {
         let nax = n.rows.iter().find(|r| r.head.starts_with("NetAlertX")).unwrap();
         assert_eq!((nax.text.as_str(), nax.status.as_deref()), ("exited", Some("warn")));
         assert_eq!(n.blurb, "1 thing to look at");
+    }
+
+    #[test]
+    fn builds_the_mail_card_from_local_triage() {
+        let mk = |id: &str, from: &str, subj: &str| crate::mail::MsgMeta { account: "a@x".into(), id: id.into(), from: from.into(), subject: subj.into(), at_ms: 1_000_000, snippet: String::new(), unread: true };
+        let data = vec![("a@x".to_string(), Some(7u64), vec![mk("1", "Lee <s@x>", "Q3 numbers"), mk("2", "Promo <p@x>", "50% off"), mk("3", "Bank <b@x>", "Statement ready")])];
+        let tri: HashMap<String, String> = [("a@x:1", "reply"), ("a@x:2", "noise"), ("a@x:3", "fyi")].iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
+        let b = mail_briefing(&data, &tri, 1_000_000 + 3 * 3600 * 1000).unwrap();
+        assert_eq!(b.blurb, "7 unread · 1 need a reply", "card face has counts only");
+        assert_eq!(b.rows[0].head, "a@x");
+        assert_eq!(b.rows[1].head, "Lee");
+        assert!(b.rows[1].text.contains("needs a reply") && b.rows[1].status.as_deref() == Some("warn"));
+        assert_eq!(b.rows[2].head, "Bank");
+        assert_eq!(b.rows.last().unwrap().text, "1 hidden");
+        assert!(!b.rows.iter().any(|r| r.head == "Promo"));
+        assert_eq!(parse_triage("Reply."), Some("reply"));
+        assert_eq!(parse_triage(" FYI \n"), Some("fyi"));
+        assert_eq!(parse_triage("I think it's noise"), None);
     }
 
     #[test]

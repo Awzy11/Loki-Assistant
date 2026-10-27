@@ -854,7 +854,7 @@ export type BriefingRow = { head: string; text: string; link: string | null; sta
 export type BriefingSeries = { name: string; unit: string; points: (number | null)[] };
 export type Briefing = {
   id: string;
-  kind: "shape" | "week" | "weather" | "countdowns" | "backlog" | "rhythm" | "finance" | "news" | "signals" | "leads" | "workflows" | "zotero" | "saved" | "network" | "loki" | "day";
+  kind: "shape" | "week" | "weather" | "countdowns" | "backlog" | "rhythm" | "finance" | "news" | "signals" | "leads" | "mail" | "workflows" | "zotero" | "saved" | "network" | "loki" | "day";
   series: BriefingSeries[];
   title: string;
   blurb: string;

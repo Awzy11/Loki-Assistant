@@ -375,13 +375,20 @@ pub async fn run_turn(
                 continue;
             }
 
-            eprintln!("[loki-debug] executing tool {name} with args {effective_args:?}");
-            let result = registry.execute(&name, &effective_args, ctx).await;
+            // Email is Tier 3: a cloud model can't even trigger a read of it.
+            let result = if name.starts_with("mail_") && llm.is_cloud() {
+                "error: email is local-only. Switch this conversation to a local model (Ollama) to use it.".to_string()
+            } else {
+                eprintln!("[loki-debug] executing tool {name} with args {}", if name.starts_with("mail_") { "<redacted>".to_string() } else { format!("{effective_args:?}") });
+                registry.execute(&name, &effective_args, ctx).await
+            };
             // Automatic activity log: one line per vault write, in code (best effort, never fails the call).
             if let Some((tool, path)) = crate::activity_log::vault_write(&name, &effective_args) {
                 crate::activity_log::record(ctx.obsidian, &tool, &path, !result.starts_with("error:"), &effective_args).await;
             }
-            eprintln!("[loki-debug] tool result: {}", &result[..result.floor_char_boundary(result.len().min(300))]);
+            if !name.starts_with("mail_") {
+                eprintln!("[loki-debug] tool result: {}", &result[..result.floor_char_boundary(result.len().min(300))]);
+            }
             if !result.starts_with("error:") {
                 piped.push((name.clone(), result.clone()));
             }

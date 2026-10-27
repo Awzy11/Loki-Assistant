@@ -594,6 +594,52 @@ impl Tool for CallTool {
     }
 }
 
+/// Read-only Gmail search/listing for the LOCAL model (see `mail.rs`). Tier 3: the turn that uses it
+/// can never be answered by a cloud model, and a cloud model can't call it at all.
+pub struct MailInbox;
+
+#[async_trait]
+impl Tool for MailInbox {
+    fn def(&self) -> ToolDef {
+        ToolDef::function(
+            "mail_inbox",
+            "List or search the owner's email (read-only). Defaults to unread inbox messages. Returns one line per message: [id] account | from | subject | age | unread | preview. Use mail_read with the id to read one. Never quote email content into notes unless he asks.",
+            json!({"type":"object","properties":{
+                "query":{"type":"string","description":"Gmail search, e.g. 'in:inbox is:unread', 'from:sinclair', 'newer_than:2d'"},
+                "account":{"type":"string","description":"One account's address, or omit for all"},
+                "limit":{"type":"integer","description":"default 10, max 25"}}}),
+        )
+    }
+    fn tier(&self) -> Tier {
+        Tier::LocalOnly
+    }
+    async fn execute(&self, args: &Value, _ctx: &ToolCtx<'_>) -> anyhow::Result<String> {
+        crate::mail::tool_inbox(args).await.map_err(|e| anyhow::anyhow!(e))
+    }
+}
+
+/// Read one email's text (read-only, truncated), for the LOCAL model.
+pub struct MailRead;
+
+#[async_trait]
+impl Tool for MailRead {
+    fn def(&self) -> ToolDef {
+        ToolDef::function(
+            "mail_read",
+            "Read one email (headers and text, truncated to ~6000 characters) by the id that mail_inbox returned. Read-only.",
+            json!({"type":"object","properties":{
+                "id":{"type":"string","description":"Message id from mail_inbox"},
+                "account":{"type":"string","description":"The account address from mail_inbox"}},"required":["id"]}),
+        )
+    }
+    fn tier(&self) -> Tier {
+        Tier::LocalOnly
+    }
+    async fn execute(&self, args: &Value, _ctx: &ToolCtx<'_>) -> anyhow::Result<String> {
+        crate::mail::tool_read(args).await.map_err(|e| anyhow::anyhow!(e))
+    }
+}
+
 /// Loads a section of the owner's standing instructions (CLAUDE.md) that the system prompt only
 /// indexes.
 struct ReadGuidance;

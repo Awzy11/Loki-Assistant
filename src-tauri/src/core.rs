@@ -131,6 +131,8 @@ pub struct Core {
     needs_blurbs: Arc<std::sync::Mutex<std::collections::HashMap<String, String>>>,
     needs_blurbing: Arc<std::sync::atomic::AtomicBool>,
     titling: Arc<std::sync::Mutex<std::collections::HashSet<String>>>,
+    mail_triage: Arc<std::sync::Mutex<std::collections::HashMap<String, String>>>,
+    mail_triaging: Arc<std::sync::atomic::AtomicBool>,
     claude: ClaudeClient,
     /// `[remote] hosts` from config, for the session host-grant route.
     remote_hosts: Vec<String>,
@@ -324,6 +326,12 @@ impl Core {
             config.mcp.pinned_tools.clone(),
         )
         .with_remote(config.remote.hosts.clone(), config.remote.preludes.clone());
+        // Email (read-only, local models only) — registered only once an account has been authorized.
+        let mut tools = tools;
+        if crate::mail::load_config().is_some() {
+            tools.register(Box::new(crate::agent::tools::MailInbox));
+            tools.register(Box::new(crate::agent::tools::MailRead));
+        }
         let routine_working_dir = config.claude.routine_working_dir.clone();
         let claude = ClaudeClient::new(config.claude).with_mcp_servers(mcp.claude_servers()).with_activity_log(obsidian.clone());
         let mut local_context = crate::local_context::build(routine_working_dir.as_deref(), &config.context);
@@ -336,6 +344,8 @@ impl Core {
             needs_blurbs: Arc::new(std::sync::Mutex::new(std::collections::HashMap::new())),
             needs_blurbing: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             titling: Arc::new(std::sync::Mutex::new(std::collections::HashSet::new())),
+            mail_triage: Arc::new(std::sync::Mutex::new(std::collections::HashMap::new())),
+            mail_triaging: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             claude,
             remote_hosts,
             tools,
@@ -1484,7 +1494,12 @@ impl Core {
             let (workflows, zotero, weather) = tokio::join!(self.n8n_briefing(), self.zotero_briefing(), crate::needs_you::fetch_weather());
             let weather = weather.and_then(|w| crate::needs_you::weather_briefing(&w, "Springfield"));
             let status = self.loki_status_briefing().await;
+            let mail = self.mail_briefing().await;
             if let Some(list) = v["briefings"].as_array_mut() {
+                if let Some(m) = mail.and_then(|b| serde_json::to_value(b).ok()) {
+                    let at = list.iter().position(|b| b["kind"] == "leads").map(|i| i + 1).unwrap_or(list.len());
+                    list.insert(at, m);
+                }
                 // order: weather after the week, workflows after leads, zotero after finance, Loki last
                 let place = |list: &Vec<serde_json::Value>, kinds: &[&str]| list.iter().position(|b| kinds.contains(&b["kind"].as_str().unwrap_or(""))).map(|i| i + 1);
                 if let Some(w) = weather.and_then(|b| serde_json::to_value(b).ok()) {
@@ -1528,6 +1543,52 @@ impl Core {
         use crate::needs_you as ny;
         let text = tokio::time::timeout(std::time::Duration::from_secs(8), self.mcp.call("mcp__zotero__zotero_get_recent", &serde_json::json!({ "limit": 12 }))).await.ok()?.ok()?;
         ny::zotero_briefing(&ny::parse_zotero_recent(&ny::unwrap_result(&text)), ny::now_unix())
+    }
+
+    /// The Mail card: unread counts and the newest unread primary messages from every authorized account, each
+    /// tagged by the LOCAL model (reply / fyi / noise) in the background. Email text never leaves this machine.
+    async fn mail_briefing(&self) -> Option<crate::needs_you::Briefing> {
+        let data = crate::mail::dashboard_data().await?;
+        // tag anything not yet tagged, in the background, with a local model only
+        let todo: Vec<crate::mail::MsgMeta> = {
+            let cache = self.mail_triage.lock().unwrap();
+            data.iter().flat_map(|(_, _, ms)| ms.iter()).filter(|m| !cache.contains_key(&format!("{}:{}", m.account, m.id))).cloned().collect()
+        };
+        if !todo.is_empty() && !self.mail_triaging.swap(true, std::sync::atomic::Ordering::SeqCst) {
+            match std::iter::once(&self.llm).chain(self.fallbacks.iter()).find(|p| !p.is_cloud()).cloned() {
+                Some(provider) => {
+                    let cache = self.mail_triage.clone();
+                    let busy = self.mail_triaging.clone();
+                    tokio::spawn(async move {
+                        for m in todo.iter().take(12) {
+                            let msgs = vec![
+                                Message::system(
+                                    "You triage the owner's email. Reply with exactly ONE word: reply (it needs his reply or a decision from him), \
+                                     fyi (worth knowing, nothing to do) or noise (promotion, newsletter, receipt or automated notice).",
+                                ),
+                                Message::user(format!("From: {}\nSubject: {}\nPreview: {}", m.from, m.subject, m.snippet)),
+                            ];
+                            match tokio::time::timeout(std::time::Duration::from_secs(40), provider.chat_low_effort(&msgs)).await {
+                                Ok(Ok(r)) => {
+                                    if let Some(t) = crate::needs_you::parse_triage(&r.content) {
+                                        let mut c = cache.lock().unwrap();
+                                        if c.len() > 600 {
+                                            c.clear();
+                                        }
+                                        c.insert(format!("{}:{}", m.account, m.id), t.to_string());
+                                    }
+                                }
+                                _ => break,
+                            }
+                        }
+                        busy.store(false, std::sync::atomic::Ordering::SeqCst);
+                    });
+                }
+                None => self.mail_triaging.store(false, std::sync::atomic::Ordering::SeqCst),
+            }
+        }
+        let tri = self.mail_triage.lock().unwrap().clone();
+        crate::needs_you::mail_briefing(&data, &tri, crate::needs_you::now_unix() * 1000)
     }
 
     /// "Loki" briefing: engine, the local model on the GPU box, tools, context, and what waits on you.
