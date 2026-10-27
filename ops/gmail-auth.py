@@ -4,6 +4,7 @@
 Run on the LAPTOP (it has a browser):
     ops/gmail-auth.py ~/Downloads/client_secret*.json someone@example.com
     ops/gmail-auth.py ~/Downloads/client_secret*.json someone@example.com
+    ops/gmail-auth.py ~/Downloads/client_secret*.json someone@example.com --modify   # wider scope: mark read, labels, Trash, drafts
 
 What it does: opens Google's consent page for the read-only scope, waits for the approval on a
 loopback port, checks the approved account is the one you named, then copies the refresh token to
@@ -13,7 +14,10 @@ never printed or kept on this machine. Standard library only. See docs/MAIL.md.
 """
 import http.server, json, os, secrets, shutil, subprocess, sys, tempfile, threading, urllib.parse, urllib.request, webbrowser
 
-SCOPE = "https://www.googleapis.com/auth/gmail.readonly"
+MODIFY = "--modify" in sys.argv
+if MODIFY:
+    sys.argv.remove("--modify")
+SCOPE = "https://www.googleapis.com/auth/gmail.modify" if MODIFY else "https://www.googleapis.com/auth/gmail.readonly"
 HOST = os.environ.get("LOKI_HOST", "loki-host")
 
 
@@ -62,7 +66,7 @@ def main():
         "client_id": c["client_id"], "redirect_uri": redirect, "response_type": "code", "scope": SCOPE,
         "access_type": "offline", "prompt": "consent", "login_hint": email, "state": state,
     })
-    print(f"Opening Google's consent page for {email} (read-only mail access)…")
+    print(f"Opening Google's consent page for {email} (" + ("read and modify" if MODIFY else "read-only") + " mail access)…")
     print("If a browser doesn't open, visit:\n" + url)
     webbrowser.open(url)
     srv.serve_forever()
@@ -92,7 +96,8 @@ def main():
         subprocess.run(["ssh", HOST, f"chmod 600 ~/.config/loki/gmail_client.json ~/.config/loki/gmail_tokens/{email}.json"], check=True)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
-    print(f"Done: {email} is authorized (read-only) and installed on {HOST}. Restart loki-server to pick it up.")
+    level = "read and modify" if MODIFY else "read-only"
+    print(f"Done: {email} is authorized ({level}) and installed on {HOST}. Restart loki-server to pick it up.")
 
 
 if __name__ == "__main__":
