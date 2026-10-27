@@ -20,12 +20,13 @@ use std::time::{Duration, Instant};
 pub struct Account {
     pub email: String,
     refresh_token: String,
+    /// The OAuth client this account was approved with (accounts can come from different Google projects).
+    client_id: String,
+    client_secret: String,
 }
 
 #[derive(Debug, Clone)]
 pub struct MailConfig {
-    client_id: String,
-    client_secret: String,
     pub accounts: Vec<Account>,
 }
 
@@ -44,23 +45,29 @@ struct ClientInner {
     client_secret: String,
 }
 
-/// The OAuth client plus every authorized account, or `None` while mail isn't set up.
+/// Every authorized account (each token file carries its own OAuth client; an older shared
+/// `gmail_client.json` is the fallback), or `None` while mail isn't set up.
 pub fn load_config() -> Option<MailConfig> {
     let dir = config_dir()?;
-    let client: ClientFile = serde_json::from_slice(&std::fs::read(dir.join("gmail_client.json")).ok()?).ok()?;
-    let c = client.installed.or(client.web)?;
+    let shared: Option<ClientInner> = std::fs::read(dir.join("gmail_client.json")).ok().and_then(|b| serde_json::from_slice::<ClientFile>(&b).ok()).and_then(|c| c.installed.or(c.web));
     let mut accounts = Vec::new();
     for e in std::fs::read_dir(dir.join("gmail_tokens")).ok()?.flatten() {
         if e.path().extension().and_then(|x| x.to_str()) != Some("json") {
             continue;
         }
-        let v: Value = serde_json::from_slice(&std::fs::read(e.path()).ok()?).ok()?;
-        if let (Some(email), Some(rt)) = (v["email"].as_str(), v["refresh_token"].as_str()) {
-            accounts.push(Account { email: email.to_string(), refresh_token: rt.to_string() });
-        }
+        let Ok(bytes) = std::fs::read(e.path()) else { continue };
+        let Ok(v) = serde_json::from_slice::<Value>(&bytes) else { continue };
+        let (Some(email), Some(rt)) = (v["email"].as_str(), v["refresh_token"].as_str()) else { continue };
+        let own = v["client_id"].as_str().zip(v["client_secret"].as_str());
+        let (cid, secret) = match (own, &shared) {
+            (Some((i, s)), _) => (i.to_string(), s.to_string()),
+            (None, Some(c)) => (c.client_id.clone(), c.client_secret.clone()),
+            _ => continue,
+        };
+        accounts.push(Account { email: email.to_string(), refresh_token: rt.to_string(), client_id: cid, client_secret: secret });
     }
     accounts.sort_by(|a, b| a.email.cmp(&b.email));
-    (!accounts.is_empty()).then_some(MailConfig { client_id: c.client_id, client_secret: c.client_secret, accounts })
+    (!accounts.is_empty()).then_some(MailConfig { accounts })
 }
 
 fn token_cache() -> &'static Mutex<HashMap<String, (Instant, String)>> {
@@ -73,7 +80,7 @@ fn http() -> reqwest::Client {
 }
 
 /// A short-lived access token for the account (refreshed from the stored refresh token, cached ~50 min).
-async fn access_token(cfg: &MailConfig, acct: &Account) -> Result<String, String> {
+async fn access_token(_cfg: &MailConfig, acct: &Account) -> Result<String, String> {
     if let Some((at, tok)) = token_cache().lock().unwrap().get(&acct.email) {
         if at.elapsed() < Duration::from_secs(3000) {
             return Ok(tok.clone());
@@ -81,7 +88,7 @@ async fn access_token(cfg: &MailConfig, acct: &Account) -> Result<String, String
     }
     let res = http()
         .post("https://oauth2.googleapis.com/token")
-        .form(&[("client_id", cfg.client_id.as_str()), ("client_secret", cfg.client_secret.as_str()), ("refresh_token", acct.refresh_token.as_str()), ("grant_type", "refresh_token")])
+        .form(&[("client_id", acct.client_id.as_str()), ("client_secret", acct.client_secret.as_str()), ("refresh_token", acct.refresh_token.as_str()), ("grant_type", "refresh_token")])
         .send()
         .await
         .map_err(|e| format!("couldn't reach Google: {e}"))?;

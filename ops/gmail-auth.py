@@ -7,7 +7,8 @@ Run on the LAPTOP (it has a browser):
 
 What it does: opens Google's consent page for the read-only scope, waits for the approval on a
 loopback port, checks the approved account is the one you named, then copies the refresh token to
-loki-host (~/.config/loki/gmail_tokens/<email>.json, mode 600) along with the OAuth client file. Tokens are
+loki-host (~/.config/loki/gmail_tokens/<email>.json, mode 600) together with the OAuth client it was approved with
+(each account can use a different Google project's client). Tokens are
 never printed or kept on this machine. Standard library only. See docs/MAIL.md.
 """
 import http.server, json, os, secrets, shutil, subprocess, sys, tempfile, threading, urllib.parse, urllib.request, webbrowser
@@ -84,10 +85,10 @@ def main():
         path = os.path.join(tmp, f"{email}.json")
         fd = os.open(path, os.O_WRONLY | os.O_CREAT, 0o600)
         with os.fdopen(fd, "w") as f:
-            json.dump({"email": email, "refresh_token": tok["refresh_token"], "scope": SCOPE}, f)
+            # each account keeps the client it was authorized with (they can come from different Google projects)
+            json.dump({"email": email, "refresh_token": tok["refresh_token"], "scope": SCOPE, "client_id": c["client_id"], "client_secret": c["client_secret"]}, f)
         subprocess.run(["ssh", HOST, "mkdir -p ~/.config/loki/gmail_tokens && chmod 700 ~/.config/loki ~/.config/loki/gmail_tokens"], check=True)
         subprocess.run(["scp", "-q", path, f"{HOST}:.config/loki/gmail_tokens/{email}.json"], check=True)
-        subprocess.run(["scp", "-q", client_path, f"{HOST}:.config/loki/gmail_client.json"], check=True)
         subprocess.run(["ssh", HOST, f"chmod 600 ~/.config/loki/gmail_client.json ~/.config/loki/gmail_tokens/{email}.json"], check=True)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)

@@ -25,7 +25,7 @@ local model as the `mail_inbox` and `mail_read` tools. **Email is Tier 3: it nev
    ~/Desktop/Loki/ops/gmail-auth.py ~/Downloads/client_secret*.json someone@example.com
    ```
    Each opens Google's consent page for the **read-only** scope, checks you approved the right account, and installs the token on loki-host
-   (`~/.config/loki/gmail_tokens/<email>.json`, mode 600; the client file goes to `~/.config/loki/gmail_client.json`). Tokens are never printed.
+   (`~/.config/loki/gmail_tokens/<email>.json`, mode 600; each token file also carries the OAuth client it was approved with, so accounts from different Google projects work). Tokens are never printed.
 6. Restart loki-server. Check: `loki-cli mail-status` (counts only).
 
 Revoke any time at https://myaccount.google.com/permissions, or delete the token file.
