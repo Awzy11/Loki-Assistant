@@ -5,7 +5,7 @@ use crate::mcp_hub::McpHub;
 use crate::tool_policy::ToolPolicy;
 use crate::obsidian::ObsidianClient;
 use crate::permissions::Tier;
-use crate::providers::ToolDef;
+use crate::providers::{Message, ToolDef};
 use async_trait::async_trait;
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -180,6 +180,13 @@ impl ToolRegistry {
                 _ => format!("error: unknown tool '{name}'"),
             },
         }
+    }
+
+    /// Drops everything that writes, escalates or needs the client, leaving read-only (Ambient and
+    /// LocalOnly) tools. Used for `delegate_local`'s sub-turn.
+    pub fn retain_read_only(&mut self) {
+        self.tools.retain(|name, t| matches!(t.tier(), Tier::Ambient | Tier::LocalOnly) && !t.is_client_executed() && name != "escalate_to_claude" && name != "delegate_local");
+        self.mcp = None;
     }
 
     /// The 7 tools Loki v0 already had, ported into the registry unchanged in behavior.
@@ -846,5 +853,115 @@ impl Tool for ReadSkill {
         let name = args.get("name").and_then(|v| v.as_str()).unwrap_or_default();
         let file = args.get("file").and_then(|v| v.as_str());
         ctx.skills.read(name, file).map_err(|e| anyhow::anyhow!(e))
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// delegate_local — hierarchy: a cloud model hands a job to the local model.
+
+static LOCAL_PROVIDER: std::sync::OnceLock<Arc<dyn crate::providers::LlmProvider>> = std::sync::OnceLock::new();
+
+/// Called once at startup with the first non-cloud model.
+pub fn set_local_provider(p: Arc<dyn crate::providers::LlmProvider>) {
+    let _ = LOCAL_PROVIDER.set(p);
+}
+
+/// Strips what must not travel up in a summary of private material: anything with an `@`, and long digit runs.
+pub fn scrub_summary(s: &str, cap: usize) -> String {
+    let words: Vec<String> = s
+        .split(' ')
+        .map(|w| {
+            if w.contains('@') {
+                "[address]".to_string()
+            } else {
+                let mut out = String::new();
+                let mut run = String::new();
+                for c in w.chars().chain(std::iter::once(' ')) {
+                    if c.is_ascii_digit() {
+                        run.push(c);
+                        continue;
+                    }
+                    if run.len() >= 6 {
+                        out.push_str("[number]");
+                    } else {
+                        out.push_str(&run);
+                    }
+                    run.clear();
+                    if c != ' ' {
+                        out.push(c);
+                    }
+                }
+                out
+            }
+        })
+        .collect();
+    let joined = words.join(" ");
+    if joined.chars().count() > cap {
+        format!("{}… [shortened]", joined.chars().take(cap).collect::<String>())
+    } else {
+        joined
+    }
+}
+
+pub struct DelegateLocal;
+
+#[async_trait]
+impl Tool for DelegateLocal {
+    fn def(&self) -> ToolDef {
+        ToolDef::function(
+            "delegate_local",
+            "Hand a self-contained, read-only job to the owner's local model (local-model), which can read the vault and, when authorized, his email, then returns a short written result. Use it for bulk reading, sorting, counting and first-pass summaries so you spend fewer tokens, and for anything involving his email or finances. If the job touches email, the result is a short summary with addresses and long numbers removed, so ask for what you need (counts, themes, what needs action), not raw text. The local model cannot write anything.",
+            json!({"type":"object","properties":{
+                "task":{"type":"string","description":"Complete instructions for the local model, including what form the result should take."}},"required":["task"]}),
+        )
+    }
+    fn tier(&self) -> Tier {
+        Tier::Ambient
+    }
+    async fn execute(&self, args: &Value, ctx: &ToolCtx<'_>) -> anyhow::Result<String> {
+        let task = args.get("task").and_then(|v| v.as_str()).unwrap_or_default().trim();
+        if task.is_empty() {
+            anyhow::bail!("task is empty");
+        }
+        let Some(local) = LOCAL_PROVIDER.get() else { anyhow::bail!("no local model is configured") };
+        let mut reg = ToolRegistry::default_registry();
+        if crate::mail::load_config().is_some() {
+            reg.register(Box::new(MailInbox));
+            reg.register(Box::new(MailRead));
+        }
+        reg.retain_read_only();
+        let wrapped = format!(
+            "{task}\n\n[You are doing a delegated, read-only job for another assistant. Use the tools you need, then reply with a short written result (under 200 words). Summarize in your own words: do not quote messages, and leave out email addresses, phone numbers, account numbers and amounts of money.]"
+        );
+        let sid = format!("delegate-{}", ctx.session_id);
+        let policy = crate::context_window::ContextPolicy { budget_tokens: crate::context_stats::get().budget_tokens(), summarized_upto: 0 };
+        let (history, reply) = crate::agent::run_turn(local.as_ref(), &reg, ctx, &sid, vec![Message::user(wrapped)], &ctx.context.prompt_block, None, None, crate::agent_limits::ordinary(), policy).await?;
+        let private = history.iter().any(|m| m.role == "tool" && m.tool_name.as_deref().is_some_and(|n| reg.tier_of(n) == Tier::LocalOnly));
+        let rounds = history.iter().filter(|m| m.role == "tool").count();
+        if let Some(dir) = dirs::data_dir().map(|d| d.join("loki")) {
+            use std::io::Write;
+            let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+            if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(dir.join("delegations.jsonl")) {
+                let _ = writeln!(f, "{}", json!({"t": t, "private": private, "tool_calls": rounds, "reply_chars": reply.chars().count()}));
+            }
+        }
+        Ok(if private { scrub_summary(&reply, 1200) } else { scrub_summary(&reply, 6000) })
+    }
+}
+
+#[cfg(test)]
+mod delegate_tests {
+    use super::scrub_summary;
+
+    #[test]
+    fn scrubs_addresses_and_long_numbers() {
+        let s = scrub_summary("Mail from bob@example.com about account 12345678 and room 214, total 3 items", 500);
+        assert!(!s.contains("example.com") && !s.contains("12345678"));
+        assert!(s.contains("[address]") && s.contains("[number]") && s.contains("room 214") && s.contains("3 items"));
+    }
+
+    #[test]
+    fn caps_length() {
+        assert!(scrub_summary(&"word ".repeat(500), 100).ends_with("[shortened]"));
     }
 }

@@ -302,7 +302,10 @@ impl Core {
                 .expect("couldn't open the knowledge store — see the error above"),
         );
         let obsidian = Arc::new(ObsidianClient::new(config.obsidian));
-        let fallbacks = config.fallbacks.iter().map(crate::providers::factory::build).collect();
+        let fallbacks: Vec<Arc<dyn LlmProvider>> = config.fallbacks.iter().map(crate::providers::factory::build).collect();
+        if let Some(local) = std::iter::once(&llm).chain(fallbacks.iter()).find(|p| !p.is_cloud()) {
+            crate::agent::tools::set_local_provider(local.clone());
+        }
         let claude_cfg = config.claude.clone();
         let agy_cfg = config.agy.clone();
         let agent_cfg = config.agent.clone();
@@ -334,6 +337,7 @@ impl Core {
             tools.register(Box::new(crate::agent::tools::MailInbox));
             tools.register(Box::new(crate::agent::tools::MailRead));
         }
+        tools.register(Box::new(crate::agent::tools::DelegateLocal));
         let routine_working_dir = config.claude.routine_working_dir.clone();
         let claude = ClaudeClient::new(config.claude).with_mcp_servers(mcp.claude_servers()).with_activity_log(obsidian.clone());
         let mut local_context = crate::local_context::build(routine_working_dir.as_deref(), &config.context);
