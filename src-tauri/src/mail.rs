@@ -313,13 +313,15 @@ pub fn describe(m: &MsgMeta, now_ms: i64) -> String {
 pub async fn tool_inbox(args: &Value) -> Result<String, String> {
     let cfg = load_config().ok_or("Mail isn't set up on this server (see docs/MAIL.md)")?;
     let query = args["query"].as_str().filter(|q| !q.trim().is_empty()).unwrap_or("in:inbox is:unread");
-    let limit = args["limit"].as_u64().unwrap_or(10) as usize;
+    let limit = (args["limit"].as_u64().unwrap_or(30) as usize).clamp(1, 100);
     let now_ms = crate::needs_you::now_unix() * 1000;
     let mut lines = Vec::new();
     for acct in pick(&cfg, args["account"].as_str()) {
-        match list(&cfg, acct, query, limit).await {
-            Ok(ms) => lines.extend(ms.iter().map(|m| describe(m, now_ms))),
-            Err(e) => lines.push(format!("{}: error: {e}", acct.email)),
+        let ms = sample(&cfg, acct, query, limit).await;
+        lines.extend(ms.iter().map(|m| describe(m, now_ms)));
+        if ms.len() >= limit {
+            // Say so when the list stops at the limit: otherwise a partial list reads as the whole inbox.
+            lines.push(format!("[{}: showing the newest {} matches; more exist. Raise `limit` (max 100) or narrow the query, e.g. add newer_than:7d or from:…]", acct.email, ms.len()));
         }
     }
     Ok(if lines.is_empty() { "No messages match.".to_string() } else { lines.join("\n") })
@@ -336,8 +338,8 @@ pub async fn tool_read(args: &Value) -> Result<String, String> {
             let meta = parse_meta(&acct.email, &m);
             let head = meta.map(|m| format!("From: {}\nSubject: {}\nAccount: {}\n\n", m.from, m.subject, m.account)).unwrap_or_default();
             let body = parse_body(&m);
-            let cut: String = body.chars().take(6000).collect();
-            return Ok(format!("{head}{cut}{}", if body.chars().count() > 6000 { "\n… [truncated]" } else { "" }));
+            let cut: String = body.chars().take(12000).collect();
+            return Ok(format!("{head}{cut}{}", if body.chars().count() > 12000 { "\n… [truncated]" } else { "" }));
         }
     }
     Err("no message with that id in the accounts searched".into())

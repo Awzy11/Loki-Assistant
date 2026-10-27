@@ -614,7 +614,7 @@ impl Tool for MailInbox {
             json!({"type":"object","properties":{
                 "query":{"type":"string","description":"Gmail search, e.g. 'in:inbox is:unread', 'from:sinclair', 'newer_than:2d'"},
                 "account":{"type":"string","description":"One account's address, or omit for all"},
-                "limit":{"type":"integer","description":"default 10, max 25"}}}),
+                "limit":{"type":"integer","description":"default 30, max 100"}}}),
         )
     }
     fn tier(&self) -> Tier {
@@ -633,7 +633,7 @@ impl Tool for MailRead {
     fn def(&self) -> ToolDef {
         ToolDef::function(
             "mail_read",
-            "Read one email (headers and text, truncated to ~6000 characters) by the id that mail_inbox returned. Read-only.",
+            "Read one email (headers and text, truncated to ~12000 characters) by the id that mail_inbox returned. Read-only.",
             json!({"type":"object","properties":{
                 "id":{"type":"string","description":"Message id from mail_inbox"},
                 "account":{"type":"string","description":"The account address from mail_inbox"}},"required":["id"]}),
@@ -696,7 +696,7 @@ struct RemoteRun {
     preludes: std::collections::HashMap<String, String>,
 }
 
-const REMOTE_MAX_OUTPUT_CHARS: usize = 30_000;
+const REMOTE_MAX_OUTPUT_CHARS: usize = 80_000;
 
 /// Runs `command` on `host` over SSH. The script (`prelude` + `command`) is sent on stdin to
 /// `bash -s`, so there is no shell-quoting between us and the remote machine and the login shell

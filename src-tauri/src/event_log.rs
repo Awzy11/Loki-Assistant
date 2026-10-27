@@ -8,7 +8,7 @@ use std::io::Write;
 use std::path::PathBuf;
 
 const MAX_FILE_BYTES: u64 = 6 * 1024 * 1024;
-const MAX_FIELD_CHARS: usize = 2000;
+const MAX_FIELD_CHARS: usize = 8000;
 
 fn dir() -> Option<PathBuf> {
     let d = dirs::data_dir()?.join("loki").join("events");

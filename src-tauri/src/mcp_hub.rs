@@ -18,7 +18,7 @@ use std::time::Duration;
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(90);
 const CALL_TIMEOUT: Duration = Duration::from_secs(120);
-const MAX_RESULT_CHARS: usize = 30_000;
+const MAX_RESULT_CHARS: usize = 80_000;
 
 #[derive(Debug, Clone)]
 pub struct McpTool {
@@ -360,7 +360,7 @@ mod tests {
         assert_eq!(result_text(&ok), "a\n[image content omitted]\nb");
         assert_eq!(result_text(&json!({"content":[{"type":"text","text":"boom"}],"isError":true})), "error: boom");
         assert_eq!(result_text(&json!({"content":[],"structuredContent":{"n":1}})), "{\"n\":1}");
-        let big = json!({"content":[{"type":"text","text":"x".repeat(40_000)}]});
+        let big = json!({"content":[{"type":"text","text":"x".repeat(MAX_RESULT_CHARS + 10_000)}]});
         assert!(result_text(&big).chars().count() > MAX_RESULT_CHARS);
         assert!(clip_result(result_text(&big)).contains("[result truncated"));
     }
