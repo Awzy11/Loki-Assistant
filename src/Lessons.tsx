@@ -99,7 +99,7 @@ export default function Lessons() {
       </label>
       <div className="loki-lessons-find">
         <button disabled={finding} onClick={() => void findLessons()}>{finding ? "Reading the last 7 days…" : "Find proposals from failures and findings"}</button>
-        <span className="loki-lessons-hint"> Counts failed tool calls and step-limit hits, reads the findings files\u2019 rules, and drafts proposals that wait here. Approving a routine edit appends the line to that routine file in the vault.</span>
+        <span className="loki-lessons-hint"> Counts failed tool calls and step-limit hits, reads the findings files’ rules, and drafts proposals that wait here. Approving a routine edit appends the line to that routine file in the vault.</span>
         {evidence && <pre className="loki-plan">{evidence}</pre>}
       </div>
       {error && <div className="loki-error">{error}</div>}

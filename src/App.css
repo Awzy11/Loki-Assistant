@@ -1252,3 +1252,9 @@ option { background-color: #0d1f2b; color: #f3e6d4; }
 .db-line-track { position: relative; height: 90px; margin: 8px 6px 28px; border-bottom: 2px solid var(--line-2); }
 .db-line-track .db-tick { bottom: -24px; } .db-dot { position: absolute; width: 14px; height: 14px; border-radius: 50%; border: 2px solid #fff; transform: translateX(-50%); }
 .db-days b.today { font-size: 17px; }
+
+/* Improve (Lessons + Reports) and the single Lessons/Reports pages: centered column, not left-aligned flex children */
+.loki-improve { width: 100%; max-width: 52rem; margin: 0 auto; display: grid; gap: 1rem; padding: 1rem 0 2rem; }
+.loki-improve .loki-lessons, .loki-improve .loki-reports { max-width: none; flex: none; overflow: visible; padding: 0; }
+.loki-lessons, .loki-reports { margin-left: auto; margin-right: auto; width: 100%; }
+.loki-lessons-find { margin: 0.6rem 0; }

@@ -750,7 +750,7 @@ function App() {
       {route.name === "mailreview" && <MailReviewPage onAsk={askLoki} />}
       {route.name === "maildash" && <MailDashboard />}
       {route.name === "newsdash" && <NewsDashboard data={needs.data} onAsk={askLoki} />}
-      {route.name === "improve" && <><Lessons /><Reports /></>}
+      {route.name === "improve" && <div className="loki-improve"><Lessons /><Reports /></div>}
       {route.name === "reports" && <Reports />}
       {route.name === "lessons" && <Lessons />}
       {route.name === "settings" && <Settings />}

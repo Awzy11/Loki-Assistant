@@ -108,9 +108,30 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .invoke_handler(tauri::generate_handler![capture_screenshot, device_call])
         .setup(move |app| {
+            use tauri_plugin_opener::OpenerExt;
+            // This window is a view on the server's web app. Anything that leaves that origin (a Gmail, news or
+            // obsidian:// link) goes to the system's handler instead of loading inside the window, where the
+            // webview can't show it ("This URL can't be shown").
+            let origin = (url.scheme().to_string(), url.host_str().map(str::to_string), url.port_or_known_default());
+            let same = move |u: &tauri::Url| matches!(u.scheme(), "about" | "data" | "blob") || (u.scheme() == origin.0 && u.host_str().map(str::to_string) == origin.1 && u.port_or_known_default() == origin.2);
+            let (h1, same1) = (app.handle().clone(), same.clone());
+            let h2 = app.handle().clone();
             tauri::WebviewWindowBuilder::new(app, "main", tauri::WebviewUrl::External(url))
                 .title("Loki")
                 .inner_size(1000.0, 720.0)
+                .on_navigation(move |u| {
+                    if same1(u) {
+                        return true;
+                    }
+                    let _ = h1.opener().open_url(u.as_str(), None::<&str>);
+                    false
+                })
+                .on_new_window(move |u, _features| {
+                    if !same(&u) {
+                        let _ = h2.opener().open_url(u.as_str(), None::<&str>);
+                    }
+                    tauri::webview::NewWindowResponse::Deny
+                })
                 .build()?;
             Ok(())
         })
