@@ -475,6 +475,12 @@ pub fn shape_data(day: &str, now_min: u32) -> Value {
     json!({ "now_min": now_min, "windows": windows, "mits": mits, "sections": sections, "state": fm.get("starting_state").cloned().unwrap_or_default(), "done": tasks.iter().filter(|t| t.done).count(), "total": tasks.len() })
 }
 
+/// Markdown cleaned and cut to `max` characters with an ellipsis, never at a sentence boundary.
+fn clip(s: &str, max: usize) -> String {
+    let t = clean_md(s);
+    if t.chars().count() <= max { t } else { format!("{}…", t.chars().take(max).collect::<String>().trim_end()) }
+}
+
 fn first_number(s: &str) -> Option<f64> {
     Regex::new(r"(\d+(?:\.\d+)?)").unwrap().captures(s).and_then(|c| c[1].parse().ok())
 }
@@ -488,9 +494,9 @@ pub fn week_data(week: &str, today: &str, iso_week: &str) -> Value {
     let wip = Regex::new(r"Active:\s*(\d+)/(\d+).*Done:\s*(\d+)").unwrap().captures(&wip_line).map(|c| (c[1].parse::<u32>().unwrap_or(0), c[2].parse::<u32>().unwrap_or(5), c[3].parse::<u32>().unwrap_or(0)));
     let goal_sec = section(week, "## Sprint Goal");
     let goal = goal_sec.lines().map(clean_md).find(|l| !l.is_empty()).unwrap_or_default();
-    let priorities: Vec<String> = goal_sec.lines().filter_map(|l| { let (n, t) = l.trim_start().split_once(". ")?; n.chars().all(|c| c.is_ascii_digit()).then(|| first_sentence(t, 200)) }).collect();
+    let priorities: Vec<String> = goal_sec.lines().filter_map(|l| { let (n, t) = l.trim_start().split_once(". ")?; n.chars().all(|c| c.is_ascii_digit()).then(|| clip(t, 260)) }).collect();
     let days_left = frontmatter(week).get("dates").and_then(|d| d.split('/').nth(1).map(|e| e.trim().to_string())).and_then(|end| days_between(today, &end)).map(|d| d + 1);
-    let active: Vec<Value> = active_items(week).iter().map(|a| json!({ "text": first_sentence(&a.replace("~~", ""), 150), "done": a.contains("~~"), "link": first_link(a) })).collect();
+    let active: Vec<Value> = active_items(week).iter().map(|a| json!({ "text": clip(&a.replace("~~", ""), 200), "done": a.contains("~~"), "link": first_link(a) })).collect();
     // domains: the ### sections under Sprint Backlog that hold checkboxes (not standing commitments, events, queue or done)
     let backlog = section(week, "## Sprint Backlog");
     let mut domains: Vec<Value> = Vec::new();
@@ -511,13 +517,13 @@ pub fn week_data(week: &str, today: &str, iso_week: &str) -> Value {
         }
         let t = line.trim_start();
         let (done, rest) = if let Some(r) = t.strip_prefix("- [ ] ") { (false, r) } else if let Some(r) = t.strip_prefix("- [x] ").or_else(|| t.strip_prefix("- [X] ")) { (true, r) } else { continue };
-        items.push(json!({ "text": first_sentence(rest, 160), "done": done, "link": first_link(rest) }));
+        items.push(json!({ "text": clip(rest, 200), "done": done, "link": first_link(rest) }));
     }
     flush(&name, &mut items, &mut domains);
     let ev_re = Regex::new(r"^- \*\*([^*]+)\*\*\s*[—-]\s*(.*)$").unwrap();
-    let events: Vec<Value> = section(&backlog, "### Events this week").lines().filter_map(|l| ev_re.captures(l.trim_start()).map(|c| json!({ "day": c[1].trim(), "text": first_sentence(&c[2], 220) }))).collect();
+    let events: Vec<Value> = section(&backlog, "### Events this week").lines().filter_map(|l| ev_re.captures(l.trim_start()).map(|c| json!({ "day": c[1].trim(), "text": clip(&c[2], 320) }))).collect();
     let queue: usize = section(&backlog, "### ⏳ Queue").lines().filter(|l| l.trim_start().starts_with("- [ ] ")).map(|l| l.split(" · ").count()).sum();
-    let done_items: Vec<String> = section(&backlog, "### ✅ Done").lines().filter(|l| l.trim_start().starts_with("- ")).map(|l| first_sentence(l.trim_start().trim_start_matches("- "), 160)).collect();
+    let done_items: Vec<String> = section(&backlog, "### ✅ Done").lines().filter(|l| l.trim_start().starts_with("- ")).map(|l| clip(l.trim_start().trim_start_matches("- "), 200)).collect();
     json!({
         "week": iso_week, "days_left": days_left, "goal": first_sentence(&goal, 220), "priorities": priorities,
         "capacity": { "available": first_number(&avail), "committed": first_number(&committed), "buffer": first_number(&buffer), "buffer_pct": pct },
@@ -537,7 +543,7 @@ pub fn countdowns_data(events: &str, today: &str) -> Value {
     };
     let mut list: Vec<(i64, String, String, Option<String>)> = upcoming_events_raw(events).into_iter().filter_map(|(d, t)| days_between(today, &d).filter(|n| (0..=60).contains(n)).map(|n| (n, d, t.clone(), first_link(&t)))).collect();
     list.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.cmp(&b.1)));
-    let items: Vec<Value> = list.iter().map(|(n, d, t, l)| json!({ "date": d, "days": n, "text": first_sentence(t, 220), "topic": topic(t), "link": l })).collect();
+    let items: Vec<Value> = list.iter().map(|(n, d, t, l)| json!({ "date": d, "days": n, "text": clip(t, 260), "topic": topic(t), "link": l })).collect();
     json!({ "today": today, "events": items })
 }
 
@@ -1525,7 +1531,7 @@ pub async fn backlog_data(obs: &ObsidianClient, week: &str) -> Value {
             let path = format!("30 - Backlog/{area}/{}", f.trim_start_matches('/'));
             let text = obs.read_file(&path).await.unwrap_or_default();
             let fm = frontmatter(&text);
-            let get = |k: &str| fm.get(k).map(|v| clean_md(v)).unwrap_or_default();
+            let get = |k: &str| fm.get(k).map(|v| clean_md(v)).filter(|v| !matches!(v.to_lowercase().as_str(), "null" | "~" | "none")).unwrap_or_default();
             let name = f.trim_end_matches(".md").to_string();
             (area, name, path, get("estimate"), get("next_action"), get("unlock"))
         })

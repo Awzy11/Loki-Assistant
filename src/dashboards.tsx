@@ -59,7 +59,7 @@ function Today({ b, onAsk }: { b: Briefing; onAsk: (p: string) => void }) {
           {[...Array(Math.floor((hi - lo) / 120) + 1)].map((_, i) => { const m = Math.ceil(lo / 120) * 120 + i * 120; return m <= hi ? <span key={m} className="db-tick" style={{ left: pos(m) }}>{fmt(m)}</span> : null; })}
           {d.windows.map((w, i) => (
             <div key={i} className={`db-block ${w.current ? "now" : ""} ${w.end <= d.now_min ? "past" : ""}`} style={{ left: pos(w.start), width: `calc(${pos(w.end)} - ${pos(w.start)} - 2px)`, background: typeColor(w.type) }} title={`${fmt(w.start)}–${fmt(w.end)} ${w.type}: ${w.what}`}>
-              <Link url={w.link}>{w.what}</Link>
+              {w.end - w.start >= 60 && <Link url={w.link}>{w.what}</Link>}
             </div>
           ))}
           {d.now_min >= lo && d.now_min <= hi && <div className="db-now" style={{ left: pos(d.now_min) }} />}
@@ -287,7 +287,7 @@ function Countdowns({ b, onAsk }: { b: Briefing; onAsk: (p: string) => void }) {
           <div className="db-cards">
             {shown.filter((e) => e.date.startsWith(m)).map((e, i) => (
               <article key={i} className={`db-card db-cd ${e.days <= 3 ? "hot" : e.days <= 7 ? "warm" : ""}`} style={{ ["--c" as string]: TOPIC_COLOR[e.topic] }}>
-                <div className="db-days"><b>{e.days === 0 ? "Today" : e.days}</b>{e.days > 0 && <span>{e.days === 1 ? "day" : "days"}</span>}</div>
+                <div className="db-days"><b className={e.days === 0 ? "today" : ""}>{e.days === 0 ? "Today" : e.days}</b>{e.days > 0 && <span>{e.days === 1 ? "day" : "days"}</span>}</div>
                 <div>
                   <p className="mx-meta">{new Date(`${e.date}T12:00:00`).toLocaleDateString([], { weekday: "short", month: "short", day: "numeric" })}</p>
                   <p><Link url={e.link}>{e.text}</Link></p>

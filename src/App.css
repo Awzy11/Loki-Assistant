@@ -1251,3 +1251,4 @@ option { background-color: #0d1f2b; color: #f3e6d4; }
 .db-days { display: grid; place-items: center; text-align: center; } .db-days b { font-size: 30px; line-height: 1; } .db-days span { font-size: 11px; color: var(--text-faint); }
 .db-line-track { position: relative; height: 90px; margin: 8px 6px 28px; border-bottom: 2px solid var(--line-2); }
 .db-line-track .db-tick { bottom: -24px; } .db-dot { position: absolute; width: 14px; height: 14px; border-radius: 50%; border: 2px solid #fff; transform: translateX(-50%); }
+.db-days b.today { font-size: 17px; }
