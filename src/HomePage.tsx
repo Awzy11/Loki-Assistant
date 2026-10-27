@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import Carousel, { type CardData } from "./Carousel";
 import { Icon } from "./Icons";
 import NavStrip, { BRIEF_NAMES } from "./NavStrip";
+import { briefingPrompt } from "./askPrompts";
 import { navigate, parseRoute, slugOf } from "./router";
 import type { Briefing, NeedsYou } from "./transport";
 
@@ -59,7 +60,7 @@ export default function HomePage({ data, error, onAsk }: { data: NeedsYou | null
             <>
               <button type="button" className="primary" onClick={() => navigate(pageOf(b, today))}>Open</button>
               {b.kind !== "finance" && b.kind !== "mail" && (
-                <button type="button" onClick={() => onAsk(`Tell me what stands out in "${b.title}" (${b.blurb}) and what, if anything, I should do about it today.`)}>Ask Loki</button>
+                <button type="button" onClick={() => onAsk(briefingPrompt(b))}>Ask Loki</button>
               )}
               {b.link && (
                 <a className="loki-card-link" href={b.link} target="_blank" rel="noreferrer">{b.link.replace(/^https?:\/\//, "").replace(/\/$/, "")} ↗</a>

@@ -1,4 +1,5 @@
 import { artUrl } from "./art";
+import { briefingPrompt } from "./askPrompts";
 import { navigate, kindOf } from "./router";
 import type { Briefing, NeedsYou } from "./transport";
 
@@ -78,7 +79,7 @@ export default function BriefingPage({ slug, data, onAsk }: { slug: string; data
 
 /** The hero + rows layout shared by the briefing pages and the day pages. */
 export function BriefingView({ b, onAsk, nav }: { b: Briefing; onAsk: (prompt: string) => void; nav?: React.ReactNode }) {
-  const ask = `Tell me what stands out in "${b.title}" (${b.blurb}) and what, if anything, I should do about it today.`;
+  const ask = briefingPrompt(b);
   return (
     <div className="loki-page">
       {nav}

@@ -1,17 +1,10 @@
 import { useEffect, useState } from "react";
+import { itemPrompts } from "./askPrompts";
 import { decideNeedsYou, getNeedsYou, type NeedsItem, type NeedsYou } from "./transport";
 
 const KIND_LABEL: Record<string, string> = { task: "Today", event: "Calendar", sprint: "This sprint", loki: "Loki" };
 
-/** Prompts for "Ask Loki": they pre-fill a new conversation (nothing is sent until you press Send). */
-export function askPrompts(item: NeedsItem): { label: string; prompt: string }[] {
-  const ctx = `${item.title}${item.when ? ` (${item.when})` : ""}. ${item.why}.${item.next_action ? ` Next action noted: ${item.next_action}.` : ""}`;
-  return [
-    { label: "Work on this", prompt: `Help me make progress on: ${ctx} Read the relevant notes first, then suggest the smallest next step and do it if it's safe.` },
-    { label: "Draft an email", prompt: `Draft a short email for: ${ctx} Ask me who it's to and the key points if you need them. Don't send anything; show the draft here.` },
-    { label: "Research", prompt: `Research this for me: ${ctx} Use your vault search and web tools, then give a short brief with sources and what I should do next.` },
-  ];
-}
+export const askPrompts = itemPrompts;
 
 /** Everything you can do with one item: decide, rate, and hand it to Loki. */
 export function ActionPanel({ item, onDone, onAsk }: { item: NeedsItem; onDone: () => void; onAsk?: (prompt: string) => void }) {
