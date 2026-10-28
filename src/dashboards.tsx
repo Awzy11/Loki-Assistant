@@ -1,9 +1,10 @@
-import { useMemo, useState, type ReactNode } from "react";
+import { useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import { BarList, Kpis, Pills, type Opt } from "./dash";
 import { navigate } from "./router";
-import RoutineBar from "./routines";
+import RoutineBar, { RunContext } from "./routines";
 import TaskCheck from "./TaskCheck";
-import type { Briefing } from "./transport";
+import { RefreshContext } from "./refresh";
+import { ensureRoutines, financeSyncNow, type Briefing } from "./transport";
 
 // ---------- shared bits ----------
 const TYPE_COLOR: [string, string][] = [["school", "#3987e5"], ["research", "#3987e5"], ["admin", "#8c98a2"], ["home", "#d55181"], ["family", "#d55181"], ["project", "#199e70"], ["fitness", "#2f9e4a"], ["physical", "#2f9e4a"], ["personal", "#c98500"]];
@@ -38,15 +39,49 @@ const Progress = ({ done, total, color }: { done: number; total: number; color?:
 // ---------- Today ----------
 type TWin = { start: number; end: number; type: string; what: string; link?: string | null; current: boolean };
 type TItem = { text: string; done: boolean; mit?: number | null; link?: string | null };
-type TData = { now_min: number; windows: TWin[]; mits: { n: number; text: string; state: string }[]; sections: { name: string; done: number; total: number; items: TItem[] }[]; state: string; done: number; total: number };
+type TRoutine = { cmd: string; text: string; done: boolean };
+type TData = {
+  now_min: number; windows: TWin[]; mits: { n: number; text: string; state: string }[];
+  sections: { name: string; done: number; total: number; items: TItem[] }[];
+  routines?: TRoutine[]; savers?: { text: string; done: boolean }[]; weather?: { slot: string; cond: string; temp: string; humidity: string; rain: string }[];
+  state: string; done: number; total: number;
+};
+
+/** The day's (or sprint's) routine to-dos: tick them in the note, or click to run the command in Loki. Makes sure the lines exist in the note. */
+function RoutineList({ path, routines, want }: { path: string; routines: TRoutine[]; want: string[] }) {
+  const run = useContext(RunContext);
+  const refresh = useContext(RefreshContext);
+  const missing = want.some((c) => !routines.some((r) => r.cmd === c));
+  useEffect(() => {
+    if (!missing) return;
+    ensureRoutines(path).then((added) => added && refresh()).catch(() => {});
+  }, [path, missing]); // eslint-disable-line react-hooks/exhaustive-deps
+  const ordered = want.map((c) => routines.find((r) => r.cmd === c)).filter((r): r is TRoutine => !!r);
+  if (!ordered.length) return <p className="mx-meta">Adding the routine to-dos to the note…</p>;
+  return (
+    <div className="td-routines">
+      {ordered.map((r) => (
+        <div key={r.cmd} className={`td-routine ${r.done ? "done" : ""}`}>
+          <TaskCheck path={path} text={r.text} section="Routines" done={r.done} />
+          <button type="button" className="td-run" onClick={() => run(r.cmd)} title={`Run ${r.cmd} in Loki`}>▶ <b>{r.cmd}</b> <span>{r.text.replace(r.cmd, "").replace(/^\s*—\s*/, "")}</span></button>
+        </div>
+      ))}
+    </div>
+  );
+}
 
 function Today({ b, onAsk }: { b: Briefing; onAsk: (p: string) => void }) {
   const d = b.data as TData;
-  const lo = Math.min(420, ...d.windows.map((w) => w.start - 20)), hi = Math.max(1320, ...d.windows.map((w) => w.end + 20));
-  const pos = (m: number) => `${((m - lo) / (hi - lo)) * 100}%`;
+  const HOUR = 46;
+  const lo = Math.floor(Math.min(7 * 60, ...d.windows.map((w) => w.start)) / 60) * 60;
+  const hi = Math.ceil(Math.max(21 * 60, ...d.windows.map((w) => w.end)) / 60) * 60;
+  const y = (m: number) => ((m - lo) / 60) * HOUR;
+  const hours = [...Array((hi - lo) / 60 + 1)].map((_, i) => lo + i * 60);
   const cur = d.windows.find((w) => w.current);
   const next = d.windows.find((w) => w.start > d.now_min);
   const mitsDone = d.mits.filter((m) => m.state === "done").length;
+  const pct = d.total ? d.done / d.total : 0;
+  const C = 2 * Math.PI * 34;
   return (
     <Shell b={b} onAsk={onAsk}>
       <Kpis items={[
@@ -56,37 +91,59 @@ function Today({ b, onAsk }: { b: Briefing; onAsk: (p: string) => void }) {
         { n: `${d.done}/${d.total}`, label: "Tasks done" },
         { n: d.state || "—", label: "Starting state" },
       ]} />
-      <section className="mx-card">
-        <h3>Today's shape</h3>
-        <div className="db-timeline" role="img" aria-label="Today's schedule">
-          {[...Array(Math.floor((hi - lo) / 120) + 1)].map((_, i) => { const m = Math.ceil(lo / 120) * 120 + i * 120; return m <= hi ? <span key={m} className="db-tick" style={{ left: pos(m) }}>{fmt(m)}</span> : null; })}
-          {d.windows.map((w, i) => (
-            <div key={i} className={`db-block ${w.current ? "now" : ""} ${w.end <= d.now_min ? "past" : ""}`} style={{ left: pos(w.start), width: `calc(${pos(w.end)} - ${pos(w.start)} - 2px)`, background: typeColor(w.type) }} title={`${fmt(w.start)}–${fmt(w.end)} ${w.type}: ${w.what}`}>
-              {w.end - w.start >= 60 && <Link url={w.link}>{w.what}</Link>}
-            </div>
-          ))}
-          {d.now_min >= lo && d.now_min <= hi && <div className="db-now" style={{ left: pos(d.now_min) }} />}
-        </div>
-        <div className="db-legend">{Array.from(new Set(d.windows.map((w) => w.type))).map((t) => <span key={t}><i style={{ background: typeColor(t) }} />{t}</span>)}</div>
-        <div className="db-list">
-          {d.windows.map((w, i) => (
-            <div key={i} className={`db-line ${w.current ? "now" : ""} ${w.end <= d.now_min ? "past" : ""}`} style={{ ["--c" as string]: typeColor(w.type) }}>
-              <b>{fmt(w.start)}–{fmt(w.end)}</b><span className="mx-chip">{w.type}</span><Link url={w.link}>{w.what}</Link>{w.current && <em> ◀ now</em>}
-            </div>
-          ))}
-        </div>
-      </section>
-      <div className="mx-charts" style={{ marginTop: 14 }}>
-        <section className="mx-card">
-          <h3>Today's 3</h3>
-          <div className="db-mits">
-            {d.mits.map((m) => (
-              <div key={m.n} className={`db-mit ${m.state}`}>
-                <b>{m.n}</b><span>{m.text}</span><em>{m.state === "done" ? "Done" : m.state === "open" ? "In progress" : "Not tracked"}</em>
+      <div className="td-grid">
+        <section className="mx-card td-sched">
+          <h3>Today's schedule</h3>
+          <div className="td-day" style={{ height: y(hi) }} role="img" aria-label="Today's schedule">
+            {hours.map((h) => <div key={h} className="td-hour" style={{ top: y(h) }}><span>{fmt(h)}</span></div>)}
+            {d.windows.map((w, i) => (
+              <div key={i} className={`td-block ${w.current ? "now" : ""} ${w.end <= d.now_min ? "past" : ""}`} style={{ top: y(w.start), height: Math.max(24, y(w.end) - y(w.start) - 2), ["--c" as string]: typeColor(w.type) }} title={`${fmt(w.start)}–${fmt(w.end)} ${w.type}: ${w.what}`}>
+                <b>{fmt(w.start)}–{fmt(w.end)} <em>{w.type}</em></b>
+                <span><Link url={w.link}>{w.what}</Link></span>
               </div>
             ))}
+            {d.now_min >= lo && d.now_min <= hi && <div className="td-nowline" style={{ top: y(d.now_min) }}><i /></div>}
           </div>
         </section>
+        <div className="td-side">
+          <section className="mx-card td-progress">
+            <svg viewBox="0 0 84 84" className="td-ring" role="img" aria-label={`${d.done} of ${d.total} tasks done`}>
+              <circle cx="42" cy="42" r="34" fill="none" stroke="var(--field)" strokeWidth="9" />
+              <circle cx="42" cy="42" r="34" fill="none" stroke="var(--good)" strokeWidth="9" strokeLinecap="round" strokeDasharray={`${C * pct} ${C}`} transform="rotate(-90 42 42)" />
+              <text x="42" y="47" textAnchor="middle" className="td-ring-n">{d.done}/{d.total}</text>
+            </svg>
+            <div>
+              <h3>Today's 3</h3>
+              <div className="db-mits">
+                {d.mits.map((m) => (
+                  <div key={m.n} className={`db-mit ${m.state}`}><b>{m.n}</b><span>{m.text}</span><em>{m.state === "done" ? "Done" : m.state === "open" ? "In progress" : "Not tracked"}</em></div>
+                ))}
+              </div>
+            </div>
+          </section>
+          <section className="mx-card">
+            <h3>Routines</h3>
+            <RoutineList path={b.source_path} routines={d.routines ?? []} want={["/bod", "/eod"]} />
+          </section>
+          {(d.savers?.length ?? 0) > 0 && (
+            <section className="mx-card">
+              <h3>SAVERS <small>{d.savers!.filter((s) => s.done).length}/{d.savers!.length}</small></h3>
+              <div className="td-savers">
+                {d.savers!.map((s) => <span key={s.text} className={`td-saver ${s.done ? "done" : ""}`}><TaskCheck path={b.source_path} text={s.text} section="" done={s.done} />{s.text}</span>)}
+              </div>
+            </section>
+          )}
+          {(d.weather?.length ?? 0) > 0 && (
+            <section className="mx-card">
+              <h3>Weather</h3>
+              <div className="td-weather">
+                {d.weather!.map((w) => <div key={w.slot}><b>{w.slot}</b><span>{w.temp}</span><small>{w.cond}</small></div>)}
+              </div>
+            </section>
+          )}
+        </div>
+      </div>
+      <div className="mx-charts" style={{ marginTop: 14 }}>
         {d.sections.map((s) => (
           <section className="mx-card" key={s.name}>
             <h3>{s.name} <small>{s.done}/{s.total}</small></h3>
@@ -109,6 +166,7 @@ type SData = {
   active: { text: string; done: boolean; link?: string | null }[];
   domains: { name: string; done: number; total: number; items: TItem[] }[];
   events: { day: string; text: string }[]; queue: number; done: string[];
+  routines?: TRoutine[];
 };
 
 function Sprint({ b, onAsk }: { b: Briefing; onAsk: (p: string) => void }) {
@@ -126,6 +184,10 @@ function Sprint({ b, onAsk }: { b: Briefing; onAsk: (p: string) => void }) {
         { n: pct !== null ? `${pct}%` : "—", label: "Buffer", tone: pct !== null && pct < 20 ? "bad" : "" },
         { n: d.queue, label: "In the queue" },
       ]} />
+      <section className="mx-card" style={{ marginBottom: 14 }}>
+        <h3>Routines</h3>
+        <RoutineList path={b.source_path} routines={d.routines ?? []} want={["/bow", "/eow"]} />
+      </section>
       <div className="mx-charts">
         <section className="mx-card">
           <h3>Goal</h3>
@@ -633,8 +695,70 @@ function LokiCard({ b, onAsk }: { b: Briefing; onAsk: (p: string) => void }) {
 }
 
 // ---------- Finance (figures shown only on this page; never sent to a model) ----------
-type FData = { month: { spent?: number | null; budget?: number | null; income?: number | null }; networth: { net?: number | null; assets?: number | null; liabilities?: number | null }; bills: { date: string; kind: string; name: string; amount?: number | null }[]; uncalibrated: number };
+type FSync = {
+  ledger?: { ts?: number | null; ok?: boolean | null; err?: string; tx?: number; running?: boolean } | null;
+  simplefin?: { connected?: boolean | null; last_ok?: number | null; state?: { ts?: number | null; ok?: boolean | null; err?: string; running?: boolean } | null } | null;
+  loki?: { fetched_at: number; last_try: number; error: string; now: number };
+};
+type FData = {
+  month: { spent?: number | null; budget?: number | null; income?: number | null };
+  networth: { net?: number | null; assets?: number | null; liabilities?: number | null };
+  bills: { date: string; kind: string; name: string; amount?: number | null }[];
+  uncalibrated: number;
+  accounts?: { label: string; kind: string; balance?: number | null; last_tx?: string | null }[];
+  manual?: { name: string; kind: string; sub?: string | null; balance?: number | null; change30?: number | null; as_of?: string | null }[];
+  history?: { date: string; assets: number; liabilities: number; net: number }[];
+  payday?: { paycheck?: { name?: string; amount?: number } | null; next_payday?: string | null; days?: number; count?: number; total?: number; cash_now?: number | null; projected?: number | null; per_day?: number | null; uncalibrated_cash?: number };
+  spending?: { rows: { category: string; spent: number; budget?: number | null; avg3: number; prev: number }[]; series: { ym: string; spent: number; income: number }[] };
+  sync?: FSync;
+};
 const money = (v?: number | null) => (v === null || v === undefined ? "—" : `${v < 0 ? "-" : ""}$${Math.abs(Math.round(v)).toLocaleString()}`);
+const since = (secs: number) => (secs < 90 ? "just now" : secs < 5400 ? `${Math.round(secs / 60)} min ago` : secs < 172_800 ? `${Math.round(secs / 3600)} h ago` : `${Math.round(secs / 86_400)} d ago`);
+
+/** How fresh the numbers are, link by link: the Ledger's mirror of Firefly, the bank link, and Loki's own copy. */
+function SyncBar({ s }: { s?: FSync }) {
+  const refresh = useContext(RefreshContext);
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState("");
+  if (!s?.loki) return null;
+  const now = s.loki.now;
+  const parts: { label: string; text: string; state: "ok" | "warn" | "bad" | "info" }[] = [];
+  const lok = now - s.loki.fetched_at;
+  parts.push(s.loki.error ? { label: "Loki's copy", text: `${since(lok)}; the last refresh failed (${s.loki.error})`, state: lok > 1800 ? "bad" : "warn" } : { label: "Loki's copy", text: `refreshed ${since(lok)}`, state: lok > 1800 ? "warn" : "ok" });
+  const L = s.ledger;
+  if (L) {
+    const age = L.ts ? now - L.ts : null;
+    parts.push(L.ok === false ? { label: "Ledger and Firefly", text: `sync failing${L.err ? `: ${L.err}` : ""}`, state: "bad" } : { label: "Ledger and Firefly", text: age === null ? "no sync recorded yet" : `synced ${since(age)}${L.running ? " (running now)" : ""}`, state: age !== null && age > 3600 ? "warn" : "ok" });
+  }
+  const F = s.simplefin;
+  if (F) {
+    if (!F.connected) parts.push({ label: "Bank link", text: "not connected (SimpleFIN)", state: "info" });
+    else {
+      const age = F.last_ok ? now - F.last_ok : null;
+      parts.push(F.state?.ok === false ? { label: "Bank link", text: `last attempt failed${F.state.err ? `: ${F.state.err}` : ""}`, state: "bad" } : { label: "Bank link", text: age === null ? "connected, no sync yet" : `synced ${since(age)}`, state: age !== null && age > 26 * 3600 ? "warn" : "ok" });
+    }
+  }
+  async function syncNow() {
+    setBusy(true);
+    setMsg("");
+    try {
+      setMsg(await financeSyncNow());
+      refresh();
+    } catch (e) {
+      setMsg(String(e instanceof Error ? e.message : e));
+    }
+    setBusy(false);
+  }
+  return (
+    <section className="mx-card fn-sync">
+      <div className="fn-sync-row">
+        {parts.map((p) => <span key={p.label} className={`fn-pill fn-${p.state}`}><i />{p.label}: {p.text}</span>)}
+        <button type="button" className="loki-chipbtn" disabled={busy} onClick={() => void syncNow()}>{busy ? "Syncing (about 10 s)…" : "Sync now"}</button>
+      </div>
+      {msg && <p className="mx-meta">{msg}</p>}
+    </section>
+  );
+}
 
 function Finance({ b }: { b: Briefing }) {
   const d = b.data as FData;
@@ -643,15 +767,20 @@ function Finance({ b }: { b: Briefing }) {
   const top = Math.max(1, income ?? 0, spent ?? 0, budget ?? 0);
   const assets = d.networth.assets ?? 0, liab = Math.abs(d.networth.liabilities ?? 0);
   const daysTo = (iso: string) => Math.round((new Date(`${iso}T12:00:00`).getTime() - Date.now()) / 86_400_000);
+  const hist = d.history ?? [];
+  const cats = d.spending?.rows.filter((r) => r.spent > 0 || (r.budget ?? 0) > 0).slice(0, 12) ?? [];
+  const catMax = Math.max(1, ...cats.map((r) => Math.max(r.spent, r.budget ?? 0)));
+  const pd = d.payday;
   return (
     <Shell b={b}>
       <p className="mx-notice" style={{ color: "var(--text-dim)" }}>These figures are shown only on this page. Loki doesn't send them to any model.</p>
+      <SyncBar s={d.sync} />
       <Kpis items={[
         { n: used !== null ? `${used}%` : "—", label: "Of the month's budget used", tone: used !== null && used > 100 ? "bad" : used !== null && used > 85 ? "warn" : "" },
         { n: money(spent), label: "Spent this month" },
         { n: money(income), label: "Income this month" },
         { n: money(d.networth.net), label: "Net worth" },
-        { n: d.bills.length, label: "Bills coming up" },
+        { n: d.bills.length, label: "Bills in 7 days" },
       ]} />
       <div className="mx-charts">
         <section className="mx-card">
@@ -669,16 +798,66 @@ function Finance({ b }: { b: Briefing }) {
             {liab > 0 && <span className="used" style={{ flexGrow: liab, background: "var(--bad)" }}>Debts {money(liab)}</span>}
           </div>
         </section>
+        {hist.length > 1 && (
+          <section className="mx-card" style={{ gridColumn: "span 2" }}>
+            <h3>Net worth, month by month</h3>
+            <LineChart wide points={hist.map((h) => Math.round(h.net))} labels={hist.map((h) => new Date(`${h.date}T12:00:00`).toLocaleDateString([], { month: "short", year: "2-digit" }))} color="#3987e5" unit="$" />
+          </section>
+        )}
       </div>
-      <section className="mx-card" style={{ marginTop: 14 }}>
-        <h3>Coming up</h3>
-        {d.bills.length === 0 && <p className="mx-meta">Nothing due in the next 7 days.</p>}
-        <div className="db-items">
-          {d.bills.map((x, i) => { const n = daysTo(x.date); return (
-            <div key={i} className="db-item"><span className={`mx-chip ${n <= 2 ? "slip" : ""}`}>{n <= 0 ? "Today" : n === 1 ? "Tomorrow" : `${n} days`}</span><span>{x.name}</span><em className="db-dim">{x.kind} · {money(x.amount)}</em></div>
-          ); })}
-        </div>
-      </section>
+
+      {cats.length > 0 && (
+        <section className="mx-card" style={{ marginTop: 14 }}>
+          <h3>Spending by category this month</h3>
+          <div className="fn-cats">
+            {cats.map((r) => {
+              const over = r.budget ? r.spent > r.budget : false;
+              return (
+                <div key={r.category} className="fn-cat">
+                  <span>{r.category}</span>
+                  <span className="db-prog" style={{ margin: 0 }} title={r.budget ? `Budget ${money(r.budget)}` : "No budget"}>
+                    <span style={{ width: `${(r.spent / catMax) * 100}%`, background: over ? "var(--bad)" : "var(--urg-priority, #e6a04b)" }} />
+                  </span>
+                  <em>{money(r.spent)}{r.budget ? ` of ${money(r.budget)}` : ""}</em>
+                  <small>{r.avg3 > 0 ? `3-month average ${money(r.avg3)}` : ""}</small>
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      )}
+
+      {pd && pd.next_payday && (
+        <section className="mx-card" style={{ marginTop: 14 }}>
+          <h3>Until the next payday</h3>
+          <p>{pd.paycheck?.name ? `${pd.paycheck.name}, ` : ""}{pd.days === 0 ? "today" : pd.days === 1 ? "tomorrow" : `in ${pd.days} days`} ({new Date(`${pd.next_payday}T12:00:00`).toLocaleDateString([], { month: "short", day: "numeric" })}){pd.paycheck?.amount ? `, about ${money(pd.paycheck.amount)}` : ""}.</p>
+          <p className="mx-meta">{pd.count ?? 0} bill{pd.count === 1 ? "" : "s"} due before then ({money(pd.total)}). Cash now {money(pd.cash_now)}{pd.projected !== null && pd.projected !== undefined ? `, about ${money(pd.projected)} after those bills` : ""}{pd.per_day !== null && pd.per_day !== undefined ? `, roughly ${money(pd.per_day)} a day to spend` : ""}.{pd.uncalibrated_cash ? ` ${pd.uncalibrated_cash} cash account${pd.uncalibrated_cash === 1 ? " has" : "s have"} no starting balance, so this is incomplete.` : ""}</p>
+        </section>
+      )}
+
+      <div className="mx-charts" style={{ marginTop: 14 }}>
+        {(d.accounts?.length ?? 0) > 0 && (
+          <section className="mx-card">
+            <h3>Accounts</h3>
+            <div className="db-items">{d.accounts!.map((a) => <div key={a.label} className="db-item"><span>{a.label}</span><em className="db-dim">{a.kind}{a.last_tx ? ` · last activity ${new Date(`${a.last_tx}T12:00:00`).toLocaleDateString([], { month: "short", day: "numeric" })}` : ""} · <b>{money(a.balance)}</b></em></div>)}</div>
+          </section>
+        )}
+        {(d.manual?.length ?? 0) > 0 && (
+          <section className="mx-card">
+            <h3>Investments and loans</h3>
+            <div className="db-items">{d.manual!.map((m) => <div key={m.name} className="db-item"><span>{m.name}</span><em className="db-dim">{m.sub ?? m.kind}{m.change30 ? ` · ${m.change30 > 0 ? "+" : ""}${money(m.change30)} in 30 days` : ""} · <b>{money(m.balance)}</b></em></div>)}</div>
+          </section>
+        )}
+        <section className="mx-card">
+          <h3>Coming up</h3>
+          {d.bills.length === 0 && <p className="mx-meta">Nothing due in the next 7 days.</p>}
+          <div className="db-items">
+            {d.bills.map((x, i) => { const n = daysTo(x.date); return (
+              <div key={i} className="db-item"><span className={`mx-chip ${n <= 2 ? "slip" : ""}`}>{n <= 0 ? "Today" : n === 1 ? "Tomorrow" : `${n} days`}</span><span>{x.name}</span><em className="db-dim">{x.kind} · {money(x.amount)}</em></div>
+            ); })}
+          </div>
+        </section>
+      </div>
       {d.uncalibrated > 0 && <p className="mx-notice" style={{ color: "var(--warn)" }}>{d.uncalibrated} account{d.uncalibrated === 1 ? " has" : "s have"} no starting balance in the Ledger, so its totals may be off.</p>}
       {b.link && <p style={{ marginTop: 14 }}><a className="loki-chipbtn" {...href(b.link)}>Open the Ledger ↗</a></p>}
     </Shell>

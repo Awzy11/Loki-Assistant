@@ -1033,3 +1033,13 @@ export const mcpAction = async (body: { action: string; name: string; command?: 
 export async function markTask(path: string, text: string, section: string, done: boolean | null, comment: string): Promise<string> {
   return (await (await authed("/api/v1/tasks/mark", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ path, text, section, done, comment }) })).json()).message;
 }
+
+/** Asks the Ledger (finance.home) to sync now; resolves with what Loki did. */
+export async function financeSyncNow(): Promise<string> {
+  return (await (await authed("/api/v1/finance/sync", { method: "POST" })).json()).message;
+}
+
+/** Adds the /bod and /eod (or /bow and /eow) to-dos to a daily or sprint note if they're missing. */
+export async function ensureRoutines(path: string): Promise<boolean> {
+  return (await (await authed("/api/v1/tasks/ensure-routines", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ path }) })).json()).added;
+}

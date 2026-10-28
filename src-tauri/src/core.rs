@@ -1772,6 +1772,22 @@ impl Core {
         Ok(format!("Updated the note: {}", line.trim().chars().take(120).collect::<String>()))
     }
 
+    /// Makes sure a daily or sprint note carries its routine to-dos (/bod and /eod, or /bow and /eow). Returns whether it added any.
+    pub async fn ensure_routines(&self, path: &str) -> Result<bool, String> {
+        if !crate::note_tasks::allowed_path(path) {
+            return Err("only daily and sprint notes".into());
+        }
+        let note = self.obsidian.read_file(path).await.map_err(|e| e.to_string())?;
+        let kind = if path.starts_with("20 - Weeks/") { "week" } else { "day" };
+        match crate::note_tasks::ensure_routines(&note, kind) {
+            Some(new) => {
+                self.obsidian.put_content(path, &new).await.map_err(|e| e.to_string())?;
+                Ok(true)
+            }
+            None => Ok(false),
+        }
+    }
+
     /// First local (non-cloud) model, for work that must never reach a cloud one.
     pub fn local_llm(&self) -> Option<Arc<dyn LlmProvider>> {
         std::iter::once(&self.llm).chain(self.fallbacks.iter()).find(|p| !p.is_cloud()).cloned()

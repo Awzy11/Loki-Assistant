@@ -114,7 +114,7 @@ pub fn open_tasks(text: &str) -> Vec<Task> {
             sec = h.trim().to_string();
         } else if let Some(t) = line.strip_prefix("- [ ] ") {
             let clean = clean_md(t);
-            if clean.to_lowercase().starts_with("heads-up") {
+            if clean.to_lowercase().starts_with("heads-up") || sec == "Routines" {
                 continue;
             }
             out.push(Task { section: sec.clone(), mit: t.contains("MIT"), text: clean, raw: t.to_string() });
@@ -448,13 +448,16 @@ pub fn shape_data(day: &str, now_min: u32) -> Value {
         .iter()
         .map(|(a, b, t, who)| json!({ "start": a, "end": b, "type": t, "what": clean_md(who), "link": first_link(who), "current": now_min >= *a && now_min < *b }))
         .collect();
-    let tasks = all_tasks(day);
+    let all = all_tasks(day);
+    // the /bod and /eod to-dos are shown on their own, not counted among the day's tasks
+    let routines: Vec<Value> = all.iter().filter(|t| t.section == "Routines").map(|t| json!({ "cmd": t.text.split_whitespace().next().unwrap_or(""), "text": t.text, "done": t.done })).collect();
+    let tasks: Vec<&TaskFull> = all.iter().filter(|t| t.section != "Routines").collect();
     let mits: Vec<Value> = todays_three(day)
         .iter()
         .enumerate()
         .map(|(i, t)| {
             let n = (i + 1) as u8;
-            let linked: Vec<&TaskFull> = tasks.iter().filter(|x| x.mit == Some(n)).collect();
+            let linked: Vec<&&TaskFull> = tasks.iter().filter(|x| x.mit == Some(n)).collect();
             let state = if linked.is_empty() { "unknown" } else if linked.iter().all(|x| x.done) { "done" } else { "open" };
             json!({ "n": n, "text": t, "state": state })
         })
@@ -471,8 +474,20 @@ pub fn shape_data(day: &str, now_min: u32) -> Value {
         let done = items.iter().filter(|i| i["done"] == true).count();
         sections.push(json!({ "name": name, "done": done, "total": items.len(), "items": items }));
     }
+    let savers: Vec<Value> = section(day, "## SAVERS").lines().filter_map(|l| { let t = l.trim_start(); let (done, r) = if let Some(r) = t.strip_prefix("- [ ] ") { (false, r) } else { (true, t.strip_prefix("- [x] ").or_else(|| t.strip_prefix("- [X] "))?) }; Some(json!({ "text": clean_md(r), "done": done })) }).collect();
+    let weather: Vec<Value> = section(day, "## Weather")
+        .lines()
+        .filter(|l| l.starts_with('|') && !l.contains("---") && !l.contains("| Time "))
+        .filter_map(|l| {
+            let c: Vec<String> = l.split('|').map(|x| clean_md(x)).collect();
+            (c.len() >= 6 && !c[1].is_empty()).then(|| json!({ "slot": c[1].split('(').next().unwrap_or("").trim(), "cond": c[2], "temp": c[3], "humidity": c[4], "rain": c[5] }))
+        })
+        .collect();
     let fm = frontmatter(day);
-    json!({ "now_min": now_min, "windows": windows, "mits": mits, "sections": sections, "state": fm.get("starting_state").cloned().unwrap_or_default(), "done": tasks.iter().filter(|t| t.done).count(), "total": tasks.len() })
+    json!({
+        "now_min": now_min, "windows": windows, "mits": mits, "sections": sections, "routines": routines, "savers": savers, "weather": weather,
+        "state": fm.get("starting_state").cloned().unwrap_or_default(), "done": tasks.iter().filter(|t| t.done).count(), "total": tasks.len(),
+    })
 }
 
 /// Markdown cleaned and cut to `max` characters with an ellipsis, never at a sentence boundary.
@@ -502,7 +517,7 @@ pub fn week_data(week: &str, today: &str, iso_week: &str) -> Value {
     let mut domains: Vec<Value> = Vec::new();
     let (mut name, mut items): (String, Vec<Value>) = (String::new(), Vec::new());
     let mut flush = |name: &str, items: &mut Vec<Value>, domains: &mut Vec<Value>| {
-        let skip = ["Standing Commitments", "Events this week"].iter().any(|s| name.starts_with(s)) || name.contains("Queue") || name.contains("Done");
+        let skip = ["Standing Commitments", "Events this week", "Routines"].iter().any(|s| name.starts_with(s)) || name.contains("Queue") || name.contains("Done");
         if !name.is_empty() && !skip && !items.is_empty() {
             let done = items.iter().filter(|i| i["done"] == true).count();
             domains.push(json!({ "name": name, "done": done, "total": items.len(), "items": items.clone() }));
@@ -524,8 +539,9 @@ pub fn week_data(week: &str, today: &str, iso_week: &str) -> Value {
     let events: Vec<Value> = section(&backlog, "### Events this week").lines().filter_map(|l| ev_re.captures(l.trim_start()).map(|c| json!({ "day": c[1].trim(), "text": clip(&c[2], 320) }))).collect();
     let queue: usize = section(&backlog, "### ⏳ Queue").lines().filter(|l| l.trim_start().starts_with("- [ ] ")).map(|l| l.split(" · ").count()).sum();
     let done_items: Vec<String> = section(&backlog, "### ✅ Done").lines().filter(|l| l.trim_start().starts_with("- ")).map(|l| clip(l.trim_start().trim_start_matches("- "), 200)).collect();
+    let routines: Vec<Value> = section(&backlog, "### Routines").lines().take_while(|l| !l.starts_with('#')).filter_map(|l| { let t = l.trim_start(); let (done, r) = if let Some(r) = t.strip_prefix("- [ ] ") { (false, r) } else { (true, t.strip_prefix("- [x] ").or_else(|| t.strip_prefix("- [X] "))?) }; Some(json!({ "cmd": r.split_whitespace().next().unwrap_or(""), "text": clean_md(r), "done": done })) }).collect();
     json!({
-        "week": iso_week, "days_left": days_left, "goal": first_sentence(&goal, 220), "priorities": priorities,
+        "routines": routines, "week": iso_week, "days_left": days_left, "goal": first_sentence(&goal, 220), "priorities": priorities,
         "capacity": { "available": first_number(&avail), "committed": first_number(&committed), "buffer": first_number(&buffer), "buffer_pct": pct },
         "wip": wip.map(|(a, m, d)| json!({ "active": a, "max": m, "done": d })),
         "active": active, "domains": domains, "events": events, "queue": queue, "done": done_items,
@@ -789,7 +805,7 @@ pub async fn news_geo(name: &str) -> Option<String> {
 }
 
 /// Runs a fixed, read-only script on `host` over SSH (key-based, 8 s limit) and caches the output for `ttl`.
-async fn remote_script(key: &str, host: &str, script: &str, ttl: std::time::Duration) -> Option<String> {
+pub(crate) async fn remote_script(key: &str, host: &str, script: &str, ttl: std::time::Duration) -> Option<String> {
     if let Some((at, out)) = shell_cache().lock().unwrap().get(key) {
         if at.elapsed() < ttl {
             return Some(out.clone());
@@ -1527,6 +1543,21 @@ pub fn finance_briefing(overview: &Value) -> Option<Briefing> {
     Some(b)
 }
 
+/// The Finance card plus the extra data for the tab (accounts, history, payday, spending, sync health). The pill says when
+/// the copy is old or the Ledger's own sync is failing.
+pub fn finance_card(snap: &crate::finance_sync::Snapshot, last_try: i64, error: &str, now: i64) -> Option<Briefing> {
+    let mut b = finance_briefing(&snap.overview)?;
+    let age = now - snap.fetched_at;
+    let ledger_failing = snap.overview["sync"]["ok"] == false;
+    b.pill = if !error.is_empty() && age > 1800 { "stale".into() } else if ledger_failing { "check".into() } else { "Ledger".into() };
+    if let Some(Value::Object(d)) = b.data.as_mut() {
+        if let Value::Object(extra) = crate::finance_sync::extras(snap, last_try, error, now) {
+            d.extend(extra);
+        }
+    }
+    Some(b)
+}
+
 fn fmt_thousands(n: i64) -> String {
     let s = n.abs().to_string();
     let mut out = String::new();
@@ -1691,9 +1722,10 @@ pub async fn build_briefings(obs: &ObsidianClient, now: &Clock, day: &str, week:
     let ttl = std::time::Duration::from_secs(300);
     let (saved, ops, devices) = tokio::join!(remote_script("saved", "homeserver", SAVED_SCRIPT, ttl), remote_script("network", "homeserver", NETWORK_SCRIPT, ttl), tailscale_devices());
     out.extend(saved.and_then(|t| saved_briefing(&t)));
-    // Ledger (finance.home), read from homeserver's loopback; the output is parsed here and never logged or sent to a model.
-    let fin = remote_script("finance", "homeserver", "curl -s -m 6 http://127.0.0.1:8097/api/overview\n", ttl).await;
-    out.extend(fin.and_then(|t| serde_json::from_str::<Value>(&t).ok()).and_then(|v| finance_briefing(&v)));
+    // Ledger (finance.home): Loki's own copy, refreshed every 10 minutes (see finance_sync); parsed here and never logged or sent to a model.
+    if let Some((snap, last_try, err)) = crate::finance_sync::current().await {
+        out.extend(finance_card(&snap, last_try, &err, now_unix()));
+    }
     out.extend(network_briefing(&ops.map(|t| kv(&t)).unwrap_or_default(), &devices));
     out
 }
@@ -2166,6 +2198,22 @@ mod tests {
         let nax = n.rows.iter().find(|r| r.head.starts_with("NetAlertX")).unwrap();
         assert_eq!((nax.text.as_str(), nax.status.as_deref()), ("exited", Some("warn")));
         assert_eq!(n.blurb, "1 thing to look at");
+    }
+
+    #[test]
+    fn today_data_has_routines_savers_and_weather_apart_from_the_tasks() {
+        let day = "---\nstarting_state: Fresh\n---\n# D\n\n## SAVERS\n- [x] Silence\n- [ ] Reading\n\n## Weather\n| Time | Conditions | Temp | Humidity | Rain % |\n|---|---|---|---|---|\n| Morning (9am) | Clear sky | ~59°F | 72% | — |\n\n## Focus Windows\n| Time | Type | Assigned To |\n|---|---|---|\n| ~0900–1015 | School | School |\n\n## Tasks\n\n### Routines\n- [ ] /bod — start the day\n- [x] /eod — close the day\n\n### School\n- [ ] School\n\n## Captures\n";
+        let d = shape_data(day, 600);
+        assert_eq!(d["routines"].as_array().unwrap().len(), 2);
+        assert_eq!((d["routines"][0]["cmd"].as_str(), d["routines"][1]["done"].as_bool()), (Some("/bod"), Some(true)));
+        assert_eq!((d["total"].as_u64(), d["sections"].as_array().unwrap().len()), (Some(1), 1), "routines aren't counted as tasks");
+        assert_eq!((d["savers"][0]["done"].as_bool(), d["savers"].as_array().unwrap().len()), (Some(true), 2));
+        assert_eq!((d["weather"][0]["slot"].as_str(), d["weather"][0]["cond"].as_str()), (Some("Morning"), Some("Clear sky")));
+        assert!(open_tasks(day).iter().all(|t| t.section != "Routines"), "routines don't show up in Needs-you");
+        let week = "---\ndates: 2026-10-26 / 2026-11-01\n---\n## Sprint Backlog\n### Routines\n- [ ] /bow — plan the week\n- [x] /eow — close the week\n### School\n- [ ] X\n";
+        let w = week_data(week, "2026-10-27", "2026-W44");
+        assert_eq!(w["routines"].as_array().unwrap().len(), 2);
+        assert!(w["domains"].as_array().unwrap().iter().all(|x| x["name"] != "Routines"));
     }
 
     #[test]

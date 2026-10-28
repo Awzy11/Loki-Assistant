@@ -1347,3 +1347,37 @@ option { background-color: #0d1f2b; color: #f3e6d4; }
 .tk-acts button.tk-go { background: var(--good); border-color: var(--good); color: #08141f; font-weight: 600; }
 .tk-acts button:disabled { opacity: .5; cursor: default; }
 .tk-err { margin: 0; color: var(--bad); font-size: 12px; }
+
+/* ---- Finance sync + categories ---- */
+.fn-sync-row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.fn-pill { display: inline-flex; align-items: center; gap: 6px; padding: 4px 11px; border-radius: 999px; border: 1px solid var(--line-2); font-size: 12.5px; background: var(--field); }
+.fn-pill i { width: 8px; height: 8px; border-radius: 50%; background: #6f8fb0; }
+.fn-ok i { background: var(--good); } .fn-warn i { background: var(--warn); } .fn-bad i { background: var(--bad); } .fn-bad { border-color: var(--bad); }
+.fn-cats { display: grid; gap: 7px; }
+.fn-cat { display: grid; grid-template-columns: minmax(110px, 190px) 1fr minmax(120px, 190px); gap: 6px 10px; align-items: center; font-size: 13px; }
+.fn-cat em { font-style: normal; color: var(--text-dim); text-align: right; font-size: 12.5px; }
+.fn-cat small { grid-column: 2 / 4; color: var(--text-faint); font-size: 11.5px; margin-top: -4px; }
+
+/* ---- Today: schedule, progress, routines ---- */
+.td-grid { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(280px, 1fr); gap: 14px; align-items: start; }
+.td-side { display: grid; gap: 14px; }
+.td-day { position: relative; margin-top: 8px; }
+.td-hour { position: absolute; left: 0; right: 0; border-top: 1px solid var(--line); }
+.td-hour span { position: absolute; top: -8px; left: 0; width: 40px; font-size: 11px; color: var(--text-faint); background: transparent; }
+.td-block { position: absolute; left: 50px; right: 4px; border-radius: 9px; padding: 3px 9px; background: color-mix(in srgb, var(--c) 28%, var(--bg1, #0f2630)); border: 1px solid var(--c); border-left-width: 5px; overflow: hidden; line-height: 1.25; font-size: 12.5px; }
+.td-block b { font-size: 11.5px; color: var(--text-dim); font-weight: 600; display: block; } .td-block b em { font-style: normal; color: var(--c); margin-left: 4px; }
+.td-block span { display: block; color: var(--text); font-weight: 600; } .td-block a { color: inherit; }
+.td-block.past { opacity: .5; } .td-block.now { box-shadow: 0 0 0 2px var(--accent-hi); z-index: 2; }
+.td-nowline { position: absolute; left: 42px; right: 0; border-top: 2px solid var(--bad); z-index: 3; } .td-nowline i { position: absolute; left: -5px; top: -6px; width: 10px; height: 10px; border-radius: 50%; background: var(--bad); }
+.td-progress { display: grid; grid-template-columns: 96px 1fr; gap: 14px; align-items: center; }
+.td-ring { width: 92px; height: 92px; } .td-ring-n { fill: var(--text); font-size: 17px; font-weight: 700; }
+.td-routines { display: grid; gap: 7px; }
+.td-routine { display: flex; align-items: center; gap: 10px; padding: 6px 8px; border-radius: 10px; background: var(--field); border: 1px solid var(--line); }
+.td-routine.done { opacity: .6; }
+.td-run { flex: 1; text-align: left; background: none; border: 0; color: var(--text); cursor: pointer; font: inherit; font-size: 13.5px; padding: 3px 4px; border-radius: 8px; }
+.td-run:hover { background: var(--surface-2); } .td-run b { color: var(--accent); margin: 0 4px 0 2px; } .td-run span { color: var(--text-dim); }
+.td-savers { display: flex; flex-wrap: wrap; gap: 8px; }
+.td-saver { display: inline-flex; align-items: center; gap: 7px; padding: 4px 11px 4px 6px; border-radius: 999px; background: var(--field); border: 1px solid var(--line); font-size: 13px; } .td-saver.done { color: var(--text-faint); text-decoration: line-through; }
+.td-weather { display: grid; grid-template-columns: repeat(auto-fit, minmax(70px, 1fr)); gap: 8px; text-align: center; }
+.td-weather div { display: grid; gap: 1px; padding: 7px 4px; border-radius: 10px; background: var(--field); } .td-weather b { font-size: 11.5px; color: var(--text-dim); } .td-weather span { font-size: 17px; font-weight: 700; } .td-weather small { color: var(--text-faint); font-size: 11px; }
+@media (max-width: 900px) { .td-grid { grid-template-columns: 1fr; } }

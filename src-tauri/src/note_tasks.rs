@@ -43,8 +43,8 @@ pub fn mark(note: &str, text: &str, section: &str, done: Option<bool>, comment: 
     let lines: Vec<&str> = note.lines().collect();
     for (i, l) in lines.iter().enumerate() {
         if let Some(h) = l.strip_prefix("## ") {
-            // only the task areas: a daily note's Tasks, a sprint note's Sprint Backlog
-            in_tasks = h.trim().starts_with("Tasks") || h.trim().starts_with("Sprint Backlog");
+            // only the task areas: a daily note's Tasks and SAVERS, a sprint note's Sprint Backlog
+            in_tasks = ["Tasks", "SAVERS", "Sprint Backlog"].iter().any(|a| h.trim().starts_with(a));
             sec.clear();
         }
         if let Some(h) = l.strip_prefix("### ") {
@@ -97,6 +97,43 @@ pub fn mark(note: &str, text: &str, section: &str, done: Option<bool>, comment: 
     Ok((text_out, new))
 }
 
+/// The routine to-dos every day and every sprint should carry (`/bod` and `/eod`, `/bow` and `/eow`), added to the
+/// note if they're missing: under a `### Routines` heading at the top of `## Tasks` (daily) or at the top of
+/// `## Sprint Backlog`'s sections (sprint). Returns the new text, or `None` if nothing was missing. Every original
+/// line is kept in order.
+pub fn ensure_routines(note: &str, kind: &str) -> Option<String> {
+    let (area, cmds): (&str, [(&str, &str); 2]) = if kind == "week" { ("## Sprint Backlog", [("/bow", "plan the week"), ("/eow", "close the week")]) } else { ("## Tasks", [("/bod", "start the day"), ("/eod", "close the day")]) };
+    let lines: Vec<&str> = note.lines().collect();
+    let area_i = lines.iter().position(|l| l.trim_end() == area)?;
+    let area_end = (area_i + 1..lines.len()).find(|&i| lines[i].starts_with("## ")).unwrap_or(lines.len());
+    let has = |cmd: &str| lines[area_i..area_end].iter().any(|l| parse(l).is_some_and(|(_, r)| r.trim_start().starts_with(cmd)));
+    let missing: Vec<String> = cmds.iter().filter(|(c, _)| !has(c)).map(|(c, w)| format!("- [ ] {c} — {w}")).collect();
+    if missing.is_empty() {
+        return None;
+    }
+    let mut out: Vec<String> = lines.iter().map(|s| s.to_string()).collect();
+    if let Some(h) = (area_i + 1..area_end).find(|&i| lines[i].trim() == "### Routines") {
+        let e = (h + 1..area_end).find(|&i| lines[i].starts_with('#')).unwrap_or(area_end);
+        let at = (h + 1..e).rev().find(|&i| !lines[i].trim().is_empty()).map_or(h + 1, |i| i + 1);
+        for (k, m) in missing.iter().enumerate() {
+            out.insert(at + k, m.clone());
+        }
+    } else {
+        let at = if kind == "week" { (area_i + 1..area_end).find(|&i| lines[i].starts_with("### ")).unwrap_or(area_end) } else { area_i + 1 + usize::from(lines.get(area_i + 1).is_some_and(|l| l.trim().is_empty())) };
+        let mut block = vec!["### Routines".to_string()];
+        block.extend(missing);
+        block.push(String::new());
+        for (k, b) in block.into_iter().enumerate() {
+            out.insert(at + k, b);
+        }
+    }
+    let mut text = out.join("\n");
+    if note.ends_with('\n') {
+        text.push('\n');
+    }
+    crate::extract::preserves(note, &text).then_some(text)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -130,6 +167,32 @@ mod tests {
         assert!(mark(NOTE, "something that isn't there", "", Some(true), "", "x").is_err());
         assert!(mark(NOTE, "not a task", "", Some(true), "", "x").is_err(), "checkboxes outside the Tasks area are never touched");
         assert!(mark(NOTE, "", "", Some(true), "", "x").is_err());
+    }
+
+    #[test]
+    fn adds_the_routine_todos_once_and_keeps_everything() {
+        let day = "---\nx: 1\n---\n# D\n\n## SAVERS\n- [ ] Silence\n\n## Tasks\n\n### School\n- [ ] A\n\n## Captures\n";
+        let a = ensure_routines(day, "day").unwrap();
+        assert!(a.contains("## Tasks\n\n### Routines\n- [ ] /bod — start the day\n- [ ] /eod — close the day\n\n### School"));
+        assert!(crate::extract::preserves(day, &a));
+        assert!(ensure_routines(&a, "day").is_none(), "second run adds nothing");
+        // one present (ticked), one missing: only the missing one is added, inside the existing section
+        let half = day.replace("## Tasks\n", "## Tasks\n### Routines\n- [x] /bod — start the day\n");
+        let b = ensure_routines(&half, "day").unwrap();
+        assert!(b.contains("- [x] /bod — start the day\n- [ ] /eod — close the day"));
+        assert_eq!(b.matches("/bod").count(), 1);
+        let week = "# W\n\n## Sprint Backlog\n**Active this sprint:**\n1. x\n\n### Standing Commitments\n- [ ] y\n\n## Sprint Review\n";
+        let w = ensure_routines(week, "week").unwrap();
+        assert!(w.contains("1. x\n\n### Routines\n- [ ] /bow — plan the week\n- [ ] /eow — close the week\n\n### Standing Commitments"));
+        assert!(ensure_routines("# no task area\n", "day").is_none());
+    }
+
+    #[test]
+    fn savers_checkboxes_can_be_ticked() {
+        let n = "## SAVERS\n- [ ] Silence\n- [ ] Reading\n\n## Captures\n- [ ] Silence\n";
+        let (out, line) = mark(n, "Silence", "", Some(true), "", "x").unwrap();
+        assert_eq!(line, "- [x] Silence");
+        assert_eq!(out.matches("- [x] Silence").count(), 1);
     }
 
     #[test]

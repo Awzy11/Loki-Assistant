@@ -30,6 +30,7 @@ async fn main() -> anyhow::Result<()> {
     core.spawn_knowledge_reconciliation();
     core.spawn_title_backfill();
     core.spawn_mcp_connect();
+    loki_lib::finance_sync::spawn_loop();
 
     let bind = std::env::var("LOKI_BIND").unwrap_or_else(|_| "0.0.0.0".to_string());
     let port: u16 = std::env::var("LOKI_PORT").ok().and_then(|p| p.parse().ok()).unwrap_or(8420);
