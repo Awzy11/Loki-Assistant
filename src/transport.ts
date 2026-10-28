@@ -1053,3 +1053,10 @@ export async function financeSyncNow(): Promise<string> {
 export async function ensureRoutines(path: string): Promise<boolean> {
   return (await (await authed("/api/v1/tasks/ensure-routines", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ path }) })).json()).added;
 }
+
+export type NoteProposal = { op: "create" | "append"; path: string; content: string; heading: string; why: string };
+export const notesFind = async (q: string): Promise<string[]> => (await (await authed(`/api/v1/notes/find?q=${encodeURIComponent(q)}`)).json()).paths;
+export const notesPlan = async (req: { title: string; text: string; mode: "new" | "update" | "auto"; targets: string[] }): Promise<{ proposals: NoteProposal[]; looked_at: string[] }> =>
+  (await authed("/api/v1/notes/plan", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(req) })).json();
+export const notesApply = async (proposals: NoteProposal[]): Promise<string[]> =>
+  (await (await authed("/api/v1/notes/apply", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ proposals }) })).json()).results;

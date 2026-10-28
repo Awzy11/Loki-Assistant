@@ -36,6 +36,7 @@ export type Route =
   | { name: "chat"; id?: string }
   | { name: "mailreview" }
   | { name: "maildash" }
+  | { name: "notes" }
   | { name: "newsdash" }
   | { name: "leadsdash" }
   | { name: "improve" }
@@ -49,6 +50,7 @@ export function parseRoute(path: string): Route {
   if (p === "/needs") return { name: "needs" };
   if (p === "/needs/list") return { name: "needslist" };
   if (p === "/mail/review") return { name: "mailreview" };
+  if (p === "/notes") return { name: "notes" };
   if (p === "/mail" || p === "/b/mail") return { name: "maildash" };
   if (p === "/news" || p === "/b/news") return { name: "newsdash" };
   if (p === "/leads" || p === "/b/leads") return { name: "leadsdash" };

@@ -1396,3 +1396,20 @@ option { background-color: #0d1f2b; color: #f3e6d4; }
 .bi-tools label { display: grid; gap: 4px; font-size: 13px; }
 .bi-tools textarea, .bi-tools input[type=text], .bi-confirm input { background: var(--field); border: 1px solid var(--line-2); border-radius: 8px; color: var(--text); padding: 6px 8px; font: inherit; font-size: 13px; }
 .bi-confirm input, .bi-row input { flex: 1; min-width: 180px; }
+
+/* notes page */
+.nt { display: grid; gap: 12px; align-content: start; }
+.nt-title, .nt-text, .nt-targets input, .nt-prop input[type=text], .nt-prop-text { width: 100%; background: var(--field); border: 1px solid var(--line-2); border-radius: 8px; color: var(--text); padding: 8px 10px; font: inherit; }
+.nt-text, .nt-prop-text { min-height: 42vh; font: 14px/1.55 ui-monospace, monospace; resize: vertical; }
+.nt-prop-text { min-height: 22vh; }
+.nt-tabs, .nt-picked, .nt-targets ul { display: flex; gap: 8px; flex-wrap: wrap; list-style: none; padding: 0; margin: 0; }
+.nt-preview { min-height: 42vh; border: 1px solid var(--line-2); border-radius: 8px; padding: 10px 14px; }
+.nt-modes { border: 1px solid var(--line-2); border-radius: 10px; padding: 8px 12px; display: grid; gap: 6px; }
+.nt-modes label { display: block; padding: 4px 6px; border-radius: 8px; }
+.nt-modes label.on { background: rgba(255, 255, 255, .06); }
+.nt-modes small { display: block; opacity: .75; margin-left: 22px; }
+.nt-targets { display: grid; gap: 6px; }
+.nt-prop { display: grid; gap: 8px; }
+.nt-prop.off { opacity: .5; }
+.nt-prop label { display: grid; gap: 4px; font-size: 13px; }
+.nt-head { display: flex !important; gap: 8px; align-items: center; }

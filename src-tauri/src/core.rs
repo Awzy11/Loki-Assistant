@@ -1834,6 +1834,99 @@ impl Core {
         Ok(msg.into())
     }
 
+    /// Vault notes whose names or text match `q` (for choosing where a note should be added).
+    pub async fn notes_find(&self, q: &str) -> Result<Vec<String>, String> {
+        if q.trim().len() < 2 {
+            return Ok(Vec::new());
+        }
+        let hits = self.obsidian.simple_search(q.trim(), 40).await.map_err(|e| e.to_string())?;
+        let mut out: Vec<String> = Vec::new();
+        for (p, _) in hits {
+            if crate::notes_ai::allowed_path(&p) && !out.contains(&p) {
+                out.push(p);
+            }
+            if out.len() >= 12 {
+                break;
+            }
+        }
+        Ok(out)
+    }
+
+    /// The local model proposes how to file a note: as a new note, additions to existing notes, or its choice. Writes nothing.
+    pub async fn notes_plan(&self, title: &str, text: &str, mode: &str, targets: &[String]) -> Result<serde_json::Value, String> {
+        let provider = self.local_llm().ok_or("no local model is available")?;
+        if text.trim().is_empty() {
+            return Err("there is no text to file".into());
+        }
+        let mode = if matches!(mode, "new" | "update") { mode } else { "auto" };
+        let mut cands: Vec<(String, String)> = Vec::new();
+        if mode != "new" {
+            let mut paths: Vec<String> = targets.iter().filter(|p| crate::notes_ai::allowed_path(p)).cloned().collect();
+            if paths.is_empty() {
+                let q = if title.trim().is_empty() { text.lines().find(|l| !l.trim().is_empty()).unwrap_or("").trim_start_matches('#').trim().to_string() } else { title.to_string() };
+                paths = self.notes_find(&q).await.unwrap_or_default().into_iter().take(4).collect();
+            }
+            for p in paths.into_iter().take(5) {
+                if let Ok(t) = self.obsidian.read_file(&p).await {
+                    cands.push((p, t.chars().take(1800).collect()));
+                }
+            }
+            if mode == "update" && cands.is_empty() {
+                return Err("no existing notes to add to. Pick one, or choose New note.".into());
+            }
+        }
+        let today = conversation_log::date_format("%Y-%m-%d").unwrap_or_default();
+        let (system, user) = crate::notes_ai::prompt(title, text, mode, &cands, &today);
+        let msgs = vec![Message::system(system), Message::user(user)];
+        let reply = tokio::time::timeout(std::time::Duration::from_secs(240), provider.chat_low_effort(&msgs)).await.map_err(|_| "the local model took too long".to_string())?.map_err(|e| e.to_string())?.content;
+        let mut props = crate::notes_ai::parse(&reply);
+        // appends only go to notes that exist; creates only to paths that don't; "new"/"update" modes keep to their kind
+        let mut out = Vec::new();
+        for p in props.drain(..) {
+            let exists = self.obsidian.read_file(&p.path).await.is_ok();
+            let keep = match (mode, p.op.as_str()) {
+                ("new", "create") | ("update", "append") | ("auto", _) => true,
+                _ => false,
+            };
+            if keep && ((p.op == "append") == exists) {
+                out.push(serde_json::json!({ "op": p.op, "path": p.path, "content": p.content, "heading": p.heading, "why": p.why }));
+            }
+        }
+        if out.is_empty() {
+            return Err("the model didn't return a usable plan. You can try again, or save the note as it is.".into());
+        }
+        Ok(serde_json::json!({ "proposals": out, "looked_at": cands.iter().map(|c| c.0.clone()).collect::<Vec<_>>() }))
+    }
+
+    /// Writes what the owner approved. New notes never overwrite; additions only add to the end of a note.
+    pub async fn notes_apply(&self, proposals: Vec<crate::notes_ai::NoteProposal>) -> Result<Vec<String>, String> {
+        use crate::notes_ai as na;
+        let props: Vec<na::NoteProposal> = proposals.into_iter().filter_map(na::sanitize).take(6).collect();
+        if props.is_empty() {
+            return Err("nothing valid to write".into());
+        }
+        let mut results = Vec::new();
+        for p in props {
+            if p.op == "create" {
+                if self.obsidian.read_file(&p.path).await.is_ok() {
+                    results.push(format!("Skipped, already exists: {}", p.path));
+                    continue;
+                }
+                self.obsidian.put_content(&p.path, &na::with_frontmatter(&p.content)).await.map_err(|e| e.to_string())?;
+                results.push(format!("Created {}", p.path));
+            } else {
+                let old = self.obsidian.read_file(&p.path).await.map_err(|_| format!("{} doesn't exist any more", p.path))?;
+                let new = na::appended(&old, &p.content, &p.heading);
+                if !crate::extract::preserves(&old, &new) {
+                    return Err(format!("stopped: the edit would have changed existing lines in {}. Nothing was written there.", p.path));
+                }
+                self.obsidian.put_content(&p.path, &new).await.map_err(|e| e.to_string())?;
+                results.push(format!("Added to {}", p.path));
+            }
+        }
+        Ok(results)
+    }
+
     /// Makes sure a daily or sprint note carries its routine to-dos (/bod and /eod, or /bow and /eow). Returns whether it added any.
     pub async fn ensure_routines(&self, path: &str) -> Result<bool, String> {
         if !crate::note_tasks::allowed_path(path) {

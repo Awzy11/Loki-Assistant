@@ -317,6 +317,10 @@ pub fn router(core: Arc<Core>, static_dir: Option<PathBuf>) -> Router {
         .route("/api/v1/news/geo", get(v1_news_geo))
         .route("/api/v1/leads/{*rest}", axum::routing::any(v1_leads_proxy))
         .route("/api/v1/tasks/mark", post(v1_tasks_mark))
+        .route("/api/v1/backlog/item", get(v1_backlog_item).post(v1_backlog_edit))
+        .route("/api/v1/notes/find", get(v1_notes_find))
+        .route("/api/v1/notes/plan", post(v1_notes_plan))
+        .route("/api/v1/notes/apply", post(v1_notes_apply))
         .route("/api/v1/tasks/ensure-routines", post(v1_ensure_routines))
         .route("/api/v1/finance/sync", post(v1_finance_sync))
         .route("/api/v1/extract", post(v1_extract))
@@ -764,6 +768,71 @@ struct TaskMarkRequest {
 /// `POST /api/v1/tasks/mark` — tick, reopen or comment on one checkbox task in a daily or sprint note.
 async fn v1_tasks_mark(State(core): State<Arc<Core>>, Json(req): Json<TaskMarkRequest>) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
     core.mark_task(&req.path, &req.text, &req.section, req.done, &req.comment).await.map(|m| Json(serde_json::json!({ "message": m }))).map_err(|e| (StatusCode::BAD_REQUEST, e))
+}
+
+#[derive(Deserialize)]
+struct BacklogPathQuery {
+    path: String,
+}
+
+/// `GET /api/v1/backlog/item?path=` — the whole backlog note.
+async fn v1_backlog_item(State(core): State<Arc<Core>>, axum::extract::Query(q): axum::extract::Query<BacklogPathQuery>) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    core.backlog_item(&q.path).await.map(|c| Json(serde_json::json!({ "content": c }))).map_err(|e| (StatusCode::BAD_REQUEST, e))
+}
+
+#[derive(Deserialize)]
+struct BacklogEditRequest {
+    path: String,
+    action: String,
+    #[serde(default)]
+    content: String,
+    #[serde(default)]
+    base: String,
+    #[serde(default)]
+    comment: String,
+    #[serde(default)]
+    status: String,
+}
+
+/// `POST /api/v1/backlog/item` — save, comment on, set the status of, or close one backlog item.
+async fn v1_backlog_edit(State(core): State<Arc<Core>>, Json(r): Json<BacklogEditRequest>) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    core.backlog_edit(&r.path, &r.action, &r.content, &r.base, &r.comment, &r.status).await.map(|m| Json(serde_json::json!({ "message": m }))).map_err(|e| (StatusCode::BAD_REQUEST, e))
+}
+
+#[derive(Deserialize)]
+struct NotesFindQuery {
+    q: String,
+}
+
+/// `GET /api/v1/notes/find?q=` — vault notes matching a search, for choosing where a note is added.
+async fn v1_notes_find(State(core): State<Arc<Core>>, axum::extract::Query(q): axum::extract::Query<NotesFindQuery>) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    core.notes_find(&q.q).await.map(|p| Json(serde_json::json!({ "paths": p }))).map_err(|e| (StatusCode::BAD_REQUEST, e))
+}
+
+#[derive(Deserialize)]
+struct NotesPlanRequest {
+    #[serde(default)]
+    title: String,
+    text: String,
+    #[serde(default)]
+    mode: String,
+    #[serde(default)]
+    targets: Vec<String>,
+}
+
+/// `POST /api/v1/notes/plan` — the local model proposes how to file a note. Writes nothing.
+async fn v1_notes_plan(State(core): State<Arc<Core>>, Json(r): Json<NotesPlanRequest>) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    core.notes_plan(&r.title, &r.text, &r.mode, &r.targets).await.map(Json).map_err(|e| (StatusCode::BAD_REQUEST, e))
+}
+
+#[derive(Deserialize)]
+struct NotesApplyRequest {
+    proposals: Vec<crate::notes_ai::NoteProposal>,
+}
+
+/// `POST /api/v1/notes/apply` — writes only what the user approved.
+async fn v1_notes_apply(State(core): State<Arc<Core>>, Json(r): Json<NotesApplyRequest>) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    core.notes_apply(r.proposals).await.map(|x| Json(serde_json::json!({ "results": x }))).map_err(|e| (StatusCode::BAD_REQUEST, e))
 }
 
 #[derive(Deserialize)]
