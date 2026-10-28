@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { BriefingView } from "./BriefingPage";
 import { weekOf } from "./NavStrip";
+import { dashboardFor } from "./dashboards";
 import { navigate } from "./router";
 import { getDay, type Briefing } from "./transport";
 
@@ -34,5 +35,6 @@ export default function DayPage({ date, today, onAsk }: { date: string; today: s
   );
   if (err) return <div className="loki-page">{nav}<p className="loki-home-err">{err}</p></div>;
   if (!b) return <div className="loki-page">{nav}<p className="loki-home-note">Loading…</p></div>;
-  return <BriefingView b={b} onAsk={onAsk} nav={nav} />;
+  const dash = dashboardFor(b, onAsk);
+  return dash ? <>{nav}{dash}</> : <BriefingView b={b} onAsk={onAsk} nav={nav} />;
 }
