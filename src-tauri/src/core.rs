@@ -1757,6 +1757,21 @@ impl Core {
         Ok(results)
     }
 
+    /// Ticks, reopens or comments on one task in a daily or sprint note. Only that line changes.
+    pub async fn mark_task(&self, path: &str, text: &str, section: &str, done: Option<bool>, comment: &str) -> Result<String, String> {
+        if !crate::note_tasks::allowed_path(path) {
+            return Err("Loki only ticks tasks in daily and sprint notes".into());
+        }
+        let note = self.obsidian.read_file(path).await.map_err(|e| e.to_string())?;
+        let stamp = conversation_log::date_format("%m/%d").unwrap_or_default();
+        let (new, line) = crate::note_tasks::mark(&note, text, section, done, comment, &stamp)?;
+        if new == note {
+            return Ok("Nothing to change.".into());
+        }
+        self.obsidian.put_content(path, &new).await.map_err(|e| e.to_string())?;
+        Ok(format!("Updated the note: {}", line.trim().chars().take(120).collect::<String>()))
+    }
+
     /// First local (non-cloud) model, for work that must never reach a cloud one.
     pub fn local_llm(&self) -> Option<Arc<dyn LlmProvider>> {
         std::iter::once(&self.llm).chain(self.fallbacks.iter()).find(|p| !p.is_cloud()).cloned()

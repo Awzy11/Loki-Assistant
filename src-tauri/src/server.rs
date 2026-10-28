@@ -316,6 +316,7 @@ pub fn router(core: Arc<Core>, static_dir: Option<PathBuf>) -> Router {
         .route("/api/v1/improve/run", post(v1_improve_run))
         .route("/api/v1/news/geo", get(v1_news_geo))
         .route("/api/v1/leads/{*rest}", axum::routing::any(v1_leads_proxy))
+        .route("/api/v1/tasks/mark", post(v1_tasks_mark))
         .route("/api/v1/extract", post(v1_extract))
         .route("/api/v1/extract/apply", post(v1_extract_apply))
         .route("/api/v1/mail/inbox", get(v1_mail_inbox))
@@ -730,6 +731,24 @@ async fn v1_mail_review(State(core): State<Arc<Core>>) -> Json<crate::needs_you:
 }
 
 /// `GET /api/v1/mail/plan` — the drafted cleanup plan as plain text.
+#[derive(Deserialize)]
+struct TaskMarkRequest {
+    path: String,
+    text: String,
+    #[serde(default)]
+    section: String,
+    /// true = tick, false = reopen, absent = comment only
+    #[serde(default)]
+    done: Option<bool>,
+    #[serde(default)]
+    comment: String,
+}
+
+/// `POST /api/v1/tasks/mark` — tick, reopen or comment on one checkbox task in a daily or sprint note.
+async fn v1_tasks_mark(State(core): State<Arc<Core>>, Json(req): Json<TaskMarkRequest>) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    core.mark_task(&req.path, &req.text, &req.section, req.done, &req.comment).await.map(|m| Json(serde_json::json!({ "message": m }))).map_err(|e| (StatusCode::BAD_REQUEST, e))
+}
+
 #[derive(Deserialize)]
 struct ExtractRequest {
     source: String,

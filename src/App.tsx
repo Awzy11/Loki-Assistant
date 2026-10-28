@@ -48,6 +48,7 @@ import MailDashboard from "./MailDashboard";
 import NewsDashboard from "./NewsDashboard";
 import LeadsDashboard from "./LeadsDashboard";
 import { RunContext } from "./routines";
+import { RefreshContext } from "./refresh";
 import DayPage from "./DayPage";
 import ChatLanding from "./ChatLanding";
 import Toast, { type ToastData } from "./Toast";
@@ -758,6 +759,7 @@ function App() {
         </aside>
       )}
     <RunContext.Provider value={runLoki}>
+    <RefreshContext.Provider value={needs.refresh}>
     <main className={`loki-shell ${route.name === "home" ? "loki-shell-home" : ""}`}>
       <Toast toast={toast} onClose={() => setToast(null)} />
       {route.name !== "home" && <TopNav route={route} data={needs.data} onTroubleshoot={() => setShowTroubleshoot(true)} />}
@@ -1035,6 +1037,7 @@ function App() {
         </>
       )}
     </main>
+    </RefreshContext.Provider>
     </RunContext.Provider>
     </div>
   );

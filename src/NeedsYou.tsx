@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { itemPrompts } from "./askPrompts";
-import { decideNeedsYou, getNeedsYou, type NeedsItem, type NeedsYou } from "./transport";
+import { decideNeedsYou, getNeedsYou, markTask, type NeedsItem, type NeedsYou } from "./transport";
 
 const KIND_LABEL: Record<string, string> = { task: "Today", event: "Calendar", sprint: "This sprint", loki: "Loki" };
 
@@ -13,10 +13,24 @@ export function ActionPanel({ item, onDone, onAsk }: { item: NeedsItem; onDone: 
   const [rated, setRated] = useState<"up" | "down" | null>(null);
   const [err, setErr] = useState<string | null>(null);
 
-  async function act(action: "done" | "defer" | "not_now", days?: number) {
+  // A task that lives in a daily or sprint note can be ticked, and given a comment, in that note.
+  const inNote = item.kind === "task" && /^(10 - Daily|20 - Weeks)\/[^/]+\.md$/.test(item.source_path);
+  const [skipNote, setSkipNote] = useState(false);
+
+  async function act(action: "done" | "defer" | "not_now", days?: number, lokiOnly = false) {
     setBusy(true);
     setErr(null);
     try {
+      if (inNote && !lokiOnly && (action === "done" || reason.trim())) {
+        try {
+          await markTask(item.source_path, item.title, "", action === "done" ? true : null, reason);
+        } catch (e) {
+          setErr(`Your note wasn't changed: ${String(e instanceof Error ? e.message : e)}`);
+          setSkipNote(true);
+          setBusy(false);
+          return;
+        }
+      }
       await decideNeedsYou(item, action, { days, reason });
       onDone();
     } catch (e) {
@@ -43,9 +57,10 @@ export function ActionPanel({ item, onDone, onAsk }: { item: NeedsItem; onDone: 
           <a href={item.link} target={item.link.startsWith("http") ? "_blank" : undefined} rel="noreferrer">{item.link.startsWith("obsidian://") ? "Open the note ↗" : "Open the link ↗"}</a>
         </p>
       )}
-      <input className="loki-ny-reason" value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Reason for future-you (optional)" disabled={busy} />
+      <input className="loki-ny-reason" value={reason} onChange={(e) => setReason(e.target.value)} placeholder={inNote ? "Comment (optional): kept for future-you and added to the task in your note" : "Comment (optional): kept for future-you"} disabled={busy} />
       <div className="loki-ny-actions">
-        <button type="button" disabled={busy} onClick={() => act("done")}>Done</button>
+        <button type="button" disabled={busy} onClick={() => act("done")} title={inNote ? "Ticks it in your note too" : "Hides it here; this item isn't a checkbox in a note"}>{inNote ? "Done (ticks your note)" : "Done"}</button>
+        {skipNote && <button type="button" disabled={busy} onClick={() => act("done", undefined, true)}>Mark done in Loki only</button>}
         <button type="button" disabled={busy} onClick={() => act("defer", 1)}>Tomorrow</button>
         <button type="button" disabled={busy} onClick={() => act("defer", 3)}>In 3 days</button>
         <button type="button" disabled={busy} onClick={() => act("defer", 7)}>Next week</button>

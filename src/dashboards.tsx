@@ -2,6 +2,7 @@ import { useMemo, useState, type ReactNode } from "react";
 import { BarList, Kpis, Pills, type Opt } from "./dash";
 import { navigate } from "./router";
 import RoutineBar from "./routines";
+import TaskCheck from "./TaskCheck";
 import type { Briefing } from "./transport";
 
 // ---------- shared bits ----------
@@ -91,7 +92,7 @@ function Today({ b, onAsk }: { b: Briefing; onAsk: (p: string) => void }) {
             <h3>{s.name} <small>{s.done}/{s.total}</small></h3>
             <Progress done={s.done} total={s.total} />
             <div className="db-items">
-              {s.items.map((it, i) => <div key={i} className={`db-item ${it.done ? "done" : ""}`}><Check done={it.done} /><Link url={it.link}>{it.text}</Link>{it.mit ? <span className="mx-chip q">MIT {it.mit}</span> : null}</div>)}
+              {s.items.map((it, i) => <div key={i} className={`db-item ${it.done ? "done" : ""}`}><TaskCheck path={b.source_path} text={it.text} section={s.name} done={it.done} /><Link url={it.link}>{it.text}</Link>{it.mit ? <span className="mx-chip q">MIT {it.mit}</span> : null}</div>)}
             </div>
           </section>
         ))}
@@ -166,7 +167,7 @@ function Sprint({ b, onAsk }: { b: Briefing; onAsk: (p: string) => void }) {
         {d.domains.map((x) => (
           <section className="mx-card" key={x.name} style={{ borderTop: `3px solid ${typeColor(x.name)}` }}>
             <h3>{x.name}</h3>
-            <div className="db-items">{x.items.map((it, i) => <div key={i} className={`db-item ${it.done ? "done" : ""}`}><Check done={it.done} /><Link url={it.link}>{it.text}</Link></div>)}</div>
+            <div className="db-items">{x.items.map((it, i) => <div key={i} className={`db-item ${it.done ? "done" : ""}`}><TaskCheck path={b.source_path} text={it.text} section={x.name} done={it.done} /><Link url={it.link}>{it.text}</Link></div>)}</div>
           </section>
         ))}
       </div>

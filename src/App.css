@@ -1335,3 +1335,15 @@ option { background-color: #0d1f2b; color: #f3e6d4; }
 .mcp-form { display: grid; gap: 8px; max-width: 560px; }
 .mcp-form label { display: grid; gap: 4px; font-size: 12.5px; color: var(--text-dim); }
 .mcp-form input, .mcp-form textarea { background: var(--field); border: 1px solid var(--line-2); border-radius: 8px; color: var(--text); padding: 6px 10px; font: inherit; font-size: 13px; }
+
+/* ---- Task checkboxes that write to the note ---- */
+.tk-wrap { position: relative; display: inline-block; flex: none; }
+.tk-wrap .db-check { cursor: pointer; padding: 0; background: none; }
+.tk-wrap .db-check.on { background: var(--good); }
+.tk-pop { position: absolute; top: 26px; left: 0; z-index: 30; width: 320px; max-width: 80vw; padding: 10px; border-radius: 12px; background: var(--bg1, #0f2630); border: 1px solid var(--line-2); box-shadow: 0 10px 28px rgba(0, 0, 0, .45); display: grid; gap: 8px; }
+.tk-pop textarea { width: 100%; background: var(--field); border: 1px solid var(--line-2); border-radius: 8px; color: var(--text); padding: 6px 8px; font: inherit; font-size: 13px; resize: vertical; }
+.tk-acts { display: flex; gap: 6px; flex-wrap: wrap; }
+.tk-acts button { background: var(--field); border: 1px solid var(--line-2); color: var(--text); border-radius: 8px; padding: 4px 10px; font-size: 12px; cursor: pointer; }
+.tk-acts button.tk-go { background: var(--good); border-color: var(--good); color: #08141f; font-weight: 600; }
+.tk-acts button:disabled { opacity: .5; cursor: default; }
+.tk-err { margin: 0; color: var(--bad); font-size: 12px; }

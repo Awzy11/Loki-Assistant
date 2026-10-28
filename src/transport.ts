@@ -1028,3 +1028,8 @@ export const mcpServers = async (): Promise<McpServerInfo[]> => (await (await au
 export const mcpTools = async (name: string): Promise<{ name: string; description: string }[]> => (await (await authed(`/api/v1/mcp/servers/${encodeURIComponent(name)}/tools`)).json()).tools;
 export const mcpAction = async (body: { action: string; name: string; command?: string; args?: string[]; url?: string; env?: Record<string, string> }): Promise<string> =>
   (await (await authed("/api/v1/mcp/action", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) })).json()).message;
+
+/** Ticks (true), reopens (false) or only comments on (null) one checkbox task in a daily or sprint note. */
+export async function markTask(path: string, text: string, section: string, done: boolean | null, comment: string): Promise<string> {
+  return (await (await authed("/api/v1/tasks/mark", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ path, text, section, done, comment }) })).json()).message;
+}
