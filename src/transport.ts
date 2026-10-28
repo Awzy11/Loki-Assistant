@@ -944,12 +944,13 @@ export type InboxItem = {
   quadrant: string;
   gain: string;
   next: string;
+  archived?: boolean;
 };
 export type InboxPage = { status: string; phase: string; done: number; total: number; error: string; updated: number; items: InboxItem[] };
 export const mailInbox = async (): Promise<InboxPage> => (await authed("/api/v1/mail/inbox")).json();
 export const mailInboxScan = async (matrix: boolean): Promise<void> =>
   void (await authed("/api/v1/mail/inbox/scan", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ matrix }) }));
-export const mailInboxAct = async (account: string, ids: string[], action: "read" | "unread" | "trash"): Promise<string> =>
+export const mailInboxAct = async (account: string, ids: string[], action: "read" | "unread" | "trash" | "archive" | "unarchive"): Promise<string> =>
   (await authed("/api/v1/mail/inbox/act", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ account, ids, action }) })).text();
 export const mailInboxDraft = async (account: string, id: string): Promise<{ draft: string; saved: string }> =>
   (await authed("/api/v1/mail/inbox/draft", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ account, id }) })).json();

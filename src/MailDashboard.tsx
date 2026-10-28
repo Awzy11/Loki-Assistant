@@ -65,6 +65,7 @@ export default function MailDashboard() {
   const [error, setError] = useState("");
   const [filters, setFilters] = useState<Filters>(EMPTY);
   const [view, setView] = useState<"columns" | "list">("columns");
+  const [scope, setScope] = useState<"inbox" | "archived" | "all">("inbox");
   const [sel, setSel] = useState<Set<string>>(new Set());
   const [busy, setBusy] = useState<string | null>(null);
   const [notice, setNotice] = useState("");
@@ -87,7 +88,10 @@ export default function MailDashboard() {
     return () => clearInterval(t);
   }, [running, load]);
 
-  const items = page?.items ?? [];
+  const everything = page?.items ?? [];
+  // Archived mail is read too, but only shows when the owner picks Archived or All.
+  const nArchived = everything.filter((i) => i.archived).length;
+  const items = everything.filter((i) => scope === "all" || (scope === "archived") === !!i.archived);
   const shown = useMemo(() => items.filter((i) => passes(i, filters)), [items, filters]);
   const accounts = useMemo(() => Array.from(new Set(items.map((i) => i.account))).sort(), [items]);
   const triaged = items.some((i) => i.quadrant);
@@ -101,7 +105,7 @@ export default function MailDashboard() {
     });
   const anyFilter = (Object.values(filters) as Set<string>[]).some((s) => s.size > 0);
 
-  async function act(list: InboxItem[], action: "read" | "unread" | "trash") {
+  async function act(list: InboxItem[], action: "read" | "unread" | "trash" | "archive" | "unarchive") {
     if (!list.length) return;
     if (action === "trash" && !window.confirm(`Move ${list.length} message${list.length > 1 ? "s" : ""} to Trash? Gmail keeps them for 30 days.`)) return;
     setBusy(action);
@@ -188,6 +192,7 @@ export default function MailDashboard() {
           <div className="mx-tags">
             <span className="mx-chip cat"><i />{cap(i.category || "other")}</span>
             <span className={`mx-chip urg urg-${i.urgency || "routine"}`}>{URG_ICON[i.urgency || "routine"]} {cap(i.urgency || "routine")}</span>
+            {i.archived && <span className="mx-chip">Archived</span>}
             {i.class && <span className="mx-chip">{cap(i.class)}</span>}
             {i.quadrant && <span className="mx-chip q">{QUAD_LABEL[i.quadrant]}{i.gain ? ` · ${GAIN_LABEL[i.gain]}` : ""}</span>}
             {isSlip(i) && <span className="mx-chip slip">Read, still needs action</span>}
@@ -206,6 +211,9 @@ export default function MailDashboard() {
           <a className="mx-link" href={gmailLink(i)} target="_blank" rel="noreferrer noopener" title="Open this message in Gmail">Gmail ↗</a>
           <button type="button" title={i.unread ? "Mark read" : "Mark unread"} disabled={!!busy} onClick={() => void act([i], i.unread ? "read" : "unread")}>{i.unread ? "✓ Mark read" : "Mark unread"}</button>
           <button type="button" title="Draft a reply with the local model (saved to Gmail drafts, never sent)" disabled={dr === "busy"} onClick={() => void draft(i)}>{dr === "busy" ? "Drafting…" : "✎ Draft"}</button>
+          {i.archived
+            ? <button type="button" title="Put it back in the inbox" disabled={!!busy} onClick={() => void act([i], "unarchive")}>↩ To inbox</button>
+            : <button type="button" title="Archive: out of the inbox, still in All Mail" disabled={!!busy} onClick={() => void act([i], "archive")}>🗄 Archive</button>}
           <button type="button" title="Move to Trash" disabled={!!busy} onClick={() => void act([i], "trash")}>🗑 Trash</button>
         </div>
       </div>
@@ -233,8 +241,15 @@ export default function MailDashboard() {
       {(error || page.error) && <div className="loki-error">{error || page.error}</div>}
       {notice && <div className="mx-notice">{notice}</div>}
 
+      <div className="mx-scope" role="group" aria-label="Which mail to show">
+        <button type="button" className={scope === "inbox" ? "on" : ""} onClick={() => { setScope("inbox"); setSel(new Set()); }}>Inbox <em>{everything.length - nArchived}</em></button>
+        <button type="button" className={scope === "archived" ? "on" : ""} onClick={() => { setScope("archived"); setSel(new Set()); }}>Archived <em>{nArchived}</em></button>
+        <button type="button" className={scope === "all" ? "on" : ""} onClick={() => { setScope("all"); setSel(new Set()); }}>All <em>{everything.length}</em></button>
+        <span className="mx-meta">Archived mail from the last 90 days is read too, but it stays out of the counts and filters unless you pick Archived or All.</span>
+      </div>
+
       <Kpis items={[
-        { n: items.length, label: "In inboxes", onClick: () => setFilters(EMPTY()) },
+        { n: items.length, label: scope === "inbox" ? "In inboxes" : scope === "archived" ? "Archived" : "Inbox and archived", onClick: () => setFilters(EMPTY()) },
         { n: items.filter((i) => i.unread).length, label: "Unread", onClick: () => setFilters({ ...EMPTY(), status: new Set(["unread"]) }) },
         { n: items.filter((i) => i.class === "action").length, label: "Need action", tone: "warn", onClick: () => setFilters({ ...EMPTY(), class: new Set(["action"]) }) },
         { n: slips.length, label: "Read, still need action", tone: slips.length ? "bad" : "", onClick: () => setFilters({ ...EMPTY(), status: new Set(["slip"]) }) },
@@ -303,6 +318,8 @@ export default function MailDashboard() {
             <div className="mx-bulk">
               <b>{selected.length} selected</b>
               <button type="button" disabled={!!busy} onClick={() => void act(selected, "read")}>✓ Mark read</button>
+              {selected.some((i) => !i.archived) && <button type="button" disabled={!!busy} onClick={() => void act(selected.filter((i) => !i.archived), "archive")}>🗄 Archive</button>}
+              {selected.some((i) => i.archived) && <button type="button" disabled={!!busy} onClick={() => void act(selected.filter((i) => i.archived), "unarchive")}>↩ To inbox</button>}
               <button type="button" disabled={!!busy} onClick={() => void act(selected, "trash")}>🗑 Trash</button>
               <button type="button" onClick={() => setSel(new Set())}>Clear</button>
             </div>
@@ -357,6 +374,9 @@ export default function MailDashboard() {
                   <a className="loki-chipbtn" href={msg.link} target="_blank" rel="noreferrer noopener">Open in Gmail ↗</a>
                   <button type="button" className="loki-chipbtn" disabled={!!busy} onClick={() => void act([viewing], viewing.unread ? "read" : "unread").then(() => setViewing(null))}>{viewing.unread ? "Mark read & close" : "Mark unread & close"}</button>
                   <button type="button" className="loki-chipbtn" disabled={drafts[key(viewing)] === "busy"} onClick={() => void draft(viewing)}>{drafts[key(viewing)] === "busy" ? "Drafting…" : "✎ Draft reply"}</button>
+                  {viewing.archived
+                    ? <button type="button" className="loki-chipbtn" disabled={!!busy} onClick={() => void act([viewing], "unarchive").then(() => closeViewer())}>↩ Move to inbox</button>
+                    : <button type="button" className="loki-chipbtn" disabled={!!busy} onClick={() => void act([viewing], "archive").then(() => closeViewer())}>🗄 Archive</button>}
                   <button type="button" className="loki-chipbtn" disabled={!!busy} onClick={() => void act([viewing], "trash").then(() => closeViewer())}>🗑 Trash</button>
                 </div>
                 <ExtractPanel key={key(viewing)} source={{ source: "mail", account: viewing.account, id: viewing.id }} />

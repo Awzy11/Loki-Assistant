@@ -655,6 +655,7 @@ impl Tool for MailAct {
     fn def(&self) -> ToolDef {
         let (name, what) = match self.0 {
             "read" => ("mail_mark_read", "Mark up to 1000 messages matching a Gmail search as read."),
+            "archive" => ("mail_archive", "Archive up to 1000 messages matching a Gmail search: they leave the inbox and stay in All Mail."),
             "label" => ("mail_label", "Add a Loki/… label (e.g. Loki/Junk, Loki/Stale, Loki/Action, Loki/Review, Loki/Keep) to up to 1000 messages matching a Gmail search."),
             _ => ("mail_trash", "Move up to 1000 messages matching a Gmail search to Trash (recoverable for 30 days; starred, sent and draft mail are skipped; never permanent)."),
         };

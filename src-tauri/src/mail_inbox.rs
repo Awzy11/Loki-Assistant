@@ -12,6 +12,8 @@ use std::sync::{Arc, Mutex};
 
 pub const CATEGORIES: &[&str] = &["finance", "school", "home", "work", "investments", "tech", "cyber", "other"];
 pub const URGENCIES: &[&str] = &["urgent", "priority", "routine", "discard"];
+/// Archived = not in the inbox, not sent or a draft; spam and trash are excluded by Gmail itself.
+pub const ARCHIVED_QUERY: &str = "-in:inbox -in:sent -in:drafts -in:chats newer_than:90d";
 pub const CLASSES: &[&str] = &["action", "review", "fyi", "receipt", "junk", "stale"];
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -41,6 +43,10 @@ pub struct Item {
     pub gain: String,
     #[serde(default)]
     pub next: String,
+    /// Archived in Gmail (out of the inbox, still in All Mail). Scanned like the rest, but kept out of the dashboard's
+    /// counts and filters unless the owner picks the Archived or All view.
+    #[serde(default)]
+    pub archived: bool,
 }
 
 #[derive(Debug, Default, Clone, Serialize, Deserialize)]
@@ -109,9 +115,10 @@ pub fn page_json() -> Value {
 /// Counts only (safe to read in a Claude session).
 pub fn status_json() -> Value {
     with(|s| {
-        let count = |f: &dyn Fn(&Item) -> bool| s.items.iter().filter(|i| f(i)).count();
+        // inbox figures only; archived mail is counted on its own
+        let count = |f: &dyn Fn(&Item) -> bool| s.items.iter().filter(|i| !i.archived && f(i)).count();
         json!({ "status": s.status, "phase": s.phase, "done": s.done, "total": s.total, "error": s.error, "updated": s.updated,
-                "items": s.items.len(), "unread": count(&|i| i.unread), "unclassified": count(&|i| i.class.is_empty()),
+                "items": count(&|_| true), "archived": s.items.iter().filter(|i| i.archived).count(), "unread": count(&|i| i.unread), "unclassified": s.items.iter().filter(|i| i.class.is_empty()).count(),
                 "slip_throughs": count(&|i| !i.unread && (i.class == "action" || matches!(i.urgency.as_str(), "urgent" | "priority"))),
                 "triaged": count(&|i| !i.quadrant.is_empty()) })
     })
@@ -251,10 +258,15 @@ async fn scan_inner(provider: Arc<dyn LlmProvider>, matrix: bool) -> Result<(), 
     let mut items: Vec<Item> = Vec::new();
     set_phase("Reading the inboxes", 0, 0);
     for acct in &cfg.accounts {
-        let mut metas = crate::mail::sample(&cfg, acct, "in:inbox", 500).await;
-        metas.sort_by_key(|m| std::cmp::Reverse(m.at_ms));
-        for m in metas {
+        let mut metas: Vec<(crate::mail::MsgMeta, bool)> = crate::mail::sample(&cfg, acct, "in:inbox", 500).await.into_iter().map(|m| (m, false)).collect();
+        metas.sort_by_key(|(m, _)| std::cmp::Reverse(m.at_ms));
+        // recently archived mail is read too, so nothing slips through just because it left the inbox
+        let mut arch: Vec<(crate::mail::MsgMeta, bool)> = crate::mail::sample(&cfg, acct, ARCHIVED_QUERY, 300).await.into_iter().map(|m| (m, true)).collect();
+        arch.sort_by_key(|(m, _)| std::cmp::Reverse(m.at_ms));
+        metas.extend(arch);
+        for (m, archived) in metas {
             let mut it = prev.get(&(m.account.clone(), m.id.clone())).cloned().unwrap_or_default();
+            it.archived = archived;
             it.account = m.account;
             it.id = m.id;
             it.from = m.from;
@@ -326,10 +338,11 @@ pub async fn act(account: &str, ids: &[String], action: &str) -> Result<String, 
     let n = crate::mail::act_ids(account, ids, action).await?;
     with(|s| match action {
         "trash" => s.items.retain(|i| !(i.account == account && ids.contains(&i.id))),
+        "archive" | "unarchive" => s.items.iter_mut().filter(|i| i.account == account && ids.contains(&i.id)).for_each(|i| i.archived = action == "archive"),
         _ => s.items.iter_mut().filter(|i| i.account == account && ids.contains(&i.id)).for_each(|i| i.unread = action == "unread"),
     });
     save();
-    Ok(format!("{n} message(s) {}", match action { "trash" => "moved to Trash", "unread" => "marked unread", _ => "marked read" }))
+    Ok(format!("{n} message(s) {}", match action { "trash" => "moved to Trash", "unread" => "marked unread", "archive" => "archived", "unarchive" => "moved back to the inbox", _ => "marked read" }))
 }
 
 /// Has the local model write a reply to one message, saves it as a Gmail draft (never sent), and returns the text.
@@ -373,8 +386,9 @@ mod tests {
             Item { id: "b".into(), unread: true, class: "action".into(), ..Default::default() },
             Item { id: "c".into(), unread: false, class: "fyi".into(), urgency: "priority".into(), ..Default::default() },
             Item { id: "d".into(), unread: false, class: "fyi".into(), urgency: "routine".into(), ..Default::default() },
+            Item { id: "e".into(), unread: false, class: "action".into(), archived: true, ..Default::default() },
         ], ..Default::default() });
         let s = status_json();
-        assert_eq!((s["items"].as_u64(), s["slip_throughs"].as_u64(), s["unread"].as_u64()), (Some(4), Some(2), Some(1)));
+        assert_eq!((s["items"].as_u64(), s["slip_throughs"].as_u64(), s["unread"].as_u64(), s["archived"].as_u64()), (Some(4), Some(2), Some(1), Some(1)));
     }
 }

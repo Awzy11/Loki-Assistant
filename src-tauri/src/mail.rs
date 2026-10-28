@@ -449,6 +449,7 @@ pub async fn tool_act(action: &str, args: &Value) -> Result<String, String> {
     let (add, remove, done): (Vec<String>, Vec<String>, &str) = match action {
         "read" => (vec![], vec!["UNREAD".into()], "marked read"),
         "trash" => (vec!["TRASH".into()], vec!["INBOX".into()], "moved to Trash"),
+        "archive" => (vec![], vec!["INBOX".into()], "archived"),
         "label" => {
             let name = args["label"].as_str().filter(|l| l.starts_with("Loki/")).ok_or("label must start with Loki/ (e.g. Loki/Junk)")?;
             (vec![label_id(&token, name).await?], vec![], "labelled")
@@ -472,6 +473,8 @@ pub async fn act_ids(account: &str, ids: &[String], action: &str) -> Result<usiz
         "read" => (vec![], vec!["UNREAD"]),
         "unread" => (vec!["UNREAD"], vec![]),
         "trash" => (vec!["TRASH"], vec!["INBOX"]),
+        "archive" => (vec![], vec!["INBOX"]),
+        "unarchive" => (vec!["INBOX"], vec![]),
         _ => return Err("unknown action".into()),
     };
     if ids.iter().any(|i| i.is_empty() || !i.chars().all(|c| c.is_ascii_alphanumeric())) {

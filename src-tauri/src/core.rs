@@ -340,6 +340,7 @@ impl Core {
             tools.register(Box::new(crate::agent::tools::MailAct("read")));
             tools.register(Box::new(crate::agent::tools::MailAct("label")));
             tools.register(Box::new(crate::agent::tools::MailAct("trash")));
+            tools.register(Box::new(crate::agent::tools::MailAct("archive")));
             tools.register(Box::new(crate::agent::tools::MailDraft));
         }
         tools.register(Box::new(crate::agent::tools::DelegateLocal));

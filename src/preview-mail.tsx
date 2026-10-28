@@ -19,6 +19,8 @@ const items = [
   mk(B, "8", "Dev Platform <team@platform.example>", "Your API usage this month", 6, false, "tech", "routine", "fyi", "usage report", { quadrant: "q4" }),
   mk(B, "9", "Recruiter <hello@jobs.example>", "Following up on your profile", 12, false, "work", "priority", "action", "waiting on a reply", { reply: true, quadrant: "q3", next: "decline politely" }),
   mk(B, "10", "Family <family@mail.example>", "Photos from the weekend", 4, true, "home", "routine", "fyi", "family photos"),
+  mk(A, "12", "Shop <orders@shop.example>", "Your order has shipped", 20, false, "finance", "routine", "receipt", "shipping notice", { archived: true }),
+  mk(B, "13", "Unit Admin <admin@unit.example>", "Fitness report timeline (archived)", 40, false, "work", "priority", "action", "still needs a reply", { archived: true, reply: true }),
   mk(B, "11", "Insurance <service@insure.example>", "Policy renewal notice", 9, false, "finance", "priority", "action", "renewal due soon", { quadrant: "q2", gain: "g", next: "compare quotes and renew" }),
 ];
 const page = { status: "done", phase: "Finished", done: 0, total: 0, error: "", updated: Math.floor(now / 1000) - 300, items };
@@ -33,3 +35,4 @@ window.fetch = (input: RequestInfo | URL, init?: RequestInit) => {
 try { localStorage.setItem("loki_api_token", "preview"); } catch { /* ignore */ }
 createRoot(document.getElementById("root")!).render(<div className="loki-shell"><MailDashboard /></div>);
 if (location.search.includes("open=1")) setTimeout(() => (document.querySelectorAll(".mx-open")[1] as HTMLElement | undefined)?.click(), 600);
+if (location.search.includes("archived=1")) setTimeout(() => (document.querySelectorAll(".mx-scope button")[1] as HTMLElement | undefined)?.click(), 700);
