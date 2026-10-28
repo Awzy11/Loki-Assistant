@@ -1477,7 +1477,14 @@ pub async fn build_day(obs: &ObsidianClient, date: &str) -> Briefing {
     }
     let events = obs.read_file("60 - MOCs/Upcoming Events.md").await.unwrap_or_default();
     let label = crate::conversation_log::date_format_for(date, "%A, %B %-d").unwrap_or_else(|| date.to_string());
-    day_briefing(date, &label, note.as_deref(), &events, &path)
+    let mut b = day_briefing(date, &label, note.as_deref(), &events, &path);
+    // the Day tab gets the same dashboard as Today; only the current day has a "now" marker
+    if let Some(n) = note.as_deref() {
+        let c = clock();
+        b.kind = "shape".into();
+        b.data = Some(shape_data(n, if c.date == date { c.minutes } else { 0 }));
+    }
+    b
 }
 
 /// Backlog overview: item counts per area, plus the sprint's Queue from the week note.
