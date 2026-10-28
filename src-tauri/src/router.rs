@@ -169,7 +169,14 @@ where
 {
     let mut skipped = Vec::new();
     for provider in chain {
-        match f(provider.clone()).await {
+        let mut result = f(provider.clone()).await;
+        // llama-server sometimes rejects a malformed tool call ("peg-native" parse error) — it's
+        // sampling noise, so one retry on the same provider usually succeeds.
+        if matches!(&result, Err(e) if e.to_string().contains("peg-native")) {
+            eprintln!("[loki-debug] provider '{}' returned a peg-native parse error, retrying once", provider.name());
+            result = f(provider.clone()).await;
+        }
+        match result {
             Ok(value) => return Ok(Failover { value, provider: provider.name().to_string(), skipped }),
             Err(e) => {
                 eprintln!("[loki-debug] provider '{}' failed, trying next: {e}", provider.name());
