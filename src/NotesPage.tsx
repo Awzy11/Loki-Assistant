@@ -21,7 +21,10 @@ function loadDraft(): { title: string; text: string } {
 
 /** Write a note in markdown, then have the local model file it into the vault: as its own note, as additions to
  *  existing notes, or its choice. You review and edit every proposed write before anything reaches Obsidian. */
-export default function NotesPage() {
+/** The draft (title + text), shared with the dock so it can show that one is waiting. */
+export const hasDraft = (): boolean => { const d = loadDraft(); return !!(d.title.trim() || d.text.trim()); };
+
+export default function NotesPage({ onDraft }: { onDraft?: (has: boolean) => void }) {
   const [title, setTitle] = useState(() => loadDraft().title);
   const [text, setText] = useState(() => loadDraft().text);
   const [preview, setPreview] = useState(false);
@@ -36,7 +39,8 @@ export default function NotesPage() {
 
   useEffect(() => {
     try { localStorage.setItem(KEY, JSON.stringify({ title, text })); } catch { /* private window */ }
-  }, [title, text]);
+    onDraft?.(!!(title.trim() || text.trim()));
+  }, [title, text]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     if (q.trim().length < 2) { setFound([]); return; }
     const t = setTimeout(() => { notesFind(q).then(setFound).catch(() => setFound([])); }, 300);
@@ -75,9 +79,8 @@ export default function NotesPage() {
   const url = (p: string) => "obsidian://open?vault=Obsidian%20Vault&file=" + encodeURIComponent(p.replace(/\.md$/, ""));
 
   return (
-    <div className="loki-page nt">
-      <div className="loki-page-head"><h2>Notes</h2></div>
-      <p className="loki-home-note">Write in markdown. Loki files it into your vault, as its own note or added to existing ones. Nothing is written until you approve it. Drafts stay in this browser until you do.</p>
+    <div className="nt">
+      <p className="loki-home-note">Write in markdown. Loki files it into your vault, as its own note or added to existing ones. Nothing is written until you approve it. Your draft stays here, on every tab, until you save or discard it.</p>
       {rows === null ? (
         <>
           <input className="nt-title" type="text" value={title} placeholder="Title (optional)" onChange={(e) => setTitle(e.target.value)} />
@@ -109,7 +112,7 @@ export default function NotesPage() {
           <div className="bi-acts">
             <button type="button" className="loki-chipbtn tk-go" disabled={busy !== "" || !text.trim()} onClick={() => void plan()}>{busy === "plan" ? "Loki is reading it…" : "Run it through AI"}</button>
             <button type="button" className="loki-chipbtn" disabled={busy !== "" || !text.trim()} onClick={asIs}>Save as written (no AI)</button>
-            <button type="button" className="loki-chipbtn" disabled={busy !== "" || (!text && !title)} onClick={() => { setText(""); setTitle(""); }}>Clear</button>
+            <button type="button" className="loki-chipbtn" disabled={busy !== "" || (!text && !title)} onClick={() => { setText(""); setTitle(""); }}>Discard draft</button>
           </div>
         </>
       ) : (

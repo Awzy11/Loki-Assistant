@@ -45,7 +45,7 @@ import NeedsPage from "./NeedsPage";
 import BriefingPage from "./BriefingPage";
 import MailReviewPage from "./MailReviewPage";
 import MailDashboard from "./MailDashboard";
-import NotesPage from "./NotesPage";
+import NotesDock from "./NotesDock";
 import NewsDashboard from "./NewsDashboard";
 import LeadsDashboard from "./LeadsDashboard";
 import { RunContext } from "./routines";
@@ -132,7 +132,7 @@ function App() {
   routeRef.current = route;
   const queueSid = getCurrentSessionId() ?? "";
   useEffect(() => {
-    const names: Record<string, string> = { home: "Home", needs: "Needs you", needslist: "Needs you", chat: "Chat", improve: "Improve", maildash: "Mail", notes: "Notes", newsdash: "News", leadsdash: "Leads", mailreview: "Inbox review", reports: "Reports", lessons: "Lessons", settings: "Settings", brief: "Briefing", day: "Day" };
+    const names: Record<string, string> = { home: "Home", needs: "Needs you", needslist: "Needs you", chat: "Chat", improve: "Improve", maildash: "Mail", newsdash: "News", leadsdash: "Leads", mailreview: "Inbox review", reports: "Reports", lessons: "Lessons", settings: "Settings", brief: "Briefing", day: "Day" };
     document.title = route.name === "home" ? "Loki" : `Loki — ${names[route.name] ?? ""}`;
   }, [route.name]);
   const [showTroubleshoot, setShowTroubleshoot] = useState(false);
@@ -775,7 +775,6 @@ function App() {
       {route.name === "brief" && <BriefingPage slug={route.slug} data={needs.data} onAsk={askLoki} />}
       {route.name === "mailreview" && <MailReviewPage onAsk={askLoki} />}
       {route.name === "maildash" && <MailDashboard />}
-      {route.name === "notes" && <NotesPage />}
       {route.name === "newsdash" && <NewsDashboard data={needs.data} onAsk={askLoki} />}
       {route.name === "leadsdash" && <LeadsDashboard onAsk={askLoki} />}
       {route.name === "improve" && <div className="loki-improve"><Lessons /><Reports /></div>}
@@ -1041,6 +1040,7 @@ function App() {
     </main>
     </RefreshContext.Provider>
     </RunContext.Provider>
+    <NotesDock />
     </div>
   );
 }

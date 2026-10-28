@@ -1413,3 +1413,15 @@ option { background-color: #0d1f2b; color: #f3e6d4; }
 .nt-prop.off { opacity: .5; }
 .nt-prop label { display: grid; gap: 4px; font-size: 13px; }
 .nt-head { display: flex !important; gap: 8px; align-items: center; }
+
+/* notes dock, bottom-left on every tab */
+.nd { position: fixed; left: 12px; bottom: 12px; z-index: 50; }
+.nd-tab { display: inline-flex; align-items: center; gap: 6px; padding: 8px 14px; border-radius: 999px; border: 1px solid var(--line-2); background: var(--bg1, #0f2630); color: var(--text); font: inherit; font-size: 13px; cursor: pointer; box-shadow: 0 6px 20px rgba(0, 0, 0, .4); }
+.nd-dot { width: 8px; height: 8px; border-radius: 50%; background: #e6a04b; display: inline-block; }
+.nd-panel { width: min(520px, calc(100vw - 24px)); max-height: 78vh; display: flex; flex-direction: column; background: var(--bg1, #0f2630); border: 1px solid var(--line-2); border-radius: 14px; box-shadow: 0 16px 48px rgba(0, 0, 0, .5); }
+.nd-panel[hidden] { display: none; }
+.nd-panel header { display: flex; justify-content: space-between; align-items: center; padding: 10px 14px; border-bottom: 1px solid var(--line-2); }
+.nd-body { overflow: auto; padding: 12px 14px; }
+.nd .nt-text { min-height: 24vh; }
+.nd .nt-prop-text { min-height: 16vh; }
+.nd .nt-preview { min-height: 24vh; }

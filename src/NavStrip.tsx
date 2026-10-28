@@ -63,7 +63,6 @@ export default function NavStrip({ data, route }: { data: NeedsYou | null; route
           </button>
         );
       })}
-      <button type="button" className={`loki-navpage ${route.name === "notes" ? "on" : ""}`} onClick={() => navigate("/notes")}>Notes</button>
     </nav>
   );
 }
