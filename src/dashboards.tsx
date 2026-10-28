@@ -2,6 +2,7 @@ import { useContext, useEffect, useMemo, useState, type ReactNode } from "react"
 import { BarList, Kpis, Pills, type Opt } from "./dash";
 import { navigate } from "./router";
 import RoutineBar, { RunContext } from "./routines";
+import BacklogItem from "./BacklogItem";
 import TaskCheck from "./TaskCheck";
 import { RefreshContext } from "./refresh";
 import { ensureRoutines, financeSyncNow, type Briefing } from "./transport";
@@ -250,7 +251,7 @@ function Sprint({ b, onAsk }: { b: Briefing; onAsk: (p: string) => void }) {
 }
 
 // ---------- Backlog ----------
-type BItem = { area: string; name: string; estimate: string; next_action: string; unlock: string; sprint: string; link: string };
+type BItem = { area: string; name: string; estimate: string; next_action: string; unlock: string; status?: string; sprint: string; path: string; link: string };
 const AREA_COLOR: Record<string, string> = { Tech: "#199e70", Home: "#d55181", School: "#3987e5", Self: "#c98500" };
 const hours = (e: string) => {
   const h = e.match(/(\d+(?:\.\d+)?)\s*h/i), m = e.match(/(\d+)\s*m/i);
@@ -263,6 +264,7 @@ function Backlog({ b, onAsk }: { b: Briefing; onAsk: (p: string) => void }) {
   const [sprint, setSprint] = useState<Set<string>>(new Set());
   const [has, setHas] = useState<Set<string>>(new Set());
   const [q, setQ] = useState("");
+  const [openItem, setOpenItem] = useState<BItem | null>(null);
   const flip = (set: Set<string>, setter: (s: Set<string>) => void) => (k: string) => { const n = new Set(set); n.has(k) ? n.delete(k) : n.add(k); setter(n); };
   const hasOf = (i: BItem) => [...(i.next_action ? ["next"] : ["no_next"]), ...(i.estimate ? ["est"] : ["no_est"]), ...(i.unlock ? ["unlock"] : [])];
   const pass = (i: BItem, skip?: string) =>
@@ -297,10 +299,11 @@ function Backlog({ b, onAsk }: { b: Briefing; onAsk: (p: string) => void }) {
       <div className="db-cards">
         {shown.map((i) => (
           <article key={`${i.area}/${i.name}`} className="db-card" style={{ ["--c" as string]: AREA_COLOR[i.area] ?? "#9085e9" }}>
-            <h4><a {...href(i.link)}>{i.name}</a></h4>
+            <h4><button type="button" className="bi-name" onClick={() => setOpenItem(i)}>{i.name}</button> <a className="bi-ext" {...href(i.link)} title="Open in Obsidian" aria-label="Open in Obsidian">↗</a></h4>
             <div className="mx-tags">
               <span className="mx-chip cat" style={{ ["--cat" as string]: AREA_COLOR[i.area] }}><i />{i.area}</span>
               {i.estimate && <span className="mx-chip">{i.estimate}</span>}
+              {i.status && <span className="mx-chip">{i.status}</span>}
               {i.sprint === "active" && <span className="mx-chip urg urg-priority">◆ Active</span>}
               {i.sprint === "queue" && <span className="mx-chip">Queued</span>}
             </div>
@@ -309,6 +312,7 @@ function Backlog({ b, onAsk }: { b: Briefing; onAsk: (p: string) => void }) {
           </article>
         ))}
       </div>
+      {openItem && <BacklogItem path={openItem.path} name={openItem.name} onClose={() => setOpenItem(null)} />}
     </Shell>
   );
 }

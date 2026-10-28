@@ -1629,6 +1629,11 @@ async fn leads_stats() -> Option<Value> {
     c.get(format!("{}/api/stats", leads_url())).send().await.ok()?.json().await.ok()
 }
 
+/// Forget the cached backlog list (after an edit, so the dashboard shows it).
+pub fn forget_backlog() {
+    *backlog_cache().lock().unwrap() = None;
+}
+
 fn backlog_cache() -> &'static Mutex<Option<(std::time::Instant, Value)>> {
     static C: std::sync::OnceLock<Mutex<Option<(std::time::Instant, Value)>>> = std::sync::OnceLock::new();
     C.get_or_init(|| Mutex::new(None))
@@ -1660,13 +1665,13 @@ pub async fn backlog_data(obs: &ObsidianClient, week: &str) -> Value {
             let fm = frontmatter(&text);
             let get = |k: &str| fm.get(k).map(|v| clean_md(v)).filter(|v| !matches!(v.to_lowercase().as_str(), "null" | "~" | "none")).unwrap_or_default();
             let name = f.trim_end_matches(".md").to_string();
-            (area, name, path, get("estimate"), get("next_action"), get("unlock"))
+            (area, name, path, get("estimate"), get("next_action"), get("unlock"), get("status"))
         })
         .buffer_unordered(8)
-        .map(|(area, name, path, estimate, next_action, unlock)| {
+        .map(|(area, name, path, estimate, next_action, unlock, status)| {
             let key = name.to_lowercase();
             let sprint = if active.contains(&key) { "active" } else if queued.contains(&key) { "queue" } else { "" };
-            json!({ "area": area, "name": name, "estimate": estimate, "next_action": next_action, "unlock": unlock, "sprint": sprint, "link": note_url(&path) })
+            json!({ "area": area, "name": name, "estimate": estimate, "next_action": next_action, "unlock": unlock, "status": status, "sprint": sprint, "path": path, "link": note_url(&path) })
         })
         .collect()
         .await;

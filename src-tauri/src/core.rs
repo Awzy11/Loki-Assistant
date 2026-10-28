@@ -1772,6 +1772,68 @@ impl Core {
         Ok(format!("Updated the note: {}", line.trim().chars().take(120).collect::<String>()))
     }
 
+    /// The full text of one backlog item (`30 - Backlog/<Area>/<Title>.md`).
+    pub async fn backlog_item(&self, path: &str) -> Result<String, String> {
+        if !crate::backlog_edit::allowed_path(path) {
+            return Err("Loki only opens backlog items here".into());
+        }
+        self.obsidian.read_file(path).await.map_err(|e| e.to_string())
+    }
+
+    /// Edits one backlog item. `action`: `save` (whole note; refused if it changed since `base`), `comment`,
+    /// `status` (a free label that stays in the backlog), or `close` (`status` done|superseded|dropped: filed in 99 - Archive).
+    pub async fn backlog_edit(&self, path: &str, action: &str, content: &str, base: &str, comment: &str, status: &str) -> Result<String, String> {
+        use crate::backlog_edit as be;
+        if !be::allowed_path(path) {
+            return Err("Loki only edits backlog items here".into());
+        }
+        let cur = self.obsidian.read_file(path).await.map_err(|e| e.to_string())?;
+        let c = crate::needs_you::clock();
+        let stamp = c.date.get(5..).unwrap_or("").replace('-', "/");
+        let msg = match action {
+            "save" => {
+                if cur != base {
+                    return Err("This note changed in Obsidian since you opened it. Close and reopen it to see the latest, then edit again.".into());
+                }
+                be::rewrite_ok(&cur, content)?;
+                self.obsidian.put_content(path, content).await.map_err(|e| e.to_string())?;
+                "Saved to the note."
+            }
+            "comment" => {
+                let new = be::add_comment(&cur, &stamp, comment)?;
+                self.obsidian.put_content(path, &new).await.map_err(|e| e.to_string())?;
+                "Comment added to the note."
+            }
+            "status" => {
+                let label = status.trim();
+                if label.chars().count() > 40 || label.contains('\n') {
+                    return Err("Keep the status to a short label.".into());
+                }
+                let new = be::set_field(&cur, "status", label);
+                self.obsidian.put_content(path, &new).await.map_err(|e| e.to_string())?;
+                "Status set."
+            }
+            "close" => {
+                let (area, file) = be::area_and_file(path).ok_or("bad path")?;
+                let target = format!("99 - Archive/{area}/{file}");
+                if self.obsidian.read_file(&target).await.is_ok() {
+                    return Err(format!("{target} already exists. Rename one of them in Obsidian first."));
+                }
+                let new = be::archived(&cur, status, &c.date, &c.iso_week, comment)?;
+                self.obsidian.put_content(&target, &new).await.map_err(|e| e.to_string())?;
+                // the original goes only once the archive copy reads back
+                if self.obsidian.read_file(&target).await.map_err(|e| e.to_string())?.trim().is_empty() {
+                    return Err("The archive copy didn't save, so nothing was removed.".into());
+                }
+                self.obsidian.delete_file(path).await.map_err(|e| e.to_string())?;
+                "Closed and filed in the archive."
+            }
+            _ => return Err("unknown action".into()),
+        };
+        crate::needs_you::forget_backlog();
+        Ok(msg.into())
+    }
+
     /// Makes sure a daily or sprint note carries its routine to-dos (/bod and /eod, or /bow and /eow). Returns whether it added any.
     pub async fn ensure_routines(&self, path: &str) -> Result<bool, String> {
         if !crate::note_tasks::allowed_path(path) {

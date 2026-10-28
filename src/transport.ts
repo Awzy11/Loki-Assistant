@@ -1034,6 +1034,16 @@ export async function markTask(path: string, text: string, section: string, done
   return (await (await authed("/api/v1/tasks/mark", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ path, text, section, done, comment }) })).json()).message;
 }
 
+/** The whole text of one backlog note. */
+export async function getBacklogItem(path: string): Promise<string> {
+  return (await (await authed(`/api/v1/backlog/item?path=${encodeURIComponent(path)}`)).json()).content;
+}
+
+/** Edits one backlog note: save (whole text), comment, status (a label), or close (done | superseded | dropped, filed in the archive). */
+export async function backlogEdit(req: { path: string; action: "save" | "comment" | "status" | "close"; content?: string; base?: string; comment?: string; status?: string }): Promise<string> {
+  return (await (await authed("/api/v1/backlog/item", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(req) })).json()).message;
+}
+
 /** Asks the Ledger (finance.home) to sync now; resolves with what Loki did. */
 export async function financeSyncNow(): Promise<string> {
   return (await (await authed("/api/v1/finance/sync", { method: "POST" })).json()).message;

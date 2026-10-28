@@ -28,6 +28,7 @@ pub mod mail;
 pub mod mail_inbox;
 pub mod mail_review;
 pub mod mcp_hub;
+pub mod backlog_edit;
 pub mod note_tasks;
 pub mod mcp_manage;
 pub mod needs_you;
