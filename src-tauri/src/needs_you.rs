@@ -1582,7 +1582,7 @@ async fn latest_dated(obs: &ObsidianClient, folder: &str, suffix: &str) -> Optio
     names.pop().map(|n| format!("{folder}/{n}"))
 }
 
-fn leads_url() -> String {
+pub fn leads_url() -> String {
     std::env::var("LOKI_LEADS_URL").unwrap_or_else(|_| "http://100.64.0.12:8030".to_string())
 }
 

@@ -46,6 +46,7 @@ import BriefingPage from "./BriefingPage";
 import MailReviewPage from "./MailReviewPage";
 import MailDashboard from "./MailDashboard";
 import NewsDashboard from "./NewsDashboard";
+import LeadsDashboard from "./LeadsDashboard";
 import DayPage from "./DayPage";
 import ChatLanding from "./ChatLanding";
 import Toast, { type ToastData } from "./Toast";
@@ -128,7 +129,7 @@ function App() {
   routeRef.current = route;
   const queueSid = getCurrentSessionId() ?? "";
   useEffect(() => {
-    const names: Record<string, string> = { home: "Home", needs: "Needs you", needslist: "Needs you", chat: "Chat", improve: "Improve", maildash: "Mail", newsdash: "News", mailreview: "Inbox review", reports: "Reports", lessons: "Lessons", settings: "Settings", brief: "Briefing", day: "Day" };
+    const names: Record<string, string> = { home: "Home", needs: "Needs you", needslist: "Needs you", chat: "Chat", improve: "Improve", maildash: "Mail", newsdash: "News", leadsdash: "Leads", mailreview: "Inbox review", reports: "Reports", lessons: "Lessons", settings: "Settings", brief: "Briefing", day: "Day" };
     document.title = route.name === "home" ? "Loki" : `Loki — ${names[route.name] ?? ""}`;
   }, [route.name]);
   const [showTroubleshoot, setShowTroubleshoot] = useState(false);
@@ -750,6 +751,7 @@ function App() {
       {route.name === "mailreview" && <MailReviewPage onAsk={askLoki} />}
       {route.name === "maildash" && <MailDashboard />}
       {route.name === "newsdash" && <NewsDashboard data={needs.data} onAsk={askLoki} />}
+      {route.name === "leadsdash" && <LeadsDashboard onAsk={askLoki} />}
       {route.name === "improve" && <div className="loki-improve"><Lessons /><Reports /></div>}
       {route.name === "reports" && <Reports />}
       {route.name === "lessons" && <Lessons />}

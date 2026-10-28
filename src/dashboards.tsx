@@ -388,55 +388,6 @@ function Workflows({ b, onAsk }: { b: Briefing; onAsk: (p: string) => void }) {
   );
 }
 
-// ---------- Leads ----------
-type LData = { hire: number; fix: number; items: { title: string; detail: string; link?: string | null }[]; stats?: { total: number; by_kind: Record<string, number>; by_status: Record<string, number>; by_source: { source: string; n: number; hire: number; fix: number }[]; per_day: { d: string; n: number; hire: number }[] } | null };
-const STATUS_COLOR: Record<string, string> = { new: "#6f8fb0", interested: "#e6a04b", replied: "#2f9e4a", passed: "#6a757d" };
-
-function Leads({ b, onAsk }: { b: Briefing; onAsk: (p: string) => void }) {
-  const d = b.data as LData;
-  const st = d.stats;
-  const noop = new Set<string>();
-  const none = () => {};
-  const days = (st?.per_day ?? []).slice(-30);
-  const dmax = Math.max(1, ...days.map((x) => x.n));
-  return (
-    <Shell b={b} onAsk={onAsk}>
-      <Kpis items={[
-        { n: d.hire, label: "Hire-me today", tone: d.hire ? "warn" : "" },
-        { n: d.fix, label: "Fix-it today" },
-        { n: st?.total ?? "—", label: "Leads tracked" },
-        { n: (st?.by_status.interested ?? 0) + (st?.by_status.replied ?? 0), label: "In conversation" },
-        { n: st?.by_status.new ?? "—", label: "Not yet looked at" },
-      ]} />
-      {st && (
-        <div className="mx-charts">
-          <section className="mx-card"><h3>Pipeline</h3><BarList opts={Object.entries(st.by_status).map(([k, n]) => ({ key: k, label: k[0].toUpperCase() + k.slice(1), n, color: STATUS_COLOR[k] ?? "#9085e9" }))} active={noop} onToggle={none} /></section>
-          <section className="mx-card"><h3>By platform</h3><BarList opts={st.by_source.slice(0, 8).map((s) => ({ key: s.source, label: `${s.source} · ${s.hire} hire`, n: s.n, color: "#3987e5" }))} active={noop} onToggle={none} /></section>
-          <section className="mx-card">
-            <h3>Posts per day <small>last {days.length}</small></h3>
-            <div className="db-cols tight" role="img" aria-label="Leads per day">
-              {days.map((x) => <div key={x.d} className="db-col" title={`${x.d}: ${x.n} posts, ${x.hire} hire-me`}><div className="db-colbar" style={{ height: `${(x.n / dmax) * 100}%` }}><span style={{ flexGrow: x.hire, background: "var(--accent)" }} /><span style={{ flexGrow: x.n - x.hire, background: "#6f8fb0" }} /></div></div>)}
-            </div>
-            <div className="db-legend"><span><i style={{ background: "var(--accent)" }} />Hire-me</span><span><i style={{ background: "#6f8fb0" }} />Other</span></div>
-          </section>
-        </div>
-      )}
-      <h3 className="db-month" style={{ marginTop: 14 }}>Today's ranked hire-me leads</h3>
-      <div className="db-cards">
-        {d.items.length === 0 && <p className="loki-home-note">No hire-me leads in today's scan.</p>}
-        {d.items.map((it, i) => (
-          <article key={i} className="db-card" style={{ ["--c" as string]: "var(--accent)" }}>
-            <h4>{i + 1}. {it.title}</h4>
-            <p>{it.detail}</p>
-            {it.link && <a className="loki-chipbtn" {...href(it.link)}>Open the post ↗</a>}
-          </article>
-        ))}
-      </div>
-      {b.link && <p style={{ marginTop: 14 }}><a className="loki-chipbtn" {...href(b.link)}>Open the full leads dashboard ↗</a></p>}
-    </Shell>
-  );
-}
-
 // ---------- Network & security ----------
 type NData = { issues: number; tiles: { label: string; value: string; sub: string; state: string }[]; devices: { name: string; online: boolean; state: string }[] };
 
@@ -740,7 +691,6 @@ export function dashboardFor(b: Briefing, onAsk: (p: string) => void): ReactNode
     case "backlog": return <Backlog b={b} onAsk={onAsk} />;
     case "countdowns": return <Countdowns b={b} onAsk={onAsk} />;
     case "workflows": return <Workflows b={b} onAsk={onAsk} />;
-    case "leads": return <Leads b={b} onAsk={onAsk} />;
     case "network": return <Network b={b} onAsk={onAsk} />;
     case "weather": return <Weather b={b} onAsk={onAsk} />;
     case "rhythm": return <Rhythm b={b} onAsk={onAsk} />;

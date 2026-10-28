@@ -1302,3 +1302,12 @@ option { background-color: #0d1f2b; color: #f3e6d4; }
 .mx-scope button { padding: 5px 14px; border-radius: 999px; border: 1px solid var(--line-2); background: var(--surface); color: var(--text-dim); cursor: pointer; font-size: 13px; }
 .mx-scope button em { font-style: normal; color: var(--text-faint); margin-left: 4px; font-size: 12px; }
 .mx-scope button.on { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); font-weight: 600; } .mx-scope button.on em { color: var(--accent-ink); }
+
+/* ---- Leads ---- */
+.ld-h { margin: 16px 0 6px; font-size: 13px; color: var(--text-dim); }
+.ld-area { width: 100%; background: var(--field); border: 1px solid var(--line-2); border-radius: 10px; color: var(--text); padding: 8px 10px; font: inherit; font-size: 13.5px; resize: vertical; }
+.ld-step { flex: 1; background: var(--field); border: 1px solid var(--line); border-radius: 7px; color: var(--text); padding: 4px 8px; font: inherit; font-size: 13px; }
+.db-item.done .ld-step { text-decoration: line-through; color: var(--text-faint); }
+.ld-related { display: grid; gap: 4px; }
+.ld-related button { text-align: left; padding: 7px 10px; border-radius: 8px; background: var(--field); border: 1px solid var(--line); color: var(--text); cursor: pointer; font-size: 13px; }
+.ld-related button em { color: var(--text-faint); font-style: normal; font-size: 12px; margin-left: 6px; }

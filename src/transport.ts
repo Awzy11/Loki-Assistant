@@ -992,3 +992,33 @@ export const extractRun = async (src: ExtractSource): Promise<{ key: string; see
   (await authed("/api/v1/extract", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(src) })).json();
 export const extractApply = async (key: string, label: string, link: string, proposals: ExtractProposal[]): Promise<string[]> =>
   (await (await authed("/api/v1/extract/apply", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ key, label, link, proposals }) })).json()).results;
+
+export type Lead = {
+  id: number; source: string; title: string; url: string; author: string; published_at: string; kind: string; score: number;
+  effort: string; budget: string; summary: string; scope: string; tools: string[]; lang: string; forme: number; forme_why: string;
+  status: string; cluster: number | null; llm: boolean; process: string; pain: string; family_size?: number;
+};
+export type LeadStep = { t: string; done: boolean };
+export type LeadDetail = Lead & {
+  text: string; notes: string; draft: string; steps: LeadStep[];
+  related: { id: number; title: string; source: string; kind: string; status: string; sim: number }[];
+  family?: { id: number; label: string; reuse: string };
+};
+export type LeadFacets = { total: number; kind: Record<string, number>; source: Record<string, number>; tool: Record<string, number>; status: Record<string, number>; process: Record<string, number>; effort: Record<string, number>; flags: Record<string, number> };
+export type LeadFamily = { id: number; label: string; reuse: string; size: number; steps: LeadStep[]; members: Lead[] };
+
+/** The leads app's API (leads.lan), reached through Loki's server. */
+export async function leadsApi<T = unknown>(path: string, init: RequestInit = {}): Promise<T> {
+  const res = await authed(`/api/v1/leads/${path}`, { ...init, headers: { ...(init.headers ?? {}), ...(init.body ? { "Content-Type": "application/json" } : {}) } });
+  return res.json();
+}
+export async function leadsDownload(path: string, fallbackName: string): Promise<void> {
+  const res = await authed(`/api/v1/leads/${path}`);
+  const name = /filename="([^"]+)"/.exec(res.headers.get("content-disposition") ?? "")?.[1] ?? fallbackName;
+  const url = URL.createObjectURL(await res.blob());
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = name;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 2000);
+}

@@ -2,8 +2,9 @@ use crate::config_api::{self, BackendInput, PublicBackend};
 use crate::core::{Core, SendMessageError};
 use crate::knowledge::SearchResult;
 use axum::{
-    extract::{Multipart, Path, Query, State},
-    http::StatusCode,
+    body::Bytes,
+    extract::{Multipart, Path, Query, RawQuery, State},
+    http::{HeaderMap, Method, StatusCode},
     middleware,
     response::{IntoResponse, Json},
     routing::{get, post},
@@ -314,6 +315,7 @@ pub fn router(core: Arc<Core>, static_dir: Option<PathBuf>) -> Router {
         .route("/api/v1/mail/plan", get(v1_mail_plan))
         .route("/api/v1/improve/run", post(v1_improve_run))
         .route("/api/v1/news/geo", get(v1_news_geo))
+        .route("/api/v1/leads/{*rest}", axum::routing::any(v1_leads_proxy))
         .route("/api/v1/extract", post(v1_extract))
         .route("/api/v1/extract/apply", post(v1_extract_apply))
         .route("/api/v1/mail/inbox", get(v1_mail_inbox))
@@ -758,6 +760,45 @@ async fn v1_extract_apply(State(core): State<Arc<Core>>, Json(req): Json<Extract
     core.extract_apply(&req.key, &req.label, &req.link, req.proposals).await.map(|r| Json(serde_json::json!({ "results": r }))).map_err(|e| (StatusCode::BAD_REQUEST, e))
 }
 
+/// Only the leads app's own API paths the dashboard needs; everything else is refused before anything is forwarded.
+pub fn leads_path_ok(rest: &str) -> bool {
+    let seg: Vec<&str> = rest.split('/').collect();
+    let num = |s: &str| !s.is_empty() && s.len() < 10 && s.chars().all(|c| c.is_ascii_digit());
+    match seg.as_slice() {
+        ["items" | "facets" | "families" | "stats" | "export" | "refresh" | "brief" | "trends"] => true,
+        ["items", id] => num(id),
+        ["items", id, "draft" | "steps"] => num(id),
+        ["families", id, "steps"] => num(id),
+        _ => false,
+    }
+}
+
+/// `/api/v1/leads/*` — forwards to the leads app on loki-host (leads.lan's API) so every Loki client can use it. Post text
+/// and replies pass through untouched; the dashboard renders them as plain text.
+async fn v1_leads_proxy(method: Method, Path(rest): Path<String>, RawQuery(query): RawQuery, body: Bytes) -> Result<axum::response::Response, (StatusCode, String)> {
+    if !leads_path_ok(&rest) || !matches!(method, Method::GET | Method::POST | Method::PATCH) {
+        return Err((StatusCode::NOT_FOUND, "not a leads endpoint".into()));
+    }
+    let url = format!("{}/api/{rest}{}", crate::needs_you::leads_url(), query.map(|q| format!("?{q}")).unwrap_or_default());
+    let client = reqwest::Client::builder().timeout(std::time::Duration::from_secs(150)).build().map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    let mut req = client.request(method, &url);
+    if !body.is_empty() {
+        req = req.header("content-type", "application/json").body(body.to_vec());
+    }
+    let up = req.send().await.map_err(|e| (StatusCode::BAD_GATEWAY, format!("the leads app didn't answer: {e}")))?;
+    let status = StatusCode::from_u16(up.status().as_u16()).unwrap_or(StatusCode::BAD_GATEWAY);
+    let mut headers = HeaderMap::new();
+    for h in ["content-type", "content-disposition"] {
+        if let Some(v) = up.headers().get(h) {
+            if let Ok(v) = axum::http::HeaderValue::from_bytes(v.as_bytes()) {
+                headers.insert(axum::http::HeaderName::from_static(h), v);
+            }
+        }
+    }
+    let bytes = up.bytes().await.map_err(|e| (StatusCode::BAD_GATEWAY, e.to_string()))?;
+    Ok((status, headers, bytes).into_response())
+}
+
 /// `GET /api/v1/news/geo?date=index|YYYY-MM-DD` — the news globe's geocoded events (public news, read from homeserver).
 async fn v1_news_geo(Query(params): Query<HashMap<String, String>>) -> Result<axum::response::Response, StatusCode> {
     let name = params.get("date").map(String::as_str).unwrap_or("index");
@@ -1191,4 +1232,19 @@ struct EngineSetRequest {
 
 async fn engines_set(State(core): State<Arc<Core>>, Json(req): Json<EngineSetRequest>) -> Result<StatusCode, (StatusCode, String)> {
     core.set_engine(req.session_id.as_deref(), &req.engine).await.map(|_| StatusCode::OK).map_err(|e| (StatusCode::BAD_REQUEST, e))
+}
+
+#[cfg(test)]
+mod leads_proxy_tests {
+    use super::leads_path_ok;
+
+    #[test]
+    fn only_the_dashboards_own_paths_pass() {
+        for ok in ["items", "facets", "families", "stats", "export", "refresh", "items/12", "items/12/draft", "items/12/steps", "families/3/steps"] {
+            assert!(leads_path_ok(ok), "{ok}");
+        }
+        for bad in ["", "health", "items/abc", "items/12/delete", "../etc/passwd", "items/12/../x", "families/3", "items//steps", "items/99999999999"] {
+            assert!(!leads_path_ok(bad), "{bad}");
+        }
+    }
 }
