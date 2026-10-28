@@ -327,9 +327,50 @@ impl McpHub {
     }
 }
 
+/// Over this size, a result made of many articles (`=== ARTICLE [id] ===` blocks, as the Miniflux server returns) is
+/// shortened article by article instead of being cut off at the end.
+const COMPACT_ABOVE: usize = 24_000;
+/// What is kept of one article's text when shortening: enough for a good summary, small enough that all 15 fit.
+const ARTICLE_TEXT_MAX: usize = 1_400;
+const ARTICLE_MARK: &str = "=== ARTICLE [";
+
+/// Shortens every article's `Content:` to `ARTICLE_TEXT_MAX` characters, keeping every title, feed, date and URL.
+/// Text that isn't a run of article blocks comes back unchanged.
+pub fn shorten_articles(text: &str) -> String {
+    if text.matches(ARTICLE_MARK).count() < 3 {
+        return text.to_string();
+    }
+    let mut out = String::with_capacity(text.len() / 3);
+    for (i, part) in text.split(ARTICLE_MARK).enumerate() {
+        if i == 0 {
+            out.push_str(part);
+            continue;
+        }
+        out.push_str(ARTICLE_MARK);
+        match part.find("\nContent: ") {
+            Some(at) => {
+                let (head, body) = part.split_at(at + "\nContent: ".len());
+                let trimmed = body.trim_end();
+                if trimmed.chars().count() > ARTICLE_TEXT_MAX {
+                    out.push_str(head);
+                    out.extend(trimmed.chars().take(ARTICLE_TEXT_MAX));
+                    out.push_str(" … [article text shortened]");
+                    out.push_str(&body[trimmed.len()..]);
+                } else {
+                    out.push_str(part);
+                }
+            }
+            None => out.push_str(part),
+        }
+    }
+    out
+}
+
 /// Clips a tool result to what a model should read; the full text stays available to `{{result:…}}`
-/// pipes (see `agent::pipe`).
+/// pipes (see `agent::pipe`). Long article lists are shortened per article first, so the model still sees every
+/// headline and link; anything still over the hard cap is cut at the end.
 pub fn clip_result(text: String) -> String {
+    let text = if text.chars().count() > COMPACT_ABOVE { shorten_articles(&text) } else { text };
     if text.chars().count() > MAX_RESULT_CHARS {
         text.chars().take(MAX_RESULT_CHARS).collect::<String>() + "\n… [result truncated — pipe the full text on with {{result:tool_name}}]"
     } else {
@@ -407,6 +448,25 @@ mod tests {
         assert_eq!(m["github"], json!({"type": "http", "url": "http://127.0.0.1:8103/mcp"}));
         assert_eq!(m["obsidian"]["command"], "uvx");
         assert_eq!(m["obsidian"]["env"]["K"], "v");
+    }
+
+    #[test]
+    fn long_article_lists_are_shortened_per_article_not_cut_off() {
+        let article = |n: usize, len: usize| format!("=== ARTICLE [{n}] ===\nTitle: Story {n}\nFeed: Wire  |  Date: 2026-10-27\nURL: https://example.com/{n}\nContent: {}\n\n", "word ".repeat(len / 5));
+        let big: String = (1..=15).map(|n| article(n, 9_000)).collect();
+        assert!(big.len() > 100_000);
+        let out = clip_result(big);
+        assert!(out.chars().count() < 40_000, "{}", out.chars().count());
+        for n in 1..=15 {
+            assert!(out.contains(&format!("https://example.com/{n}\n")), "article {n} lost its link");
+        }
+        assert!(out.contains("[article text shortened]") && !out.contains("[result truncated"));
+        // short results, and text that isn't article blocks, are left alone
+        let small = article(1, 400) + &article(2, 400) + &article(3, 400);
+        assert_eq!(clip_result(small.clone()), small);
+        assert_eq!(shorten_articles("just one long paragraph"), "just one long paragraph");
+        // a single article under the cap is untouched even inside a long list
+        assert!(shorten_articles(&(article(1, 300) + &article(2, 300) + &article(3, 300))).contains(&"word ".repeat(60)));
     }
 
     #[test]
