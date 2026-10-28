@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { BarList, Kpis, Pills, type Opt } from "./dash";
 import ExtractPanel from "./ExtractPanel";
+import RoutineBar from "./routines";
 import Globe, { type GlobeFocus, type GlobePoint } from "./Globe";
 import { newsGeoDay, newsGeoIndex, type GeoDay, type GeoEvent, type NeedsYou } from "./transport";
 
@@ -121,6 +122,7 @@ export default function NewsDashboard({ data, onAsk }: { data: NeedsYou | null; 
       <div className="loki-page-head"><h2>News</h2></div>
       <p className="loki-home-note">Geocoded stories from your feeds, on a globe. Drag to rotate, scroll to zoom, click a dot for the story. Same data as news.home.</p>
       {error && <div className="loki-error">{error}</div>}
+      <RoutineBar tab="news" />
 
       <Kpis items={[
         { n: shown.length, label: all.length === shown.length ? "Stories on the globe" : `Stories shown of ${all.length}`, onClick: () => { setF({ cat: new Set(), src: new Set(), prec: new Set() }); setQ(""); } },

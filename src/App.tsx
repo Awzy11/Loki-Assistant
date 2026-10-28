@@ -47,6 +47,7 @@ import MailReviewPage from "./MailReviewPage";
 import MailDashboard from "./MailDashboard";
 import NewsDashboard from "./NewsDashboard";
 import LeadsDashboard from "./LeadsDashboard";
+import { RunContext } from "./routines";
 import DayPage from "./DayPage";
 import ChatLanding from "./ChatLanding";
 import Toast, { type ToastData } from "./Toast";
@@ -339,6 +340,26 @@ function App() {
     setInput(prompt);
     navigate("/chat");
   }
+
+  // A routine button: a fresh chat with the command sent for you (or queued, if a reply is still running).
+  const [pendingRun, setPendingRun] = useState<string | null>(null);
+  function runLoki(command: string) {
+    if (sending || remoteBusy) {
+      navigate("/chat");
+      void send(command);
+      return;
+    }
+    clearConversation();
+    navigate("/chat");
+    setPendingRun(command);
+  }
+  useEffect(() => {
+    if (pendingRun && route.name === "chat" && !sending) {
+      const c = pendingRun;
+      setPendingRun(null);
+      void send(c);
+    }
+  }); // eslint-disable-line react-hooks/exhaustive-deps
 
   // "/" suggestions: shown while the first word of the input is being typed.
   const slashQuery = !slashDismissed && /^\/[a-z0-9_-]*$/i.test(input) ? input.slice(1).toLowerCase() : null;
@@ -736,6 +757,7 @@ function App() {
           </div>
         </aside>
       )}
+    <RunContext.Provider value={runLoki}>
     <main className={`loki-shell ${route.name === "home" ? "loki-shell-home" : ""}`}>
       <Toast toast={toast} onClose={() => setToast(null)} />
       {route.name !== "home" && <TopNav route={route} data={needs.data} onTroubleshoot={() => setShowTroubleshoot(true)} />}
@@ -1013,6 +1035,7 @@ function App() {
         </>
       )}
     </main>
+    </RunContext.Provider>
     </div>
   );
 }

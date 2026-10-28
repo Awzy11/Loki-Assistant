@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { BarList, Kpis, Pills, type Opt } from "./dash";
+import RoutineBar from "./routines";
 import { leadsApi, leadsDownload, type Lead, type LeadDetail, type LeadFacets, type LeadFamily, type LeadStep } from "./transport";
 
 type Dim = "kind" | "source" | "tool" | "status" | "process" | "effort" | "flags";
@@ -83,6 +84,7 @@ export default function LeadsDashboard({ onAsk }: { onAsk: (prompt: string) => v
       <p className="loki-home-note">Automation requests from forums, sorted and ranked. Nothing is posted anywhere: reply drafts are text you send yourself. Same data and controls as leads.lan.</p>
       {error && <div className="loki-error">{error}</div>}
       {note && <div className="mx-notice">{note}</div>}
+      <RoutineBar tab="leads" />
 
       <Kpis items={[
         { n: total, label: `Posts in the last ${f.days} days`, onClick: () => { setF(EMPTY()); setQ(""); } },

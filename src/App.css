@@ -1311,3 +1311,10 @@ option { background-color: #0d1f2b; color: #f3e6d4; }
 .ld-related { display: grid; gap: 4px; }
 .ld-related button { text-align: left; padding: 7px 10px; border-radius: 8px; background: var(--field); border: 1px solid var(--line); color: var(--text); cursor: pointer; font-size: 13px; }
 .ld-related button em { color: var(--text-faint); font-style: normal; font-size: 12px; margin-left: 6px; }
+
+/* ---- Routine buttons ---- */
+.rt-bar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 8px 12px; border-radius: 12px; background: var(--surface); border: 1px solid var(--line); margin: 6px 0; }
+.rt-title { font-size: 12px; color: var(--text-faint); margin-right: 4px; }
+.rt-btn em { font-style: normal; color: var(--text-faint); margin-left: 6px; font-size: 11.5px; }
+.rt-url { display: inline-flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+.rt-url input { background: var(--field); border: 1px solid var(--line-2); border-radius: 999px; color: var(--text); padding: 5px 12px; font: inherit; font-size: 13px; width: 280px; max-width: 100%; }

@@ -1,6 +1,7 @@
 import { useMemo, useState, type ReactNode } from "react";
 import { BarList, Kpis, Pills, type Opt } from "./dash";
 import { navigate } from "./router";
+import RoutineBar from "./routines";
 import type { Briefing } from "./transport";
 
 // ---------- shared bits ----------
@@ -22,6 +23,7 @@ function Shell({ b, children, onAsk }: { b: Briefing; children: ReactNode; onAsk
         </div>
       </div>
       <p className="loki-home-note">{b.blurb}</p>
+      <RoutineBar tab={b.kind} />
       {children}
     </div>
   );
