@@ -1022,3 +1022,9 @@ export async function leadsDownload(path: string, fallbackName: string): Promise
   a.click();
   setTimeout(() => URL.revokeObjectURL(url), 2000);
 }
+
+export type McpServerInfo = { name: string; source: "claude" | "config" | "added"; enabled: boolean; transport: "command" | "url"; target: string; env_keys: string[]; connected: boolean; tools: number; error?: string | null; removable: boolean };
+export const mcpServers = async (): Promise<McpServerInfo[]> => (await (await authed("/api/v1/mcp/servers")).json()).servers;
+export const mcpTools = async (name: string): Promise<{ name: string; description: string }[]> => (await (await authed(`/api/v1/mcp/servers/${encodeURIComponent(name)}/tools`)).json()).tools;
+export const mcpAction = async (body: { action: string; name: string; command?: string; args?: string[]; url?: string; env?: Record<string, string> }): Promise<string> =>
+  (await (await authed("/api/v1/mcp/action", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) })).json()).message;

@@ -18,7 +18,7 @@ fn commands_dir() -> Option<PathBuf> {
 }
 
 /// Names reserved for Loki's own handling.
-const RESERVED: &[&str] = &["exit", "clear", "compact", "context", "needsyou", "trust", "untrust", "trusted", "cloud"];
+const RESERVED: &[&str] = &["exit", "clear", "compact", "context", "needsyou", "trust", "untrust", "trusted", "cloud", "mcp", "steps"];
 
 pub fn expand(message: &str) -> Option<Expanded> {
     expand_in(message, &commands_dir()?)

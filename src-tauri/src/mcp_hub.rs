@@ -113,7 +113,7 @@ struct Conn {
 }
 
 pub struct McpHub {
-    specs: Vec<ServerSpec>,
+    specs: RwLock<Vec<ServerSpec>>,
     conns: tokio::sync::Mutex<HashMap<String, Arc<Conn>>>,
     tools: RwLock<Vec<McpTool>>,
     status: Mutex<BTreeMap<String, ServerStatus>>,
@@ -125,7 +125,7 @@ impl McpHub {
             .iter()
             .map(|s| (s.name.clone(), ServerStatus { name: s.name.clone(), connected: false, tools: 0, error: Some("connecting".into()) }))
             .collect();
-        Arc::new(Self { specs, conns: Default::default(), tools: RwLock::new(Vec::new()), status: Mutex::new(status) })
+        Arc::new(Self { specs: RwLock::new(specs), conns: Default::default(), tools: RwLock::new(Vec::new()), status: Mutex::new(status) })
     }
 
     pub fn from_config(cfg: &McpConfig) -> Arc<Self> {
@@ -136,7 +136,8 @@ impl McpHub {
     /// Connects every server in the background, each with its own timeout; one slow or dead
     /// server (a docker pull, a retired service) never blocks the others.
     pub fn spawn_connect_all(self: &Arc<Self>) {
-        for spec in self.specs.clone() {
+        let specs = self.specs.read().unwrap().clone();
+        for spec in specs {
             let hub = self.clone();
             tokio::spawn(async move {
                 match tokio::time::timeout(CONNECT_TIMEOUT, hub.connect(&spec)).await {
@@ -146,6 +147,58 @@ impl McpHub {
                 }
             });
         }
+    }
+
+    /// Brings the live connections in line with `new`: servers that vanished or changed are dropped, new or changed ones
+    /// are connected in the background, the rest are left alone. This is how servers are added, removed, enabled and
+    /// disabled without restarting Loki.
+    pub async fn reconcile(self: &Arc<Self>, new: Vec<ServerSpec>) {
+        let old = self.specs.read().unwrap().clone();
+        for o in &old {
+            if !new.iter().any(|n| n == o) {
+                self.disconnect(&o.name).await;
+            }
+        }
+        *self.specs.write().unwrap() = new.clone();
+        for spec in new {
+            if old.iter().any(|o| *o == spec) {
+                continue;
+            }
+            self.status.lock().unwrap().insert(spec.name.clone(), ServerStatus { name: spec.name.clone(), connected: false, tools: 0, error: Some("connecting".into()) });
+            self.spawn_connect(spec);
+        }
+    }
+
+    /// Drops one server's connection, tools and status.
+    pub async fn disconnect(&self, name: &str) {
+        self.conns.lock().await.remove(name); // dropping the connection ends the session (and a stdio child)
+        self.tools.write().unwrap().retain(|t| t.server != name);
+        self.status.lock().unwrap().remove(name);
+    }
+
+    /// Drops and re-opens one server's connection.
+    pub async fn reconnect(self: &Arc<Self>, name: &str) -> anyhow::Result<()> {
+        let spec = self.specs.read().unwrap().iter().find(|s| s.name == name).cloned().ok_or_else(|| anyhow::anyhow!("'{name}' isn't an enabled server"))?;
+        self.disconnect(name).await;
+        self.status.lock().unwrap().insert(name.to_string(), ServerStatus { name: name.to_string(), connected: false, tools: 0, error: Some("connecting".into()) });
+        self.spawn_connect(spec);
+        Ok(())
+    }
+
+    fn spawn_connect(self: &Arc<Self>, spec: ServerSpec) {
+        let hub = self.clone();
+        tokio::spawn(async move {
+            match tokio::time::timeout(CONNECT_TIMEOUT, hub.connect(&spec)).await {
+                Ok(Ok(n)) => eprintln!("[loki-debug] mcp: '{}' connected, {n} tool(s)", spec.name),
+                Ok(Err(e)) => hub.mark_failed(&spec.name, &e.to_string()),
+                Err(_) => hub.mark_failed(&spec.name, "timed out connecting"),
+            }
+        });
+    }
+
+    /// One connected server's tools: (name, description).
+    pub fn tools_of(&self, server: &str) -> Vec<(String, String)> {
+        self.tools.read().unwrap().iter().filter(|t| t.server == server).map(|t| (t.name.clone(), t.description.chars().take(200).collect())).collect()
     }
 
     fn mark_failed(&self, name: &str, error: &str) {
@@ -197,7 +250,8 @@ impl McpHub {
     /// path uses exactly the servers (and the shared HTTP endpoints) Loki's own hub does,
     /// instead of re-reading `~/.claude.json` and starting a second copy of each.
     pub fn claude_servers(&self) -> serde_json::Map<String, Value> {
-        self.specs
+        let specs = self.specs.read().unwrap().clone();
+        specs
             .iter()
             .map(|s| {
                 let v = match &s.transport {
@@ -259,9 +313,10 @@ impl McpHub {
                 Ok(Ok(result)) => return Ok(result_text(&serde_json::to_value(&result).unwrap_or(Value::Null))),
                 Ok(Err(e)) if attempt == 0 => {
                     eprintln!("[loki-debug] mcp: call to '{full_name}' failed ({e}); reconnecting '{}'", tool.server);
-                    if let Some(spec) = self.specs.iter().find(|s| s.name == tool.server) {
+                    let spec = self.specs.read().unwrap().iter().find(|s| s.name == tool.server).cloned();
+                    if let Some(spec) = spec {
                         self.conns.lock().await.remove(&tool.server);
-                        self.connect(spec).await?;
+                        self.connect(&spec).await?;
                     }
                 }
                 Ok(Err(e)) => anyhow::bail!("{e}"),

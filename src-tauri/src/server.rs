@@ -340,6 +340,9 @@ pub fn router(core: Arc<Core>, static_dir: Option<PathBuf>) -> Router {
         .route("/api/v1/reports/{id}", get(v1_report))
         .route("/api/v1/reports/{id}/fix-record", post(v1_fix_record))
         .route("/api/v1/mcp", get(v1_mcp_status))
+        .route("/api/v1/mcp/servers", get(v1_mcp_servers))
+        .route("/api/v1/mcp/servers/{name}/tools", get(v1_mcp_tools))
+        .route("/api/v1/mcp/action", post(v1_mcp_action))
         .route("/api/v1/engines", get(engines_list).post(engines_set))
         .route("/api/v1/permissions/rules", get(rules_list).post(rules_add))
         .route("/api/v1/permissions/rules/remove", post(rules_remove))
@@ -1203,6 +1206,21 @@ struct WsRevokeRequest {
 
 async fn ws_revoke(State(core): State<Arc<Core>>, Json(req): Json<WsRevokeRequest>) -> StatusCode {
     if core.bridge().rules().untrust_workspace(&req.host, &req.path) { StatusCode::OK } else { StatusCode::NOT_FOUND }
+}
+
+/// `GET /api/v1/mcp/servers` — every known server (on or off) with where it comes from and its state. No secrets.
+async fn v1_mcp_servers() -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    crate::mcp_manage::list().map(|s| Json(serde_json::json!({ "servers": s }))).map_err(|e| (StatusCode::SERVICE_UNAVAILABLE, e))
+}
+
+async fn v1_mcp_tools(Path(name): Path<String>) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    crate::mcp_manage::tools_of(&name).map(|t| Json(serde_json::json!({ "tools": t }))).map_err(|e| (StatusCode::SERVICE_UNAVAILABLE, e))
+}
+
+/// `POST /api/v1/mcp/action` — enable, disable, reconnect, add or remove one server. The Settings page asks the user to
+/// confirm before sending `add` or `remove`.
+async fn v1_mcp_action(Json(a): Json<crate::mcp_manage::Action>) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    crate::mcp_manage::act(a).await.map(|m| Json(serde_json::json!({ "message": m }))).map_err(|e| (StatusCode::BAD_REQUEST, e))
 }
 
 /// `GET /api/v1/mcp` — which MCP servers Loki is connected to and how many tools each gave it.

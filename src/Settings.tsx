@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import McpSettings from "./McpSettings";
 import {
   getClaudeConfig,
   getLlmConfig,
@@ -405,7 +406,7 @@ export default function Settings() {
   return (
     <div className="loki-settings">
       <p className="loki-settings-note">
-        Changes take effect on Loki's next restart — no hot-swap yet. "Claude subprocess" below
+        Most changes take effect on Loki's next restart (the tools section below applies right away). "Claude subprocess" below
         is Routine Mode's own subprocess config (the owner's personal Claude Code subscription) —
         it's not selectable as a chat/embedding backend, that stays BYOK via the sections below.
       </p>
@@ -414,6 +415,7 @@ export default function Settings() {
       <InAppAlertSettings />
       <BackendForm section="llm" label="Chat model" />
       <BackendForm section="embedding" label="Embedding model" />
+      <McpSettings />
       <ClaudeConfigForm />
       <PermissionRulesSettings />
       <TrustedHostsSettings />

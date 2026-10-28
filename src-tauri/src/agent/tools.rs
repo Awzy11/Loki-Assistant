@@ -1042,3 +1042,61 @@ mod delegate_tests {
         assert!(scrub_summary(&"word ".repeat(500), 100).ends_with("[shortened]"));
     }
 }
+
+// ---------------------------------------------------------------------------------------------
+// MCP management from chat
+
+/// List Loki's MCP servers and their state.
+pub struct McpServers;
+
+#[async_trait]
+impl Tool for McpServers {
+    fn def(&self) -> ToolDef {
+        ToolDef::function("mcp_servers", "List the MCP servers Loki is connected to (on or off, connected or not, how many tools). Use before changing one.", json!({"type":"object","properties":{}}))
+    }
+    fn tier(&self) -> Tier {
+        Tier::Ambient
+    }
+    async fn execute(&self, _args: &Value, _ctx: &ToolCtx<'_>) -> anyhow::Result<String> {
+        Ok(crate::mcp_manage::status_text())
+    }
+}
+
+/// Enable, disable, reconnect, add or remove an MCP server. Every call is confirmed by the owner.
+pub struct McpManage;
+
+#[async_trait]
+impl Tool for McpManage {
+    fn def(&self) -> ToolDef {
+        ToolDef::function(
+            "mcp_manage",
+            "Change one of Loki's MCP servers: enable, disable, reconnect, add or remove. the owner is asked to approve each call. Adding a server with a `command` runs that program on the Loki server, so only add what he asked for, using the exact command and arguments he gave. Never put secrets in arguments; environment variables can only be set in Settings. Servers from config.toml or Claude's list can be disabled but not removed.",
+            json!({"type":"object","properties":{
+                "action":{"type":"string","enum":["enable","disable","reconnect","add","remove"]},
+                "name":{"type":"string","description":"Server name: lowercase letters, digits, hyphens"},
+                "command":{"type":"string","description":"add only: one program name or path (no spaces); options go in args"},
+                "args":{"type":"array","items":{"type":"string"},"description":"add only: arguments for the command"},
+                "url":{"type":"string","description":"add only: an http(s) MCP endpoint, instead of a command"}},"required":["action","name"]}),
+        )
+    }
+    fn tier(&self) -> Tier {
+        Tier::ConfirmRequired
+    }
+    fn validate(&self, args: &Value) -> Result<(), String> {
+        if args.get("env").is_some() {
+            return Err("environment variables can only be set in Settings, not through chat".into());
+        }
+        Ok(())
+    }
+    async fn execute(&self, args: &Value, _ctx: &ToolCtx<'_>) -> anyhow::Result<String> {
+        let a = crate::mcp_manage::Action {
+            action: args["action"].as_str().unwrap_or_default().to_string(),
+            name: args["name"].as_str().unwrap_or_default().to_string(),
+            command: args["command"].as_str().map(String::from),
+            args: args["args"].as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect()).unwrap_or_default(),
+            url: args["url"].as_str().map(String::from),
+            env: Default::default(),
+        };
+        crate::mcp_manage::act(a).await.map_err(|e| anyhow::anyhow!(e))
+    }
+}

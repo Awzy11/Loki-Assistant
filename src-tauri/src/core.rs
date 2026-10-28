@@ -323,7 +323,8 @@ impl Core {
             crate::config::LlmBackend::Ollama { host, port, .. } => Some((host.clone(), *port)),
             _ => None,
         });
-        let mcp = crate::mcp_hub::McpHub::from_config(&config.mcp);
+        let mcp = crate::mcp_hub::McpHub::new(crate::mcp_manage::effective_specs(&config.mcp));
+        crate::mcp_manage::init(mcp.clone(), config.mcp.clone());
         let remote_hosts = config.remote.hosts.clone();
         let tools = ToolRegistry::with_mcp(
             mcp.clone(),
@@ -344,6 +345,8 @@ impl Core {
             tools.register(Box::new(crate::agent::tools::MailDraft));
         }
         tools.register(Box::new(crate::agent::tools::DelegateLocal));
+        tools.register(Box::new(crate::agent::tools::McpServers));
+        tools.register(Box::new(crate::agent::tools::McpManage));
         let routine_working_dir = config.claude.routine_working_dir.clone();
         let claude = ClaudeClient::new(config.claude).with_mcp_servers(mcp.claude_servers()).with_activity_log(obsidian.clone());
         let mut local_context = crate::local_context::build(routine_working_dir.as_deref(), &config.context);
@@ -1962,6 +1965,23 @@ impl Core {
         }
         if let Some(r) = crate::agent_limits::command(m, 25, 60) {
             return Some(r);
+        }
+        if m.eq_ignore_ascii_case("/mcp") {
+            return Some(crate::mcp_manage::status_text());
+        }
+        if let Some(rest) = m.strip_prefix("/mcp ").or_else(|| m.strip_prefix("/MCP ")) {
+            let mut w = rest.split_whitespace();
+            let (Some(verb), Some(name), None) = (w.next(), w.next(), w.next()) else { return Some("Usage: `/mcp` to list, or `/mcp enable|disable|reconnect <name>`.".into()) };
+            if !matches!(verb, "enable" | "disable" | "reconnect") {
+                return Some("Typing `/mcp` supports enable, disable and reconnect. To add or remove a server, use Settings, or ask me and approve the prompt.".into());
+            }
+            let a = crate::mcp_manage::Action { action: verb.to_string(), name: name.to_string(), ..Default::default() };
+            tokio::spawn(async move {
+                if let Err(e) = crate::mcp_manage::act(a).await {
+                    eprintln!("[loki-debug] /mcp failed: {e}");
+                }
+            });
+            return Some(format!("Asked to {verb} '{name}'. Run `/mcp` in a few seconds to see the result."));
         }
         let rules = self.bridge.rules();
         if m.eq_ignore_ascii_case("/trusted") {
