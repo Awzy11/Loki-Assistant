@@ -486,7 +486,7 @@ pub fn shape_data(day: &str, now_min: u32) -> Value {
     let fm = frontmatter(day);
     json!({
         "now_min": now_min, "windows": windows, "mits": mits, "sections": sections, "routines": routines, "savers": savers, "weather": weather,
-        "state": fm.get("starting_state").cloned().unwrap_or_default(), "done": tasks.iter().filter(|t| t.done).count(), "total": tasks.len(),
+        "state": energy_value(&fm), "done": tasks.iter().filter(|t| t.done).count(), "total": tasks.len(),
     })
 }
 
@@ -694,76 +694,115 @@ pub fn countdowns_briefing(events: &str, today: &str, path: &str) -> Option<Brie
     Some(briefing("countdowns", "Countdowns", &blurb, &format!("{} ahead", upcoming.len()), None, path, rows))
 }
 
-/// Properties of one daily note, as numbers/words (empty keys stay `None`).
+/// The tracked properties of one daily note (see `[[daily.properties]]` in the profile): key to the raw value, empty ones left out.
+#[derive(Debug, Clone, Default)]
 pub struct DayProps {
     pub date: String,
-    pub sleep: Option<f64>,
-    pub weight: Option<f64>,
-    pub waist: Option<f64>,
-    pub starting: String,
-    pub depletion: String,
-    pub masking: String,
-    pub mits: Option<f64>,
+    pub values: std::collections::BTreeMap<String, String>,
+}
+
+impl DayProps {
+    pub fn num(&self, key: &str) -> Option<f64> {
+        self.values.get(key).and_then(|v| v.trim().parse::<f64>().ok())
+    }
+
+    pub fn text(&self, key: &str) -> &str {
+        self.values.get(key).map(String::as_str).unwrap_or("")
+    }
+
+    #[cfg(test)]
+    pub fn with(date: &str, pairs: &[(&str, &str)]) -> DayProps {
+        DayProps { date: date.into(), values: pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect() }
+    }
 }
 
 pub fn day_props(date: &str, note: &str) -> DayProps {
     let fm = frontmatter(note);
-    let num = |k: &str| fm.get(k).and_then(|v| v.parse::<f64>().ok());
-    let word = |k: &str| fm.get(k).cloned().unwrap_or_default();
-    DayProps { date: date.to_string(), sleep: num("sleep_h"), weight: num("weight_lbs"), waist: num("waist_in"), starting: word("starting_state"), depletion: word("depletion_state"), masking: word("masking_cost"), mits: num("mits_done") }
+    let mut values = std::collections::BTreeMap::new();
+    for p in &crate::profile::get().daily.properties {
+        if let Some(v) = fm.get(&p.key).map(|v| v.trim()).filter(|v| !v.is_empty() && !matches!(v.to_lowercase().as_str(), "null" | "~")) {
+            values.insert(p.key.clone(), v.to_string());
+        }
+    }
+    DayProps { date: date.to_string(), values }
+}
+
+/// The value of the energy property in a note's frontmatter (empty when you don't track one).
+fn energy_value(fm: &HashMap<String, String>) -> String {
+    crate::profile::get().energy().and_then(|p| fm.get(&p.key).cloned()).unwrap_or_default()
 }
 
 fn avg(v: &[f64]) -> Option<f64> {
     (!v.is_empty()).then(|| v.iter().sum::<f64>() / v.len() as f64)
 }
 
-/// The last two weeks of daily-note properties as sparklines and a few plain rows.
+/// The last two weeks of the tracked daily-note properties as sparklines and a few plain rows, built from the profile's property list.
 pub fn rhythm_briefing(days: &[DayProps]) -> Option<Briefing> {
-    if days.iter().all(|d| d.sleep.is_none() && d.weight.is_none() && d.starting.is_empty()) {
+    let props = &crate::profile::get().daily.properties;
+    if props.is_empty() || days.iter().all(|d| d.values.is_empty()) {
         return None;
     }
-    let ser = |name: &str, unit: &str, f: &dyn Fn(&DayProps) -> Option<f64>| Series { name: name.into(), unit: unit.into(), points: days.iter().map(f).collect() };
-    let series = vec![
-        ser("Sleep", "h", &|d| d.sleep),
-        ser("Weight", "lbs", &|d| d.weight),
-        ser("Waist", "in", &|d| d.waist),
-        ser("MITs done", "", &|d| d.mits),
-    ];
-    let sleeps: Vec<f64> = days.iter().filter_map(|d| d.sleep).collect();
-    let weights: Vec<f64> = days.iter().filter_map(|d| d.weight).collect();
-    let count = |sel: &dyn Fn(&DayProps) -> &str, v: &str| days.iter().filter(|d| sel(d).eq_ignore_ascii_case(v)).count();
-    let known = days.iter().filter(|d| !d.starting.is_empty()).count();
+    let mut series = Vec::new();
     let mut rows = Vec::new();
-    if let Some(a) = avg(&sleeps) {
-        rows.push(row("Sleep", &format!("{a:.1} h average over {} nights", sleeps.len()), None));
-    }
-    if weights.len() >= 2 {
-        rows.push(row("Weight", &format!("{:.1} → {:.1} lbs", weights[0], weights[weights.len() - 1]), None));
-    }
-    if known > 0 {
-        rows.push(row("Starting state", &format!("{} Fresh · {} Partial · {} Depleted", count(&|d| &d.starting, "Fresh"), count(&|d| &d.starting, "Partial"), count(&|d| &d.starting, "Depleted")), None));
-    }
-    let masks = days.iter().filter(|d| !d.masking.is_empty()).count();
-    if masks > 0 {
-        rows.push(row("Masking cost", &format!("{} High · {} Med · {} Low", count(&|d| &d.masking, "High"), count(&|d| &d.masking, "Med"), count(&|d| &d.masking, "Low")), None));
-    }
-    let mits: Vec<f64> = days.iter().filter_map(|d| d.mits).filter(|m| *m > 0.0).collect();
-    if let Some(a) = avg(&mits) {
-        rows.push(row("MITs done", &format!("{a:.1} a day on days that had any"), None));
-    }
     let mut bits = Vec::new();
-    if let Some(a) = avg(&sleeps) {
-        bits.push(format!("sleep {a:.1} h"));
-    }
-    if weights.len() >= 2 {
-        bits.push(format!("weight {:.1} → {:.1}", weights[0], weights[weights.len() - 1]));
-    }
-    if known > 0 {
-        bits.push(format!("{} of {known} starts Partial", count(&|d| &d.starting, "Partial")));
+    for p in props {
+        match p.kind.as_str() {
+            "number" => {
+                let points: Vec<Option<f64>> = days.iter().map(|d| d.num(&p.key)).collect();
+                let vals: Vec<f64> = points.iter().flatten().copied().collect();
+                series.push(Series { name: p.label.clone(), unit: p.unit.clone(), points });
+                let unit = if p.unit.is_empty() { String::new() } else { format!(" {}", p.unit) };
+                match p.summary.as_str() {
+                    "average" => {
+                        if let Some(a) = avg(&vals) {
+                            rows.push(row(&p.label, &format!("{a:.1}{unit} average over {} days", vals.len()), None));
+                            bits.push(format!("{} {a:.1}{unit}", p.label.to_lowercase()));
+                        }
+                    }
+                    "trend" => {
+                        if vals.len() >= 2 {
+                            rows.push(row(&p.label, &format!("{:.1} → {:.1}{unit}", vals[0], vals[vals.len() - 1]), None));
+                            bits.push(format!("{} {:.1} → {:.1}", p.label.to_lowercase(), vals[0], vals[vals.len() - 1]));
+                        }
+                    }
+                    "average_nonzero" => {
+                        let nz: Vec<f64> = vals.iter().copied().filter(|v| *v > 0.0).collect();
+                        if let Some(a) = avg(&nz) {
+                            rows.push(row(&p.label, &format!("{a:.1} a day on days that had any"), None));
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            "choice" => {
+                let known = days.iter().filter(|d| !d.text(&p.key).is_empty()).count();
+                if known == 0 {
+                    continue;
+                }
+                let count = |o: &str| days.iter().filter(|d| d.text(&p.key).eq_ignore_ascii_case(o)).count();
+                rows.push(row(&p.label, &p.options.iter().map(|o| format!("{} {o}", count(o))).collect::<Vec<_>>().join(" · "), None));
+                if p.role == "energy" {
+                    if let Some(o) = p.gentle.first().or(p.low.first()) {
+                        bits.push(format!("{} of {known} starts {o}", count(o)));
+                    }
+                }
+            }
+            _ => {}
+        }
     }
     let mut b = briefing("rhythm", "Rhythm", &bits.join(" · "), &format!("{} days", days.len()), None, &format!("{} (properties)", crate::profile::get().vault.daily), rows);
     b.series = series;
-    b.data = Some(json!({ "days": days.iter().map(|d| json!({ "date": d.date, "sleep": d.sleep, "weight": d.weight, "waist": d.waist, "starting": d.starting, "depletion": d.depletion, "masking": d.masking, "mits": d.mits })).collect::<Vec<_>>() }));
+    let day_json: Vec<Value> = days
+        .iter()
+        .map(|d| {
+            let vals: serde_json::Map<String, Value> = props
+                .iter()
+                .map(|p| (p.key.clone(), if p.kind == "number" { d.num(&p.key).map(Value::from).unwrap_or(Value::Null) } else if d.text(&p.key).is_empty() { Value::Null } else { Value::from(d.text(&p.key)) }))
+                .collect();
+            json!({ "date": d.date, "values": vals })
+        })
+        .collect();
+    b.data = Some(json!({ "props": props, "days": day_json }));
     Some(b)
 }
 
@@ -781,7 +820,7 @@ async fn recent_days(obs: &ObsidianClient, today: &str, n: i64) -> Vec<DayProps>
         if let Some(text) = note {
             out.push(day_props(&date, &text));
         } else {
-            out.push(DayProps { date, sleep: None, weight: None, waist: None, starting: String::new(), depletion: String::new(), masking: String::new(), mits: None });
+            out.push(DayProps { date, values: Default::default() });
         }
     }
     out
@@ -1451,13 +1490,13 @@ pub fn day_briefing(date: &str, label: &str, note: Option<&str>, events: &str, p
     if let Some(n) = note {
         let fm = frontmatter(n);
         let mut state: Vec<String> = Vec::new();
-        for (k, name) in [("starting_state", "start"), ("depletion_state", "ended"), ("masking_cost", "masking")] {
-            if let Some(v) = fm.get(k).filter(|v| !v.is_empty()) {
-                state.push(format!("{name} {v}"));
+        // compact properties: the words (choices, text) first, then the measurements
+        let compact: Vec<&crate::profile::Property> = crate::profile::get().daily.properties.iter().filter(|p| p.compact).collect();
+        for p in compact.iter().filter(|p| p.kind != "number").chain(compact.iter().filter(|p| p.kind == "number")) {
+            if let Some(v) = fm.get(&p.key).map(|v| v.trim()).filter(|v| !v.is_empty()) {
+                let name = if p.short.is_empty() { p.label.to_lowercase() } else { p.short.clone() };
+                state.push(if p.kind == "number" && !p.unit.is_empty() { format!("{name} {v} {}", p.unit) } else { format!("{name} {v}") });
             }
-        }
-        if let Some(v) = fm.get("sleep_h").filter(|v| !v.is_empty()) {
-            state.push(format!("slept {v} h"));
         }
         if !state.is_empty() {
             rows.push(row("State", &state.join(" · "), None));
@@ -1756,11 +1795,11 @@ pub async fn build_briefings(obs: &ObsidianClient, now: &Clock, day: &str, week:
 
 // ---------- ranking ----------
 
-/// How many items to show and the lowest score worth showing, from Starting state.
+/// How many items to show and the lowest score worth showing, from the energy property (Starting state in the starter pack).
 pub fn capacity(starting: &str) -> (&'static str, usize, i32) {
-    match starting.to_lowercase().as_str() {
-        "depleted" => ("low", 3, 70),
-        "partial" => ("gentle", 5, 40),
+    match crate::profile::get().energy_mode(starting) {
+        "low" => ("low", 3, 70),
+        "gentle" => ("gentle", 5, 40),
         _ => ("normal", 8, 0),
     }
 }
@@ -1877,7 +1916,7 @@ pub async fn build(obs: &ObsidianClient) -> Value {
     let events = obs.read_file(events_path).await.unwrap_or_default();
 
     let fm = frontmatter(&day);
-    let starting = fm.get("starting_state").cloned().unwrap_or_default();
+    let starting = energy_value(&fm);
     let mut items: Vec<Item> = Vec::new();
 
     // Today's MITs (unchecked, tagged), then the rest of today's open tasks.
@@ -2113,7 +2152,13 @@ mod tests {
         assert_eq!(c.rows.len(), 2);
         assert_eq!(c.rows[0].head, "in 4 days · 2026-10-31");
         assert!(c.blurb.starts_with("race STRONG"));
-        let mk = |d: &str, sleep: Option<f64>, w: Option<f64>, st: &str| DayProps { date: d.into(), sleep, weight: w, waist: None, starting: st.into(), depletion: String::new(), masking: "Med".into(), mits: Some(2.0) };
+        let mk = |d: &str, sleep: Option<f64>, w: Option<f64>, st: &str| {
+            let mut p = DayProps::with(d, &[("masking_cost", "Med"), ("mits_done", "2")]);
+            if let Some(v) = sleep { p.values.insert("sleep_h".into(), v.to_string()); }
+            if let Some(v) = w { p.values.insert("weight_lbs".into(), v.to_string()); }
+            if !st.is_empty() { p.values.insert("starting_state".into(), st.into()); }
+            p
+        };
         let days = vec![mk("2026-10-25", Some(6.0), Some(216.0), "Partial"), mk("2026-10-26", Some(7.0), Some(214.8), "Partial"), mk("2026-10-27", None, None, "")];
         let r = rhythm_briefing(&days).unwrap();
         assert!(r.blurb.contains("sleep 6.5 h") && r.blurb.contains("216.0 → 214.8") && r.blurb.contains("2 of 2 starts Partial"), "{}", r.blurb);
@@ -2272,8 +2317,12 @@ mod tests {
         let nd = network_briefing(&ops, &[("loki-host".into(), "-".into()), ("gpu-box".into(), "offline".into())]).unwrap().data.unwrap();
         assert!(nd["tiles"].as_array().unwrap().len() >= 4);
         assert_eq!(nd["devices"][1]["online"], false);
-        let r = rhythm_briefing(&[DayProps { date: "2026-10-26".into(), sleep: Some(7.5), weight: Some(215.0), waist: None, starting: "Fresh".into(), depletion: String::new(), masking: String::new(), mits: Some(2.0) }]).unwrap().data.unwrap();
-        assert_eq!(r["days"][0]["sleep"], 7.5);
+        let r = rhythm_briefing(&[DayProps::with("2026-10-26", &[("sleep_h", "7.5"), ("weight_lbs", "215"), ("starting_state", "Fresh"), ("mits_done", "2")])]).unwrap().data.unwrap();
+        assert_eq!(r["days"][0]["values"]["sleep_h"], 7.5);
+        assert_eq!(r["days"][0]["values"]["starting_state"], "Fresh");
+        assert!(r["days"][0]["values"]["waist_in"].is_null());
+        assert_eq!(r["props"].as_array().unwrap().len(), 7);
+        assert_eq!(r["props"][3]["role"], "energy");
     }
 
     #[test]

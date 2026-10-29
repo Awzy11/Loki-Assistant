@@ -5,7 +5,7 @@
 //! a generic blank-vault layout. Ready-made layouts ship under `packs/` (see `packs/scrum-zettelkasten/profile.toml`).
 //! A profile file that exists but is wrong stops the server from starting instead of quietly writing to the wrong folders.
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 use std::sync::OnceLock;
 
@@ -68,11 +68,56 @@ pub struct Backlog {
     pub areas: Vec<String>,
 }
 
+/// One value tracked in the frontmatter of every daily note (sleep, weight, mood, anything). The Rhythm dashboard and the day cards are
+/// built from this list, so what you track is up to you.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Property {
+    /// The frontmatter key in the daily note (`sleep_h`).
+    pub key: String,
+    /// What it is called on screen.
+    pub label: String,
+    /// `number`, `choice` or `text`.
+    #[serde(rename = "type")]
+    pub kind: String,
+    /// Unit shown after a number (`h`, `lbs`).
+    pub unit: String,
+    /// For `choice`: the allowed values, listed from best to worst (that order colours the Rhythm strips).
+    pub options: Vec<String>,
+    /// `energy` marks the one property that says how much you have today; Loki shortens the day when it is low.
+    pub role: String,
+    /// For the energy property: the values that mean a very low day (3 items, quiet dashboard) and a lighter day (5 items).
+    pub low: Vec<String>,
+    pub gentle: Vec<String>,
+    /// How Rhythm summarises a number: `average`, `trend` (first to last), `average_nonzero`, or `none`.
+    pub summary: String,
+    /// How Rhythm draws a number: `line` (default) or `bars`.
+    pub chart: String,
+    /// A short word for one-line summaries on the day card (`slept`). Only properties with `compact = true` appear there.
+    pub short: String,
+    pub compact: bool,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(default)]
+pub struct Daily {
+    pub properties: Vec<Property>,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 #[serde(default)]
 pub struct Profile {
     pub vault: Vault,
     pub backlog: Backlog,
+    pub daily: Daily,
+}
+
+fn valid_key(k: &str) -> bool {
+    !k.is_empty() && k.len() <= 40 && k.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-') && !k.starts_with(|c: char| c.is_ascii_digit())
+}
+
+fn valid_text(t: &str, max: usize) -> bool {
+    !t.trim().is_empty() && t.chars().count() <= max && !t.chars().any(|c| c.is_control())
 }
 
 /// A folder name that is safe to join onto the vault root and to put inside a shell script: no quotes, `$`, backticks, `;`, `|`,
@@ -136,7 +181,84 @@ impl Profile {
         if let Some(d) = self.backlog.areas.iter().find(|a| !seen.insert(a.to_lowercase())) {
             return Err(format!("profile.toml: backlog area {d:?} is listed twice"));
         }
+        self.validate_properties()
+    }
+
+    fn validate_properties(&self) -> Result<(), String> {
+        let mut keys = std::collections::HashSet::new();
+        let mut energy = 0;
+        for p in &self.daily.properties {
+            let at = format!("profile.toml: daily property {:?}", p.key);
+            if !valid_key(&p.key) {
+                return Err(format!("{at}: key must be letters, digits, _ or - (and not start with a digit)"));
+            }
+            if !keys.insert(p.key.to_lowercase()) {
+                return Err(format!("{at} is listed twice"));
+            }
+            if !valid_text(&p.label, 40) {
+                return Err(format!("{at}: label is required (40 characters at most)"));
+            }
+            if p.unit.chars().count() > 12 || p.unit.chars().any(|c| c.is_control()) || p.short.chars().count() > 20 || p.short.chars().any(|c| c.is_control()) {
+                return Err(format!("{at}: unit and short are limited to a few characters"));
+            }
+            match p.kind.as_str() {
+                "number" => {
+                    if !matches!(p.summary.as_str(), "" | "average" | "trend" | "average_nonzero" | "none") {
+                        return Err(format!("{at}: summary must be average, trend, average_nonzero or none"));
+                    }
+                    if !matches!(p.chart.as_str(), "" | "line" | "bars") {
+                        return Err(format!("{at}: chart must be line or bars"));
+                    }
+                }
+                "choice" => {
+                    if p.options.len() < 2 || p.options.len() > 8 || p.options.iter().any(|o| !valid_text(o, 30)) {
+                        return Err(format!("{at}: a choice needs 2 to 8 options, listed from best to worst"));
+                    }
+                }
+                "text" => {}
+                other => return Err(format!("{at}: type must be number, choice or text (not {other:?})")),
+            }
+            match p.role.as_str() {
+                "" => {
+                    if !p.low.is_empty() || !p.gentle.is_empty() {
+                        return Err(format!("{at}: low and gentle only apply to the energy property"));
+                    }
+                }
+                "energy" => {
+                    energy += 1;
+                    if p.kind != "choice" {
+                        return Err(format!("{at}: the energy property must be a choice"));
+                    }
+                    let known = |v: &Vec<String>| v.iter().all(|x| p.options.iter().any(|o| o.eq_ignore_ascii_case(x)));
+                    if p.low.is_empty() || !known(&p.low) || !known(&p.gentle) || p.low.iter().any(|l| p.gentle.iter().any(|g| g.eq_ignore_ascii_case(l))) {
+                        return Err(format!("{at}: low (required) and gentle must be options of this property and not overlap"));
+                    }
+                }
+                other => return Err(format!("{at}: role must be empty or energy (not {other:?})")),
+            }
+        }
+        if energy > 1 {
+            return Err("profile.toml: only one daily property can have role = \"energy\"".into());
+        }
         Ok(())
+    }
+
+    /// The property that says how much energy you have today, if you track one.
+    pub fn energy(&self) -> Option<&Property> {
+        self.daily.properties.iter().find(|p| p.role == "energy")
+    }
+
+    /// `low`, `gentle` or `normal` for a value of the energy property (anything else, or no such property, is normal).
+    pub fn energy_mode(&self, value: &str) -> &'static str {
+        let Some(p) = self.energy() else { return "normal" };
+        let v = value.trim();
+        if p.low.iter().any(|x| x.eq_ignore_ascii_case(v)) {
+            "low"
+        } else if p.gentle.iter().any(|x| x.eq_ignore_ascii_case(v)) {
+            "gentle"
+        } else {
+            "normal"
+        }
     }
 
     /// The Zettelkasten + Personal Scrum starter pack, as shipped in `packs/`.
@@ -353,6 +475,40 @@ mod tests {
         assert!(Profile::from_toml("[vault]\nevents = \"Maps/Events\"\n").is_err());
         assert!(Profile::from_toml("[vault]\nnews = \"../x\"\n").is_err());
         assert!(Profile::from_toml("[vault]\nnews = \"Daily/My News\"\nleads = \"Backlog/Tech/Leads\"\nevents = \"Maps/Events.md\"\n").is_ok());
+    }
+
+    #[test]
+    fn starter_properties_and_the_energy_role() {
+        let s = Profile::starter();
+        assert_eq!(s.daily.properties.len(), 7);
+        let e = s.energy().unwrap();
+        assert_eq!(e.key, "starting_state");
+        assert_eq!((s.energy_mode("Depleted"), s.energy_mode("partial"), s.energy_mode("Fresh"), s.energy_mode(""), s.energy_mode("???")), ("low", "gentle", "normal", "normal", "normal"));
+        assert_eq!(Profile::default().energy_mode("Depleted"), "normal");
+        assert!(Profile::default().daily.properties.is_empty());
+    }
+
+    #[test]
+    fn property_schema_is_checked() {
+        let base = "[[daily.properties]]\nkey = \"mood\"\nlabel = \"Mood\"\n";
+        assert!(Profile::from_toml(&format!("{base}type = \"number\"\nunit = \"/10\"\nsummary = \"average\"\n")).is_ok());
+        for bad in [
+            format!("{base}type = \"colour\"\n"),
+            format!("{base}type = \"choice\"\noptions = [\"only\"]\n"),
+            format!("{base}type = \"number\"\nsummary = \"median\"\n"),
+            format!("{base}type = \"number\"\nlow = [\"x\"]\n"),
+            format!("{base}type = \"number\"\nrole = \"energy\"\n"),
+            format!("{base}type = \"choice\"\noptions = [\"Good\",\"Bad\"]\nrole = \"energy\"\n"),
+            format!("{base}type = \"choice\"\noptions = [\"Good\",\"Bad\"]\nrole = \"energy\"\nlow = [\"Awful\"]\n"),
+            format!("{base}type = \"choice\"\noptions = [\"Good\",\"Bad\"]\nrole = \"energy\"\nlow = [\"Bad\"]\ngentle = [\"bad\"]\n"),
+            format!("{base}type = \"text\"\n{base}type = \"text\"\n"),
+            "[[daily.properties]]\nkey = \"1bad key\"\nlabel = \"X\"\ntype = \"text\"\n".to_string(),
+            "[[daily.properties]]\nkey = \"ok\"\nlabel = \"\"\ntype = \"text\"\n".to_string(),
+        ] {
+            assert!(Profile::from_toml(&bad).is_err(), "should refuse:\n{bad}");
+        }
+        let two = "[[daily.properties]]\nkey=\"a\"\nlabel=\"A\"\ntype=\"choice\"\noptions=[\"x\",\"y\"]\nrole=\"energy\"\nlow=[\"y\"]\n[[daily.properties]]\nkey=\"b\"\nlabel=\"B\"\ntype=\"choice\"\noptions=[\"x\",\"y\"]\nrole=\"energy\"\nlow=[\"y\"]\n";
+        assert!(Profile::from_toml(two).is_err());
     }
 
     #[test]

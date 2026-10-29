@@ -10,6 +10,24 @@ import Toast from "./Toast";
 import { parseRoute } from "./router";
 import type { Briefing, NeedsYou } from "./transport";
 
+// Sample data in the shape the server sends: the profile's property list, then one entry per day.
+function rhythmData() {
+  const props = [
+    { key: "sleep_h", label: "Sleep", type: "number", unit: "h", options: [], role: "", summary: "average", chart: "" },
+    { key: "weight_lbs", label: "Weight", type: "number", unit: "lbs", options: [], role: "", summary: "trend", chart: "" },
+    { key: "starting_state", label: "Starting state", type: "choice", unit: "", options: ["Fresh", "Partial", "Depleted"], role: "energy", summary: "", chart: "" },
+    { key: "masking_cost", label: "Masking cost", type: "choice", unit: "", options: ["Low", "Med", "High"], role: "", summary: "", chart: "" },
+    { key: "mits_done", label: "MITs done", type: "number", unit: "", options: [], role: "", summary: "average_nonzero", chart: "bars" },
+  ];
+  const sleep = [6.5, 6, 6.5, 7, null, null, 8, 6, 6.5, 7, 6, 5.5, null, 7];
+  const weight = [218.1, 217, 213.8, 214.9, null, null, 215.2, 216, 215.8, 216.2, 215.4, 217.8, null, 214.8];
+  const start = ["Fresh", "Partial", "Partial", "Partial", "", "", "Fresh", "Partial", "Partial", "Depleted", "Partial", "Partial", "", "Partial"];
+  const mask = ["Low", "Med", "High", "Med", "", "", "Low", "Med", "Med", "High", "Med", "High", "", "Med"];
+  const mits = [3, 3, 1, 3, 1, 1, 2, 1, 1, 4, 2, 3, 0, 0];
+  const days = sleep.map((_, i) => ({ date: `2026-10-${String(13 + i).padStart(2, "0")}`, values: { sleep_h: sleep[i], weight_lbs: weight[i], starting_state: start[i] || null, masking_cost: mask[i] || null, mits_done: mits[i] } }));
+  return { props, days };
+}
+
 const b = (kind: Briefing["kind"], title: string, blurb: string, pill: string, rows: [string, string, string?][], extra: Partial<Briefing> = {}): Briefing => ({
   id: `b-${kind}`, kind, title, blurb, pill, link: null, source_path: `vault/${kind}`, series: [], rows: rows.map(([head, text, link]) => ({ head, text, link: link ?? null })), ...extra,
 });
@@ -34,7 +52,7 @@ const sample: NeedsYou = {
         { name: "Weight", unit: "lbs", points: [218.1, 217, 213.8, 214.9, null, null, 215.2, 216, 215.8, 216.2, 215.4, 217.8, null, 214.8] },
         { name: "Waist", unit: "in", points: [36, 36, 35.5, 36, null, null, 36, 35.5, 36, 35.75, 36, 36, null, 36] },
         { name: "MITs done", unit: "", points: [3, 3, 1, 3, 1, 1, 2, 1, 1, 4, 2, 3, 0, 0] },
-      ] }),
+      ], data: rhythmData() }),
     b("news", "News digest", "Tesla dominated the feed: it stretched its Houston Robotaxi geofence into a rocket shape.", "10 categories · 2026-10-26", [["Technology", "Tesla dominated the feed."], ["Defense Tech", "AUSA 2026 set the tone."]], { link: "https://news.lan/" }),
     b("signals", "Signals to watch", "Oil and rates moved sharply — WTI above $107", "5 signals", [["Oil and rates moved sharply", "WTI rose from $95.39 to $107.89.", "https://fred.stlouisfed.org/series/DCOILWTICO"], ["Red tropical cyclone ARNAB-26", "GDACS lists a Red cyclone for India.", "https://www.gdacs.org/"]]),
     b("leads", "Leads — 3 hire-me, 7 fix-it", "AI agent for WhatsApp and Instagram connected to an Altegio CRM", "Today's scan", [["AI agent for WhatsApp and Instagram connected to an Altegio CRM", "Effort: L · Budget: unstated", "https://community.n8n.io/t/x"], ["Pipeline", "5 interested · 1 replied · 316 new"]], { link: "https://leads.lan/" }),

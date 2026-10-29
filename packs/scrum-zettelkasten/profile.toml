@@ -28,3 +28,64 @@ leads     = "30 - Backlog/Tech/Scout Leads"
 [backlog]
 # Backlog items live in one subfolder per area: <backlog>/<area>/<Title>.md. Leave the list empty for a flat backlog.
 areas = ["Tech", "Home", "School", "Self"]
+
+# What the daily notes track in their frontmatter. Rhythm and the day cards are built from this list.
+# Options for a choice go from best to worst. The one property with role = "energy" tells Loki how much you have today:
+# values in `low` give a very short Needs-you list and quiet dashboards; values in `gentle` give a shorter list.
+
+[[daily.properties]]
+key = "sleep_h"
+label = "Sleep"
+type = "number"
+unit = "h"
+summary = "average"
+short = "slept"
+compact = true
+
+[[daily.properties]]
+key = "weight_lbs"
+label = "Weight"
+type = "number"
+unit = "lbs"
+summary = "trend"
+
+[[daily.properties]]
+key = "waist_in"
+label = "Waist"
+type = "number"
+unit = "in"
+summary = "none"
+
+[[daily.properties]]
+key = "starting_state"
+label = "Starting state"
+type = "choice"
+options = ["Fresh", "Partial", "Depleted"]
+role = "energy"
+low = ["Depleted"]
+gentle = ["Partial"]
+short = "start"
+compact = true
+
+[[daily.properties]]
+key = "depletion_state"
+label = "Depletion"
+type = "choice"
+options = ["Fresh", "Partial", "Depleted"]
+short = "ended"
+compact = true
+
+[[daily.properties]]
+key = "masking_cost"
+label = "Masking cost"
+type = "choice"
+options = ["Low", "Med", "High"]
+short = "masking"
+compact = true
+
+[[daily.properties]]
+key = "mits_done"
+label = "MITs done"
+type = "number"
+summary = "average_nonzero"
+chart = "bars"

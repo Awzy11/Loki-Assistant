@@ -552,52 +552,73 @@ function Weather({ b, onAsk }: { b: Briefing; onAsk: (p: string) => void }) {
 }
 
 // ---------- Rhythm ----------
-type RDay = { date: string; sleep: number | null; weight: number | null; waist: number | null; starting: string; depletion: string; masking: string; mits: number | null };
-const STATE_COLOR: Record<string, string> = { fresh: "#2f9e4a", partial: "#e6a04b", depleted: "#e66767", low: "#2f9e4a", med: "#e6a04b", high: "#e66767" };
+// Built from the profile's list of tracked daily-note properties, so it shows whatever you track.
+type RProp = { key: string; label: string; type: "number" | "choice" | "text"; unit: string; options: string[]; role: string; summary: string; chart: string };
+type RDay = { date: string; values: Record<string, number | string | null> };
+const RAMP = ["#2f9e4a", "#e6a04b", "#e66767"]; // best, middle, worst (options are listed best to worst)
+const LINE_COLORS = ["#3987e5", "#d55181", "#c98500", "#2f9e4a", "#9085e9", "#199e70"];
+const optColor = (options: string[], v: string) => {
+  const i = options.findIndex((o) => o.toLowerCase() === v.toLowerCase());
+  return i < 0 ? undefined : RAMP[options.length <= 1 ? 0 : Math.round((i * 2) / (options.length - 1))];
+};
 const avgOf = (v: (number | null)[]) => { const x = v.filter((n): n is number => n !== null); return x.length ? x.reduce((a, b) => a + b, 0) / x.length : null; };
+const numAt = (d: RDay, k: string) => (typeof d.values[k] === "number" ? (d.values[k] as number) : null);
+const textAt = (d: RDay, k: string) => (typeof d.values[k] === "string" ? (d.values[k] as string) : "");
 
-function Strip({ title, days, field }: { title: string; days: RDay[]; field: "starting" | "depletion" | "masking" }) {
+function Strip({ prop, days }: { prop: RProp; days: RDay[] }) {
   return (
     <div className="db-strip-row">
-      <span>{title}</span>
-      <div className="db-strip">{days.map((d) => { const v = (d[field] || "").toLowerCase(); return <i key={d.date} style={{ background: STATE_COLOR[v] ?? "var(--field)" }} title={`${dayLabel(d.date)}: ${d[field] || "not recorded"}`}>{v ? v[0].toUpperCase() : ""}</i>; })}</div>
+      <span title={prop.options.join(" → ")}>{prop.label}</span>
+      <div className="db-strip">{days.map((d) => { const v = textAt(d, prop.key); return <i key={d.date} style={{ background: optColor(prop.options, v) ?? "var(--field)" }} title={`${dayLabel(d.date)}: ${v || "not recorded"}`}>{v ? v[0].toUpperCase() : ""}</i>; })}</div>
     </div>
   );
 }
 
 function Rhythm({ b, onAsk }: { b: Briefing; onAsk: (p: string) => void }) {
-  const days = (b.data as { days: RDay[] }).days;
+  const { props, days } = b.data as { props: RProp[]; days: RDay[] };
   const labels = days.map((d) => when(`${d.date}T12:00:00`).toLocaleDateString([], { month: "short", day: "numeric" }));
-  const sleep = avgOf(days.map((d) => d.sleep)), mits = avgOf(days.map((d) => d.mits).filter((m) => m !== null && m > 0));
-  const weights = days.map((d) => d.weight).filter((w): w is number => w !== null);
-  const count = (f: "starting", v: string) => days.filter((d) => d[f].toLowerCase() === v).length;
-  const mmax = Math.max(3, ...days.map((d) => d.mits ?? 0));
+  const numbers = props.filter((p) => p.type === "number"), choices = props.filter((p) => p.type === "choice");
+  const kpis: { n: string | number; label: string }[] = [];
+  for (const p of props) {
+    const unit = p.unit ? ` ${p.unit}` : "";
+    if (p.type === "number") {
+      const vals = days.map((d) => numAt(d, p.key)).filter((x): x is number => x !== null);
+      if (p.summary === "average") kpis.push({ n: vals.length ? `${avgOf(vals)!.toFixed(1)}${unit}` : "—", label: `Average ${p.label.toLowerCase()}` });
+      else if (p.summary === "trend") kpis.push({ n: vals.length > 1 ? `${(vals[vals.length - 1] - vals[0]).toFixed(1)}${unit}` : "—", label: `${p.label} change` });
+      else if (p.summary === "average_nonzero") { const a = avgOf(vals.filter((x) => x > 0)); kpis.push({ n: a !== null ? a.toFixed(1) : "—", label: `${p.label} on days with any` }); }
+    } else if (p.role === "energy") {
+      kpis.push({ n: p.options.map((o) => days.filter((d) => textAt(d, p.key).toLowerCase() === o.toLowerCase()).length).join("/"), label: p.options.join(" / ") });
+    }
+  }
   return (
     <Shell b={b} onAsk={onAsk}>
-      <Kpis items={[
-        { n: sleep !== null ? `${sleep.toFixed(1)} h` : "—", label: "Average sleep" },
-        { n: weights.length > 1 ? `${(weights[weights.length - 1] - weights[0]).toFixed(1)} lbs` : "—", label: "Weight change" },
-        { n: `${count("starting", "fresh")}/${count("starting", "partial")}/${count("starting", "depleted")}`, label: "Fresh / Partial / Depleted" },
-        { n: mits !== null ? mits.toFixed(1) : "—", label: "MITs on days with any" },
-      ]} />
-      <div className="mx-charts">
-        <section className="mx-card"><h3>Sleep (hours)</h3><LineChart points={days.map((d) => d.sleep)} labels={labels} color="#3987e5" unit="h" avg /></section>
-        <section className="mx-card"><h3>Weight (lbs)</h3><LineChart points={days.map((d) => d.weight)} labels={labels} color="#d55181" unit="lbs" /></section>
-        <section className="mx-card"><h3>Waist (in)</h3><LineChart points={days.map((d) => d.waist)} labels={labels} color="#c98500" unit="in" /></section>
-        <section className="mx-card">
-          <h3>MITs done</h3>
-          <div className="db-cols" style={{ height: 90 }} role="img" aria-label="MITs done per day">
-            {days.map((d, i) => <div key={d.date} className="db-col" title={`${labels[i]}: ${d.mits ?? "not recorded"}`}><div className="db-colbar" style={{ height: `${((d.mits ?? 0) / mmax) * 100}%` }}><span style={{ background: "var(--good)" }} /></div><em>{d.mits ?? ""}</em></div>)}
-          </div>
+      {kpis.length > 0 && <Kpis items={kpis.slice(0, 4)} />}
+      {numbers.length > 0 && (
+        <div className="mx-charts">
+          {numbers.map((p, i) => {
+            const max = Math.max(3, ...days.map((d) => numAt(d, p.key) ?? 0));
+            return (
+              <section key={p.key} className="mx-card">
+                <h3>{p.label}{p.unit ? ` (${p.unit})` : ""}</h3>
+                {p.chart === "bars" ? (
+                  <div className="db-cols" style={{ height: 90 }} role="img" aria-label={`${p.label} per day`}>
+                    {days.map((d, k) => { const v = numAt(d, p.key); return <div key={d.date} className="db-col" title={`${labels[k]}: ${v ?? "not recorded"}`}><div className="db-colbar" style={{ height: `${((v ?? 0) / max) * 100}%` }}><span style={{ background: "var(--good)" }} /></div><em>{v ?? ""}</em></div>; })}
+                  </div>
+                ) : (
+                  <LineChart points={days.map((d) => numAt(d, p.key))} labels={labels} color={LINE_COLORS[i % LINE_COLORS.length]} unit={p.unit} avg={p.summary === "average"} />
+                )}
+              </section>
+            );
+          })}
+        </div>
+      )}
+      {choices.length > 0 && (
+        <section className="mx-card" style={{ marginTop: 14 }}>
+          <h3>How the days felt <small>{labels[0]} to {labels[labels.length - 1]}</small></h3>
+          {choices.map((p) => <Strip key={p.key} prop={p} days={days} />)}
+          <div className="db-legend"><span><i style={{ background: RAMP[0] }} />Best</span><span><i style={{ background: RAMP[1] }} />Middle</span><span><i style={{ background: RAMP[2] }} />Worst</span><span><i style={{ background: "var(--field)", border: "1px solid var(--line)" }} />Not recorded</span></div>
         </section>
-      </div>
-      <section className="mx-card" style={{ marginTop: 14 }}>
-        <h3>How the days felt <small>{labels[0]} to {labels[labels.length - 1]}</small></h3>
-        <Strip title="Starting state" days={days} field="starting" />
-        <Strip title="Depletion" days={days} field="depletion" />
-        <Strip title="Masking cost" days={days} field="masking" />
-        <div className="db-legend"><span><i style={{ background: STATE_COLOR.fresh }} />Fresh / Low</span><span><i style={{ background: STATE_COLOR.partial }} />Partial / Med</span><span><i style={{ background: STATE_COLOR.depleted }} />Depleted / High</span><span><i style={{ background: "var(--field)", border: "1px solid var(--line-2)" }} />Not recorded</span></div>
-      </section>
+      )}
     </Shell>
   );
 }
