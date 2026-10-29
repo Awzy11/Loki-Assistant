@@ -975,6 +975,9 @@ struct AiFabricRequest {
     vendor: Option<String>,
     #[serde(default)]
     model: Option<String>,
+    /// Mail or other private text: always the local model, whatever vendor, model or Fabric default says.
+    #[serde(default)]
+    private: bool,
 }
 
 /// `POST /api/v1/ai/fabric` — one Fabric call for the n8n workflows (vendor and model per request, else Fabric's defaults). Fabric streams its answer and, after a
@@ -993,6 +996,13 @@ async fn v1_ai_fabric(Json(req): Json<AiFabricRequest>) -> Json<serde_json::Valu
     }
     if let Some(m) = req.model.filter(|m| !m.is_empty()) {
         prompt["model"] = m.into();
+    }
+    if req.private {
+        // Tier 3 (mail): never a cloud model. Keep a local model if the caller named one, else the standard local model.
+        prompt["vendor"] = "Ollama".into();
+        if !prompt["model"].as_str().is_some_and(|m| m.starts_with("local-model") || m.starts_with("gemma")) {
+            prompt["model"] = "local-model-1.5:35b-a3b".into();
+        }
     }
     let body = serde_json::json!({ "prompts": [prompt], "language": "en" });
     let res = match client.post("http://127.0.0.1:8080/chat").json(&body).send().await {
