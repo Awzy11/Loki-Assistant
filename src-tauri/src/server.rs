@@ -977,9 +977,18 @@ async fn local_with_pattern(client: &reqwest::Client, input: &str, pattern: &str
         if text.is_empty() {
             return Err(format!("Fabric has no pattern called {pattern}"));
         }
+        if text.contains("{{input}}") {
+            // Fabric fills this placeholder with the input and sends the result as the whole prompt.
+            messages.push(serde_json::json!({ "role": "user", "content": text.replace("{{input}}", input) }));
+            return local_chat(client, model, messages, json).await;
+        }
         messages.push(serde_json::json!({ "role": "system", "content": text }));
     }
     messages.push(serde_json::json!({ "role": "user", "content": input }));
+    local_chat(client, model, messages, json).await
+}
+
+async fn local_chat(client: &reqwest::Client, model: &str, messages: Vec<serde_json::Value>, json: bool) -> Result<String, String> {
     let mut body = serde_json::json!({ "model": model, "stream": false, "think": false, "options": { "temperature": 0.2, "num_ctx": 16384, "num_predict": 4096 }, "messages": messages });
     if json {
         body["format"] = "json".into();
