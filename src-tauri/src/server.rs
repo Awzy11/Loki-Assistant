@@ -967,9 +967,14 @@ struct AiFabricRequest {
     input: String,
     #[serde(default)]
     pattern: Option<String>,
+    /// Both optional: left out, Fabric uses its own default vendor and model (the one place that is switched).
+    #[serde(default)]
+    vendor: Option<String>,
+    #[serde(default)]
+    model: Option<String>,
 }
 
-/// `POST /api/v1/ai/fabric` — one Fabric call on Gemini 2.5 Flash for the n8n workflows. Fabric streams its answer and, after a
+/// `POST /api/v1/ai/fabric` — one Fabric call for the n8n workflows (vendor and model per request, else Fabric's defaults). Fabric streams its answer and, after a
 /// Gemini error (a usage limit, say), leaves the stream open forever; n8n's HTTP node then just reports "stream aborted". This reads
 /// the stream itself, stops at the first `complete` or `error` event, and says plainly whether the failure was a usage limit.
 async fn v1_ai_fabric(Json(req): Json<AiFabricRequest>) -> Json<serde_json::Value> {
@@ -979,7 +984,14 @@ async fn v1_ai_fabric(Json(req): Json<AiFabricRequest>) -> Json<serde_json::Valu
         Ok(c) => c,
         Err(e) => return fail(e.to_string(), false),
     };
-    let body = serde_json::json!({ "prompts": [{ "userInput": req.input, "vendor": "Gemini", "model": "gemini-2.5-flash", "patternName": req.pattern.unwrap_or_else(|| "raw_query".into()) }], "language": "en" });
+    let mut prompt = serde_json::json!({ "userInput": req.input, "patternName": req.pattern.unwrap_or_else(|| "raw_query".into()) });
+    if let Some(v) = req.vendor.filter(|v| !v.is_empty()) {
+        prompt["vendor"] = v.into();
+    }
+    if let Some(m) = req.model.filter(|m| !m.is_empty()) {
+        prompt["model"] = m.into();
+    }
+    let body = serde_json::json!({ "prompts": [prompt], "language": "en" });
     let res = match client.post("http://127.0.0.1:8080/chat").json(&body).send().await {
         Ok(r) => r,
         Err(e) => return fail(format!("Fabric did not answer: {e}"), false),
