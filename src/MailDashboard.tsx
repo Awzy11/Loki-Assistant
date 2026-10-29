@@ -3,7 +3,7 @@ import { BarList, Kpis, Pills, type Opt } from "./dash";
 import ExtractPanel from "./ExtractPanel";
 import NewsletterSources from "./NewsletterSources";
 import { navigate } from "./router";
-import { mailInbox, mailInboxAct, mailInboxDraft, mailInboxMessage, mailInboxScan, type InboxItem, type InboxMessage, type InboxPage } from "./transport";
+import { mailInbox, mailInboxAct, mailInboxDraft, mailInboxMessage, mailInboxScan, newsletterSenders, setNewsletterSender, type InboxItem, type InboxMessage, type InboxPage } from "./transport";
 
 type Dim = "account" | "category" | "urgency" | "class" | "status" | "age" | "quadrant";
 type Filters = Record<Dim, Set<string>>;
@@ -32,6 +32,22 @@ const sender = (from: string) => {
   const m = from.match(/^\s*"?([^"<]*?)"?\s*<([^>]+)>/);
   return (m ? m[1].trim() || m[2] : from).trim();
 };
+const addressOf = (from: string) => (from.match(/<([^>]+)>/)?.[1] ?? from).trim().replace(/^"|"$/g, "").toLowerCase();
+const NL_LABEL: Record<string, string> = { "": "📰 Mark sender as newsletter", news: "📰 Newsletter: News digest", market: "📰 Newsletter: Market watch", ignore: "📰 Newsletter: ignored" };
+
+// One sender, one choice: feeds the morning News / Market Watch digests (read on the local model only; the inbox is not changed).
+function NewsletterPick({ value, onPick, busy, compact }: { value: string; onPick: (bucket: string) => void; busy: boolean; compact?: boolean }) {
+  return (
+    <select className={compact ? "mx-nl mx-nl-compact" : "mx-nl"} value={value} disabled={busy} aria-label="Mark sender as newsletter" title="Use this sender's newsletters in the morning digests. They are summarized on your local model only; nothing in your inbox changes."
+      onChange={(e) => onPick(e.target.value)}>
+      <option value="">{NL_LABEL[""]}</option>
+      <option value="news">{value === "news" ? "✓ " : ""}→ News digest</option>
+      <option value="market">{value === "market" ? "✓ " : ""}→ Market watch</option>
+      <option value="ignore">{value === "ignore" ? "✓ " : ""}→ Never a source</option>
+      {value && <option value="__clear">✕ Remove from newsletters</option>}
+    </select>
+  );
+}
 const when = (ms: number) => {
   const d = (Date.now() - ms) / 86_400_000;
   if (d < 1) return new Date(ms).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
@@ -72,6 +88,19 @@ export default function MailDashboard() {
   const [busy, setBusy] = useState<string | null>(null);
   const [notice, setNotice] = useState("");
   const [viewing, setViewing] = useState<InboxItem | null>(null);
+  const [nl, setNl] = useState<Record<string, string>>({});
+  useEffect(() => { newsletterSenders().then((rows) => setNl(Object.fromEntries(rows.filter((r) => r.bucket).map((r) => [r.address, r.bucket])))).catch(() => {}); }, []);
+  async function tagSenders(items: InboxItem[], pick: string) {
+    const bucket = pick === "__clear" ? "" : pick;
+    const seen = new Map<string, string>();
+    items.forEach((i) => seen.set(addressOf(i.from), sender(i.from)));
+    try {
+      for (const [address, name] of seen) await setNewsletterSender(address, name, bucket);
+      setNl((m) => { const n = { ...m }; seen.forEach((_, a) => { if (bucket) n[a] = bucket; else delete n[a]; }); return n; });
+      const names = [...seen.values()].slice(0, 3).join(", ") + (seen.size > 3 ? ` and ${seen.size - 3} more` : "");
+      setNotice(bucket ? `${names}: ${bucket === "news" ? "News digest" : bucket === "market" ? "Market watch" : "never a newsletter source"}.` : `${names}: removed from newsletters.`);
+    } catch (e) { setNotice(`Couldn't tag the sender: ${String((e as Error).message || e)}`); }
+  }
   const [msg, setMsg] = useState<InboxMessage | "loading" | null>(null);
   const [drafts, setDrafts] = useState<Record<string, { text: string; saved: string } | "busy">>({});
 
@@ -217,6 +246,7 @@ export default function MailDashboard() {
             ? <button type="button" title="Put it back in the inbox" disabled={!!busy} onClick={() => void act([i], "unarchive")}>↩ To inbox</button>
             : <button type="button" title="Archive: out of the inbox, still in All Mail" disabled={!!busy} onClick={() => void act([i], "archive")}>🗄 Archive</button>}
           <button type="button" title="Move to Trash" disabled={!!busy} onClick={() => void act([i], "trash")}>🗑 Trash</button>
+          <NewsletterPick compact value={nl[addressOf(i.from)] ?? ""} busy={!!busy} onPick={(b) => void tagSenders([i], b)} />
         </div>
       </div>
     );
@@ -325,6 +355,7 @@ export default function MailDashboard() {
               {selected.some((i) => !i.archived) && <button type="button" disabled={!!busy} onClick={() => void act(selected.filter((i) => !i.archived), "archive")}>🗄 Archive</button>}
               {selected.some((i) => i.archived) && <button type="button" disabled={!!busy} onClick={() => void act(selected.filter((i) => i.archived), "unarchive")}>↩ To inbox</button>}
               <button type="button" disabled={!!busy} onClick={() => void act(selected, "trash")}>🗑 Trash</button>
+              <NewsletterPick compact value="" busy={!!busy} onPick={(b) => void tagSenders(selected, b)} />
               <button type="button" onClick={() => setSel(new Set())}>Clear</button>
             </div>
           )}
@@ -382,6 +413,7 @@ export default function MailDashboard() {
                     ? <button type="button" className="loki-chipbtn" disabled={!!busy} onClick={() => void act([viewing], "unarchive").then(() => closeViewer())}>↩ Move to inbox</button>
                     : <button type="button" className="loki-chipbtn" disabled={!!busy} onClick={() => void act([viewing], "archive").then(() => closeViewer())}>🗄 Archive</button>}
                   <button type="button" className="loki-chipbtn" disabled={!!busy} onClick={() => void act([viewing], "trash").then(() => closeViewer())}>🗑 Trash</button>
+                  <NewsletterPick value={nl[addressOf(viewing.from)] ?? ""} busy={!!busy} onPick={(b) => void tagSenders([viewing], b)} />
                 </div>
                 <ExtractPanel key={key(viewing)} source={{ source: "mail", account: viewing.account, id: viewing.id }} />
                 {(() => {

@@ -1425,3 +1425,7 @@ option { background-color: #0d1f2b; color: #f3e6d4; }
 .nd .nt-text { min-height: 24vh; }
 .nd .nt-prop-text { min-height: 16vh; }
 .nd .nt-preview { min-height: 24vh; }
+
+/* mail: "Mark sender as newsletter" */
+.mx-nl { font: inherit; font-size: 0.85em; max-width: 100%; padding: 4px 6px; border-radius: 6px; border: 1px solid var(--border, rgba(127,127,127,.4)); background: transparent; color: inherit; }
+.mx-nl-compact { max-width: 15em; }
