@@ -25,6 +25,10 @@ async fn main() -> anyhow::Result<()> {
         println!("==============================================================");
     }
 
+    // The vault layout comes from ~/.config/loki/profile.toml (blank-vault defaults if there is none). A broken profile stops the
+    // server here instead of letting it write notes into the wrong folders.
+    let profile = loki_lib::profile::init().map_err(|e| anyhow::anyhow!(e))?;
+    tracing::info!(inbox = %profile.vault.inbox, backlog = %profile.vault.backlog, areas = profile.backlog.areas.len(), "vault profile loaded");
     let cfg = config::load()?;
     let core = Arc::new(Core::new(cfg));
     core.spawn_knowledge_reconciliation();

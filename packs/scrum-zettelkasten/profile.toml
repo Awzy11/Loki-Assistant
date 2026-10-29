@@ -1,0 +1,26 @@
+# Starter pack: Zettelkasten + Personal Scrum.
+# The vault layout this project grew up with: raw captures in an inbox, tagged action items waiting in a backlog, a weekly
+# sprint note, a daily note as the stand-up, atomic permanent notes, and an archive for finished work.
+# Copy this file to ~/.config/loki/profile.toml (or let the setup wizard do it) and edit the folder names to match your vault.
+# Folder names are relative to the vault root, with no leading or trailing slash.
+
+[vault]
+inbox     = "00 - Inbox"
+daily     = "10 - Daily"
+weeks     = "20 - Weeks"
+months    = "25 - Months"
+quarters  = "27 - Quarters"
+backlog   = "30 - Backlog"
+projects  = "40 - Projects"
+notes     = "50 - Notes"
+mocs      = "60 - MOCs"
+sources   = "70 - Sources"
+reference = "80 - Reference"
+templates = "90 - Templates"
+archive   = "99 - Archive"
+# Where your AI routines and findings live (BOD/EOD/BOW/EOW instructions, run notes). Loki edits here only with your confirmation.
+agent     = "AI Infrastructure"
+
+[backlog]
+# Backlog items live in one subfolder per area: <backlog>/<area>/<Title>.md. Leave the list empty for a flat backlog.
+areas = ["Tech", "Home", "School", "Self"]

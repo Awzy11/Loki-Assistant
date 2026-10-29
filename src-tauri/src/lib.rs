@@ -32,6 +32,7 @@ pub mod backlog_edit;
 pub mod note_tasks;
 pub mod newsletters;
 pub mod notes_ai;
+pub mod profile;
 pub mod mcp_manage;
 pub mod needs_you;
 pub mod mcp_server;

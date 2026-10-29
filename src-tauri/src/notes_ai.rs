@@ -19,11 +19,10 @@ pub struct NoteProposal {
     pub why: String,
 }
 
-const BLOCKED: [&str; 5] = ["99 - Archive/", "90 - Templates/", "AI Infrastructure/", ".obsidian/", "10 - Daily/"];
-
-/// A vault note Loki may create or add to.
+/// A vault note Loki may create or add to: inside a folder, never in the archive, templates, AI instructions, daily notes or Obsidian's own files.
 pub fn allowed_path(p: &str) -> bool {
-    p.ends_with(".md") && p.len() > 3 && p.len() < 200 && p.contains('/') && !p.contains("..") && !p.starts_with('/') && !p.contains('\\') && !BLOCKED.iter().any(|b| p.starts_with(b))
+    let blocked = crate::profile::get().protected_prefixes();
+    p.ends_with(".md") && p.len() > 3 && p.len() < 200 && p.contains('/') && !p.contains("..") && !p.starts_with('/') && !p.contains('\\') && !blocked.iter().any(|b| p.starts_with(b.as_str()))
 }
 
 pub fn sanitize(mut p: NoteProposal) -> Option<NoteProposal> {
@@ -51,11 +50,13 @@ pub fn prompt(title: &str, text: &str, mode: &str, candidates: &[(String, String
         "update" => "Fold the note into the EXISTING notes listed below (op \"append\"), one entry per note that should get an addition. Do not create new notes.",
         _ => "Decide what is best: a new note (op \"create\"), additions to the existing notes listed below (op \"append\"), or both. Prefer adding to an existing note when the content clearly belongs there; otherwise create one.",
     };
+    let v = &crate::profile::get().vault;
+    let (inbox, notes, projects) = (&v.inbox, &v.notes, &v.projects);
     let mut system = format!(
-        "You file the owner's personal notes into his Obsidian vault. Today is {today}.\n{task}\n\
+        "You file the user's personal notes into their Obsidian vault. Today is {today}.\n{task}\n\
 Keep his meaning and voice; clean up structure and markdown, never invent facts, and do not add commentary.\n\
 Reply with ONLY a JSON array. Each element: {{\"op\":\"create\"|\"append\",\"path\":\"Folder/Name.md\",\"content\":\"markdown\",\"heading\":\"optional heading for an append\",\"why\":\"one short line\"}}.\n\
-- create: content is the whole note and starts with frontmatter (--- tags: [knowledge] --- or tags: [action] for a task). New notes go in \"00 - Inbox/\" unless one is clearly a permanent atomic idea (\"50 - Notes/\", title states the idea) or belongs to a project (\"40 - Projects/<Project>/\"). Use a plain descriptive file name.\n\
+- create: content is the whole note and starts with frontmatter (--- tags: [knowledge] --- or tags: [action] for a task). New notes go in \"{inbox}/\" unless one is clearly a permanent atomic idea (\"{notes}/\", title states the idea) or belongs to a project (\"{projects}/<Project>/\"). Use a plain descriptive file name.\n\
 - append: path must be one of the existing notes below; content is only the new text to add at the end of that note (not the existing text). Link related notes as [[Note Name]] where it helps.\n\
 - Use \\n for line breaks inside JSON strings."
     );

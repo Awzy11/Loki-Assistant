@@ -1616,9 +1616,10 @@ impl Core {
         let mut queued = 0;
         // 1. Findings rules → routine edits (deterministic; no model needed).
         let mut files = Vec::new();
-        if let Ok(names) = self.obsidian.list_files(Some("AI Infrastructure/findings")).await {
+        let agent = crate::profile::get().vault.agent.clone();
+        if let Ok(names) = self.obsidian.list_files(Some(&format!("{agent}/findings"))).await {
             for n in names.iter().filter(|n| n.ends_with("-findings.md")) {
-                let path = format!("AI Infrastructure/findings/{}", n.trim_start_matches('/'));
+                let path = format!("{agent}/findings/{}", n.trim_start_matches('/'));
                 if let Ok(text) = self.obsidian.read_file(&path).await {
                     files.push((n.trim_end_matches("-findings.md").to_string(), text));
                 }
@@ -1627,7 +1628,7 @@ impl Core {
         let date = crate::conversation_log::date_format("%Y-%m-%d").unwrap_or_default();
         let mut props = Vec::new();
         for (wf, rule) in crate::improve::findings_rules(&files) {
-            let target = format!("AI Infrastructure/{wf}.md");
+            let target = format!("{agent}/{wf}.md");
             let Ok(current) = self.obsidian.read_file(&target).await else { continue };
             if crate::improve::already_present(&current, &rule) {
                 continue;
@@ -1671,8 +1672,9 @@ impl Core {
             return Ok(());
         }
         let (Some(target), Some(append)) = (l.target, l.append) else { return Err("proposal has no target".into()) };
-        if !target.starts_with("AI Infrastructure/") || !target.ends_with(".md") {
-            return Err("routine edits may only touch AI Infrastructure/*.md".into());
+        let agent = &crate::profile::get().vault.agent;
+        if !target.starts_with(&format!("{agent}/")) || !target.ends_with(".md") {
+            return Err(format!("routine edits may only touch {agent}/*.md"));
         }
         let current = self.obsidian.read_file(&target).await.map_err(|e| e.to_string())?;
         if current.contains(append.trim()) {
@@ -1744,11 +1746,12 @@ impl Core {
             }
             let mut name = base.clone();
             let mut n = 2;
-            while self.obsidian.read_file(&format!("00 - Inbox/{name}.md")).await.is_ok() && n < 20 {
+            let inbox = &crate::profile::get().vault.inbox;
+            while self.obsidian.read_file(&format!("{inbox}/{name}.md")).await.is_ok() && n < 20 {
                 name = format!("{base} {n}");
                 n += 1;
             }
-            self.obsidian.append_content(&format!("00 - Inbox/{name}.md"), &ex::inbox_note(p, &label, link, &today)).await.map_err(|e| e.to_string())?;
+            self.obsidian.append_content(&format!("{inbox}/{name}.md"), &ex::inbox_note(p, &label, link, &today)).await.map_err(|e| e.to_string())?;
             results.push(if p.kind == "todo" { format!("To-do added to the Inbox: {name}") } else { format!("{} added to the Inbox: {name}", if p.kind == "reference" { "Reference note" } else { "Knowledge note" }) });
         }
         if results.iter().any(|r| r.starts_with("Added") || r.contains("added to the Inbox")) {
@@ -1814,8 +1817,7 @@ impl Core {
                 "Status set."
             }
             "close" => {
-                let (area, file) = be::area_and_file(path).ok_or("bad path")?;
-                let target = format!("99 - Archive/{area}/{file}");
+                let target = crate::profile::get().archive_target(path).ok_or("bad path")?;
                 if self.obsidian.read_file(&target).await.is_ok() {
                     return Err(format!("{target} already exists. Rename one of them in Obsidian first."));
                 }
@@ -1933,7 +1935,7 @@ impl Core {
             return Err("only daily and sprint notes".into());
         }
         let note = self.obsidian.read_file(path).await.map_err(|e| e.to_string())?;
-        let kind = if path.starts_with("20 - Weeks/") { "week" } else { "day" };
+        let kind = if crate::profile::Profile::inside(path, &crate::profile::get().vault.weeks) { "week" } else { "day" };
         match crate::note_tasks::ensure_routines(&note, kind) {
             Some(new) => {
                 self.obsidian.put_content(path, &new).await.map_err(|e| e.to_string())?;
@@ -2137,7 +2139,8 @@ impl Core {
         if reason.trim().is_empty() && rating.is_empty() && action != "defer" {
             return Ok(());
         }
-        let path = "AI Infrastructure/findings/needs-you-findings.md";
+        let findings = format!("{}/findings/needs-you-findings.md", crate::profile::get().vault.agent);
+        let path = findings.as_str();
         let text = if self.obsidian.read_file(path).await.is_ok() { format!("{line}\n") } else { format!("{}{line}\n", crate::needs_you::FINDINGS_HEADER) };
         self.obsidian.append_content(path, &text).await.map_err(|e| e.to_string())
     }

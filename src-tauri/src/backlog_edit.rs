@@ -1,19 +1,11 @@
-//! Edits to `30 - Backlog/` items from the Backlog dashboard: comment, rewrite, set a status, or close one
-//! (done / superseded / dropped) by moving it to `99 - Archive/` the way the vault's archive convention says.
+//! Edits to backlog items from the Backlog dashboard: comment, rewrite, set a status, or close one
+//! (done / superseded / dropped) by moving it to the archive folder the way the vault's archive convention says.
+//! Folder names come from the profile (`profile.rs`).
 //! Pure text functions here; `Core` does the reads and writes.
 
-const AREAS: [&str; 4] = ["Tech", "Home", "School", "Self"];
-
-/// `30 - Backlog/<Area>/<Title>.md` and nothing else.
+/// `<backlog>/<area>/<Title>.md` (or `<backlog>/<Title>.md` for a flat backlog) and nothing else.
 pub fn allowed_path(p: &str) -> bool {
-    let parts: Vec<&str> = p.split('/').collect();
-    parts.len() == 3 && parts[0] == "30 - Backlog" && AREAS.contains(&parts[1]) && parts[2].ends_with(".md") && parts[2].len() > 3 && !p.contains("..") && !parts[2].starts_with('.')
-}
-
-/// `(area, file name)` of an allowed backlog path.
-pub fn area_and_file(p: &str) -> Option<(&str, &str)> {
-    let mut it = p.split('/').skip(1);
-    Some((it.next()?, it.next()?))
+    crate::profile::get().is_backlog_item(p)
 }
 
 /// Splits the frontmatter block off: `(lines between the --- fences, body after them)`.
