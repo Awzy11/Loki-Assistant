@@ -105,6 +105,16 @@ fn wsec() -> &'static crate::profile::WeekSections {
     &crate::profile::get().week.sections
 }
 
+fn wlab() -> &'static crate::profile::WeekLabels {
+    &crate::profile::get().week.labels
+}
+
+/// The progress line `Active: 3/5 ... Done: 2`, found by its two labels.
+fn wip_line(week: &str) -> String {
+    let (a, d) = (format!("{}:", wlab().wip_active), format!("{}:", wlab().wip_done));
+    week.lines().find(|l| l.contains(&a) && l.contains(&d)).map(clean_md).unwrap_or_default()
+}
+
 fn section<'a>(text: &'a str, heading: &str) -> &'a str {
     let Some(start) = text.find(heading) else { return "" };
     let rest = &text[start + heading.len()..];
@@ -131,7 +141,7 @@ pub fn open_tasks(text: &str) -> Vec<Task> {
             sec = h.trim().to_string();
         } else if let Some(t) = line.strip_prefix("- [ ] ") {
             let clean = clean_md(t);
-            if clean.to_lowercase().starts_with("heads-up") || sec == "Routines" {
+            if clean.to_lowercase().starts_with("heads-up") || sec == dsec().routines {
                 continue;
             }
             out.push(Task { section: sec.clone(), mit: t.contains("MIT"), text: clean, raw: t.to_string() });
@@ -166,7 +176,7 @@ pub fn todays_three_raw(text: &str) -> Vec<String> {
 
 /// Items of the week note's "Active this sprint" list.
 pub fn active_items(text: &str) -> Vec<String> {
-    let Some(start) = text.find("**Active this sprint:**") else { return Vec::new() };
+    let Some(start) = text.find(&format!("**{}:**", wlab().active_list)) else { return Vec::new() };
     let rest = &text[start..];
     let end = rest.find("\n###").unwrap_or(rest.len());
     rest[..end]
@@ -467,8 +477,8 @@ pub fn shape_data(day: &str, now_min: u32) -> Value {
         .collect();
     let all = all_tasks(day);
     // the /bod and /eod to-dos are shown on their own, not counted among the day's tasks
-    let routines: Vec<Value> = all.iter().filter(|t| t.section == "Routines").map(|t| json!({ "cmd": t.text.split_whitespace().next().unwrap_or(""), "text": t.text, "done": t.done })).collect();
-    let tasks: Vec<&TaskFull> = all.iter().filter(|t| t.section != "Routines").collect();
+    let routines: Vec<Value> = all.iter().filter(|t| t.section == dsec().routines).map(|t| json!({ "cmd": t.text.split_whitespace().next().unwrap_or(""), "text": t.text, "done": t.done })).collect();
+    let tasks: Vec<&TaskFull> = all.iter().filter(|t| t.section != dsec().routines).collect();
     let mits: Vec<Value> = todays_three(day)
         .iter()
         .enumerate()
@@ -502,7 +512,7 @@ pub fn shape_data(day: &str, now_min: u32) -> Value {
         .collect();
     let fm = frontmatter(day);
     json!({
-        "now_min": now_min, "windows": windows, "mits": mits, "mits_title": dsec().mits, "sections": sections, "routines": routines, "savers": savers, "weather": weather,
+        "now_min": now_min, "windows": windows, "mits": mits, "mits_title": dsec().mits, "routines_title": dsec().routines, "routine_cmds": crate::profile::get().routine_todos("day").into_iter().map(|(c, _)| c).collect::<Vec<_>>(), "sections": sections, "routines": routines, "savers": savers, "weather": weather,
         "state": energy_value(&fm), "done": tasks.iter().filter(|t| t.done).count(), "total": tasks.len(),
     })
 }
@@ -520,10 +530,10 @@ fn first_number(s: &str) -> Option<f64> {
 /// The sprint dashboard: goal, priorities, capacity, WIP, domain progress, active items, events and what's done.
 pub fn week_data(week: &str, today: &str, iso_week: &str) -> Value {
     let cell = |label: &str| -> String { week.lines().find(|l| l.starts_with('|') && l.contains(label)).and_then(|l| l.split('|').nth(2)).map(clean_md).unwrap_or_default() };
-    let (avail, committed, buffer) = (cell("Available"), cell("Committed"), cell("Buffer"));
+    let (avail, committed, buffer) = (cell(&wlab().available), cell(&wlab().committed), cell(&wlab().buffer));
     let pct = Regex::new(r"\((\d+)%\)").unwrap().captures(&buffer).and_then(|c| c[1].parse::<f64>().ok());
-    let wip_line = week.lines().find(|l| l.contains("Active:") && l.contains("Done:")).map(clean_md).unwrap_or_default();
-    let wip = Regex::new(r"Active:\s*(\d+)/(\d+).*Done:\s*(\d+)").unwrap().captures(&wip_line).map(|c| (c[1].parse::<u32>().unwrap_or(0), c[2].parse::<u32>().unwrap_or(5), c[3].parse::<u32>().unwrap_or(0)));
+    let wip_line = wip_line(week);
+    let wip = Regex::new(&format!(r"{}:\s*(\d+)/(\d+).*{}:\s*(\d+)", regex::escape(&wlab().wip_active), regex::escape(&wlab().wip_done))).unwrap().captures(&wip_line).map(|c| (c[1].parse::<u32>().unwrap_or(0), c[2].parse::<u32>().unwrap_or(5), c[3].parse::<u32>().unwrap_or(0)));
     let goal_sec = section(week, &h2(&wsec().goal));
     let goal = goal_sec.lines().map(clean_md).find(|l| !l.is_empty()).unwrap_or_default();
     let priorities: Vec<String> = goal_sec.lines().filter_map(|l| { let (n, t) = l.trim_start().split_once(". ")?; n.chars().all(|c| c.is_ascii_digit()).then(|| clip(t, 260)) }).collect();
@@ -534,7 +544,8 @@ pub fn week_data(week: &str, today: &str, iso_week: &str) -> Value {
     let mut domains: Vec<Value> = Vec::new();
     let (mut name, mut items): (String, Vec<Value>) = (String::new(), Vec::new());
     let mut flush = |name: &str, items: &mut Vec<Value>, domains: &mut Vec<Value>| {
-        let skip = ["Standing Commitments", "Events this week", "Routines"].iter().any(|s| name.starts_with(s)) || name.contains("Queue") || name.contains("Done");
+        let w = wsec();
+        let skip = w.skip_groups.iter().chain([&w.events, &w.routines]).any(|s| name.starts_with(s.as_str())) || name.contains(w.queue.as_str()) || name.contains(w.done.as_str());
         if !name.is_empty() && !skip && !items.is_empty() {
             let done = items.iter().filter(|i| i["done"] == true).count();
             domains.push(json!({ "name": name, "done": done, "total": items.len(), "items": items.clone() }));
@@ -558,7 +569,7 @@ pub fn week_data(week: &str, today: &str, iso_week: &str) -> Value {
     let done_items: Vec<String> = section(&backlog, &h3(&wsec().done)).lines().filter(|l| l.trim_start().starts_with("- ")).map(|l| clip(l.trim_start().trim_start_matches("- "), 200)).collect();
     let routines: Vec<Value> = section(&backlog, &h3(&wsec().routines)).lines().take_while(|l| !l.starts_with('#')).filter_map(|l| { let t = l.trim_start(); let (done, r) = if let Some(r) = t.strip_prefix("- [ ] ") { (false, r) } else { (true, t.strip_prefix("- [x] ").or_else(|| t.strip_prefix("- [X] "))?) }; Some(json!({ "cmd": r.split_whitespace().next().unwrap_or(""), "text": clean_md(r), "done": done })) }).collect();
     json!({
-        "routines": routines, "week": iso_week, "days_left": days_left, "goal": first_sentence(&goal, 220), "priorities": priorities,
+        "routines": routines, "routines_title": wsec().routines, "routine_cmds": crate::profile::get().routine_todos("week").into_iter().map(|(c, _)| c).collect::<Vec<_>>(), "week": iso_week, "days_left": days_left, "goal": first_sentence(&goal, 220), "priorities": priorities,
         "capacity": { "available": first_number(&avail), "committed": first_number(&committed), "buffer": first_number(&buffer), "buffer_pct": pct },
         "wip": wip.map(|(a, m, d)| json!({ "active": a, "max": m, "done": d })),
         "active": active, "domains": domains, "events": events, "queue": queue, "done": done_items,
@@ -588,9 +599,9 @@ pub fn week_briefing(week: &str, today: &str, iso_week: &str, path: &str) -> Opt
     let cell = |label: &str| -> String {
         week.lines().find(|l| l.starts_with('|') && l.contains(label)).and_then(|l| l.split('|').nth(2)).map(|c| clean_md(c)).unwrap_or_default()
     };
-    let (avail, committed, buffer) = (cell("Available"), cell("Committed"), cell("Buffer"));
-    let active_line = week.lines().find(|l| l.contains("Active:") && l.contains("Done:")).map(clean_md).unwrap_or_default();
-    let active = Regex::new(r"Active:\s*(\d+/\d+)").unwrap().captures(&active_line).map(|c| c[1].to_string()).unwrap_or_default();
+    let (avail, committed, buffer) = (cell(&wlab().available), cell(&wlab().committed), cell(&wlab().buffer));
+    let active_line = wip_line(week);
+    let active = Regex::new(&format!(r"{}:\s*(\d+/\d+)", regex::escape(&wlab().wip_active))).unwrap().captures(&active_line).map(|c| c[1].to_string()).unwrap_or_default();
     let left = frontmatter(week).get("dates").and_then(|d| d.split('/').nth(1).map(|e| e.trim().to_string())).and_then(|end| days_between(today, &end));
     let mut bits: Vec<String> = Vec::new();
     if !active.is_empty() {

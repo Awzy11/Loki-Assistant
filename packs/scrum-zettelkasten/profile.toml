@@ -45,6 +45,17 @@ routines = "Routines"
 queue    = "⏳ Queue"
 done     = "✅ Done"
 events   = "Events this week"
+# Other ### groups in the sprint backlog section that are not task lists.
+skip_groups = ["Standing Commitments"]
+
+# The labels Loki reads in the weekly note's capacity table and progress line.
+[week.labels]
+active_list = "Active this sprint"   # the bold marker **Active this sprint:**
+available   = "Available"
+committed   = "Committed"
+buffer      = "Buffer"
+wip_active  = "Active"
+wip_done    = "Done"
 
 # What the daily notes track in their frontmatter. Rhythm and the day cards are built from this list.
 # Options for a choice go from best to worst. The one property with role = "energy" tells Loki how much you have today:
@@ -106,3 +117,165 @@ label = "MITs done"
 type = "number"
 summary = "average_nonzero"
 chart = "bars"
+
+# Everything you can run. A button appears on each listed tab. `run = "chat"` starts the slash command (the markdown file of
+# the same name) in a Loki conversation; `run = "workflow"` starts the n8n workflow of that name. A `todo` keeps a to-do line in your
+# daily or weekly note.
+
+[[routines]]
+id = "bod"
+label = "Start the day"
+hint = "Morning standup: reads your notes, asks for metrics, locks today's schedule."
+period = "daily"
+tabs = ["shape"]
+todo = "start the day"
+
+[[routines]]
+id = "eod"
+label = "Close the day"
+hint = "End-of-day closeout: fills the daily note, moves leftovers to the backlog."
+period = "daily"
+tabs = ["shape"]
+todo = "close the day"
+
+[[routines]]
+id = "depth-block"
+label = "Start a deep-work block"
+hint = "Launch ritual before focused work."
+period = "anytime"
+tabs = ["shape"]
+
+[[routines]]
+id = "depth-pause"
+label = "Pause the block"
+hint = "Records progress and marks the current window."
+period = "anytime"
+tabs = ["shape"]
+
+[[routines]]
+id = "haid"
+label = "How am I doing?"
+hint = "Energy and performance trend check."
+period = "anytime"
+tabs = ["rhythm"]
+
+[[routines]]
+id = "journal"
+label = "Open a journal entry"
+hint = "Freeform entry saved to the vault."
+period = "anytime"
+tabs = ["rhythm"]
+
+[[routines]]
+id = "low-cap"
+label = "Low-capacity mode"
+hint = "The depleted-day plan and recovery sequence."
+period = "anytime"
+tabs = ["shape", "rhythm"]
+
+[[routines]]
+id = "csc-schedule"
+label = "Add a School schedule"
+hint = "Parses a chunk of the School schedule into Upcoming Events and daily notes."
+period = "anytime"
+tabs = ["countdowns"]
+
+[[routines]]
+id = "bow"
+label = "Plan the week"
+hint = "Monday sprint launch: capacity, backlog pull, week map."
+period = "weekly"
+tabs = ["week", "countdowns"]
+todo = "plan the week"
+
+[[routines]]
+id = "eow"
+label = "Close the week"
+hint = "Sprint review and retrospective, then archives the week."
+period = "weekly"
+tabs = ["week"]
+todo = "close the week"
+
+[[routines]]
+id = "slow-check"
+label = "Read the sprint"
+hint = "Reads the current sprint note."
+period = "anytime"
+tabs = ["week"]
+
+[[routines]]
+id = "bom"
+label = "Monthly check-in"
+hint = "Light status pass on long-term plans."
+period = "monthly"
+tabs = ["week"]
+
+[[routines]]
+id = "boq"
+label = "Quarterly review"
+hint = "Deep reset; protect 45-60 minutes."
+period = "quarterly"
+tabs = ["week"]
+
+[[routines]]
+id = "backlog-triage"
+label = "Triage the backlog"
+hint = "Eisenhower then GAIN filter over 30 - Backlog."
+period = "anytime"
+tabs = ["backlog"]
+
+[[routines]]
+id = "align"
+label = "Check knowledge against action"
+hint = "Audits whether your actions match what you've learned."
+period = "anytime"
+tabs = ["backlog"]
+
+[[routines]]
+id = "news-digest"
+label = "Run the news digest"
+hint = "Runs the morning news digest now (the same workflow that runs at 04:30; takes about 12 minutes)."
+period = "daily"
+tabs = ["news", "signals"]
+run = "workflow"
+
+[[routines]]
+id = "market-watch"
+label = "Run market watch"
+hint = "Runs the weekly market and sentiment research now."
+period = "weekly"
+tabs = ["news", "signals"]
+run = "workflow"
+
+[[routines]]
+id = "leads-scan"
+label = "Run the lead scan"
+hint = "Scans the Automation Leads feeds, ranks them and writes today's note (about 2 minutes)."
+period = "daily"
+tabs = ["leads"]
+run = "workflow"
+
+[[routines]]
+id = "inbox-triage"
+label = "Triage the vault inbox"
+hint = "Routes everything in 00 - Inbox with the two-matrix filter."
+period = "anytime"
+tabs = ["saved"]
+
+[[routines]]
+id = "yt-wisdom"
+label = "Save a YouTube video"
+hint = "Extracts wisdom from a video into a source note."
+period = "anytime"
+tabs = ["saved"]
+input = "url"
+ask = "Paste a YouTube link"
+
+[[routines]]
+id = "substack-wisdom"
+label = "Save a Substack post"
+hint = "Extracts wisdom from a post into a source note."
+period = "anytime"
+tabs = ["saved"]
+input = "url"
+ask = "Paste a Substack link"

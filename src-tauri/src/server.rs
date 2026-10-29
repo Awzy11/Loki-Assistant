@@ -318,6 +318,7 @@ pub fn router(core: Arc<Core>, static_dir: Option<PathBuf>) -> Router {
         .route("/api/v1/news/render", post(v1_news_render))
         .route("/api/v1/ai/fabric", post(v1_ai_fabric))
         .route("/api/v1/workflows/run", post(v1_workflow_run))
+        .route("/api/v1/routines", get(v1_routines))
         .route("/api/v1/leads/{*rest}", axum::routing::any(v1_leads_proxy))
         .route("/api/v1/tasks/mark", post(v1_tasks_mark))
         .route("/api/v1/backlog/item", get(v1_backlog_item).post(v1_backlog_edit))
@@ -935,6 +936,11 @@ async fn v1_news_render() -> Result<Json<serde_json::Value>, (StatusCode, String
     Ok(Json(serde_json::json!({ "ok": true, "log": tail(&out.stdout) })))
 }
 
+/// `GET /api/v1/routines` — the routines in the profile: what each tab's buttons run.
+async fn v1_routines() -> Json<serde_json::Value> {
+    Json(serde_json::json!({ "routines": crate::profile::get().routines }))
+}
+
 #[derive(Deserialize)]
 struct WorkflowRun {
     slug: String,
@@ -945,8 +951,7 @@ struct WorkflowRun {
 /// `POST /api/v1/workflows/run` — the Run button on the Workflows page. Only the listed workflows can be started, through
 /// their header-protected n8n webhook; the key stays on this host.
 async fn v1_workflow_run(Json(req): Json<WorkflowRun>) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
-    const RUNNABLE: [&str; 3] = ["news-digest", "leads-scan", "market-watch"];
-    if !RUNNABLE.contains(&req.slug.as_str()) {
+    if !crate::profile::get().is_runnable_workflow(&req.slug) {
         return Err((StatusCode::NOT_FOUND, format!("no runnable workflow called {}", req.slug)));
     }
     let key_path = std::env::var("HOME").map(|h| format!("{h}/.config/loki/n8n_run_key")).unwrap_or_default();

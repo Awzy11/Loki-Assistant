@@ -43,14 +43,14 @@ type TWin = { start: number; end: number; type: string; what: string; link?: str
 type TItem = { text: string; done: boolean; mit?: number | null; link?: string | null };
 type TRoutine = { cmd: string; text: string; done: boolean };
 type TData = {
-  now_min: number; windows: TWin[]; mits: { n: number; text: string; state: string }[]; mits_title?: string;
+  now_min: number; windows: TWin[]; mits: { n: number; text: string; state: string }[]; mits_title?: string; routines_title?: string; routine_cmds?: string[];
   sections: { name: string; done: number; total: number; items: TItem[] }[];
   routines?: TRoutine[]; savers?: { text: string; done: boolean }[]; weather?: { slot: string; cond: string; temp: string; humidity: string; rain: string }[];
   state: string; done: number; total: number;
 };
 
 /** The day's (or sprint's) routine to-dos: tick them in the note, or click to run the command in Loki. Makes sure the lines exist in the note. */
-function RoutineList({ path, routines, want }: { path: string; routines: TRoutine[]; want: string[] }) {
+function RoutineList({ path, routines, want, section }: { path: string; routines: TRoutine[]; want: string[]; section: string }) {
   const run = useContext(RunContext);
   const refresh = useContext(RefreshContext);
   const missing = want.some((c) => !routines.some((r) => r.cmd === c));
@@ -64,7 +64,7 @@ function RoutineList({ path, routines, want }: { path: string; routines: TRoutin
     <div className="td-routines">
       {ordered.map((r) => (
         <div key={r.cmd} className={`td-routine ${r.done ? "done" : ""}`}>
-          <TaskCheck path={path} text={r.text} section="Routines" done={r.done} />
+          <TaskCheck path={path} text={r.text} section={section} done={r.done} />
           <button type="button" className="td-run" onClick={() => run(r.cmd)} title={`Run ${r.cmd} in Loki`}>▶ <b>{r.cmd}</b> <span>{r.text.replace(r.cmd, "").replace(/^\s*—\s*/, "")}</span></button>
         </div>
       ))}
@@ -125,7 +125,7 @@ function Today({ b, onAsk }: { b: Briefing; onAsk: (p: string) => void }) {
           </section>
           <section className="mx-card">
             <h3>Routines</h3>
-            <RoutineList path={b.source_path} routines={d.routines ?? []} want={["/bod", "/eod"]} />
+            <RoutineList path={b.source_path} routines={d.routines ?? []} want={d.routine_cmds ?? []} section={d.routines_title ?? "Routines"} />
           </section>
           {(d.savers?.length ?? 0) > 0 && (
             <section className="mx-card">
@@ -162,7 +162,7 @@ function Today({ b, onAsk }: { b: Briefing; onAsk: (p: string) => void }) {
 
 // ---------- Sprint ----------
 type SData = {
-  week: string; days_left: number | null; goal: string; priorities: string[];
+  week: string; days_left: number | null; goal: string; priorities: string[]; routines_title?: string; routine_cmds?: string[];
   capacity: { available: number | null; committed: number | null; buffer: number | null; buffer_pct: number | null };
   wip: { active: number; max: number; done: number } | null;
   active: { text: string; done: boolean; link?: string | null }[];
@@ -188,7 +188,7 @@ function Sprint({ b, onAsk }: { b: Briefing; onAsk: (p: string) => void }) {
       ]} />
       <section className="mx-card" style={{ marginBottom: 14 }}>
         <h3>Routines</h3>
-        <RoutineList path={b.source_path} routines={d.routines ?? []} want={["/bow", "/eow"]} />
+        <RoutineList path={b.source_path} routines={d.routines ?? []} want={d.routine_cmds ?? []} section={d.routines_title ?? "Routines"} />
       </section>
       <div className="mx-charts">
         <section className="mx-card">

@@ -133,12 +133,36 @@ pub struct WeekSections {
     pub queue: String,
     pub done: String,
     pub events: String,
+    /// Other `###` groups inside the backlog section that are not task lists (a standing-commitments block, say).
+    pub skip_groups: Vec<String>,
 }
 
 impl Default for WeekSections {
     fn default() -> Self {
         let s = |x: &str| x.to_string();
-        WeekSections { goal: s("Goal"), backlog: s("Backlog"), routines: s("Routines"), queue: s("Queue"), done: s("Done"), events: s("Events") }
+        WeekSections { goal: s("Goal"), backlog: s("Backlog"), routines: s("Routines"), queue: s("Queue"), done: s("Done"), events: s("Events"), skip_groups: Vec::new() }
+    }
+}
+
+/// The labels Loki reads in the weekly note's capacity table and progress line.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(default)]
+pub struct WeekLabels {
+    /// A bold marker introducing the active items: `**<active_list>:**`.
+    pub active_list: String,
+    /// Row labels of the capacity table (`| Available | 10h |`).
+    pub available: String,
+    pub committed: String,
+    pub buffer: String,
+    /// The progress line, `Active: 3/5 ... Done: 2`.
+    pub wip_active: String,
+    pub wip_done: String,
+}
+
+impl Default for WeekLabels {
+    fn default() -> Self {
+        let s = |x: &str| x.to_string();
+        WeekLabels { active_list: s("Active this sprint"), available: s("Available"), committed: s("Committed"), buffer: s("Buffer"), wip_active: s("Active"), wip_done: s("Done") }
     }
 }
 
@@ -153,6 +177,29 @@ pub struct Daily {
 #[serde(default)]
 pub struct Week {
     pub sections: WeekSections,
+    pub labels: WeekLabels,
+}
+
+/// One thing you can run: a slash command (a markdown file of instructions) or an n8n workflow. Drives the buttons on each tab and the
+/// routine to-dos Loki adds to your daily and weekly notes.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Routine {
+    /// The slash command's name (`bod`, from `bod.md`), or the workflow's slug when `run = "workflow"`.
+    pub id: String,
+    pub label: String,
+    pub hint: String,
+    /// `daily`, `weekly`, `monthly`, `quarterly` or `anytime` (the default).
+    pub period: String,
+    /// Which tabs show its button (`shape`, `week`, `backlog`, `countdowns`, `rhythm`, `news`, `signals`, `leads`, `saved`, ...).
+    pub tabs: Vec<String>,
+    /// `chat` (the default: start the slash command in a Loki conversation) or `workflow` (start the n8n workflow of that name).
+    pub run: String,
+    /// `url` makes the button ask for a link first (`ask` is the prompt).
+    pub input: String,
+    pub ask: String,
+    /// For daily and weekly chat routines: the words of the to-do line Loki keeps in the note (`- [ ] /bod — <todo>`).
+    pub todo: String,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
@@ -162,6 +209,7 @@ pub struct Profile {
     pub backlog: Backlog,
     pub daily: Daily,
     pub week: Week,
+    pub routines: Vec<Routine>,
 }
 
 /// A heading's text: no `#`, no line breaks, not empty.
@@ -240,7 +288,59 @@ impl Profile {
             return Err(format!("profile.toml: backlog area {d:?} is listed twice"));
         }
         self.validate_sections()?;
+        self.validate_routines()?;
         self.validate_properties()
+    }
+
+    fn validate_routines(&self) -> Result<(), String> {
+        let slug = |s: &str| !s.is_empty() && s.len() <= 40 && s.starts_with(|c: char| c.is_ascii_lowercase()) && s.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || c == '_');
+        let mut seen = std::collections::HashSet::new();
+        for r in &self.routines {
+            let at = format!("profile.toml: routine {:?}", r.id);
+            if !slug(&r.id) {
+                return Err(format!("{at}: id must be lowercase letters, digits, - or _ (it is the command or workflow name)"));
+            }
+            if !seen.insert(r.id.clone()) {
+                return Err(format!("{at} is listed twice"));
+            }
+            if !valid_text(&r.label, 40) || r.hint.chars().count() > 240 || r.hint.chars().any(|c| c.is_control()) {
+                return Err(format!("{at}: label is required (40 characters) and hint is limited to 240"));
+            }
+            if !matches!(r.period.as_str(), "" | "daily" | "weekly" | "monthly" | "quarterly" | "anytime") {
+                return Err(format!("{at}: period must be daily, weekly, monthly, quarterly or anytime"));
+            }
+            if r.tabs.len() > 12 || r.tabs.iter().any(|t| !slug(t)) {
+                return Err(format!("{at}: tabs must be short lowercase names such as shape, week or news"));
+            }
+            if !matches!(r.run.as_str(), "" | "chat" | "workflow") {
+                return Err(format!("{at}: run must be chat or workflow"));
+            }
+            if !matches!(r.input.as_str(), "" | "url") || r.ask.chars().count() > 60 || r.ask.chars().any(|c| c.is_control()) {
+                return Err(format!("{at}: input must be empty or url, and ask at most 60 characters"));
+            }
+            if !r.todo.is_empty() {
+                if !matches!(r.period.as_str(), "daily" | "weekly") || r.run == "workflow" || !valid_text(&r.todo, 60) || r.todo.contains('\n') {
+                    return Err(format!("{at}: todo needs period daily or weekly, run chat, and a short single line"));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Routines whose button belongs on this tab, in the order they are listed.
+    pub fn routines_for_tab(&self, tab: &str) -> Vec<&Routine> {
+        self.routines.iter().filter(|r| r.tabs.iter().any(|t| t == tab)).collect()
+    }
+
+    /// `("/bod", "start the day")` for every chat routine of this kind (`day` or `week`) that keeps a to-do line in its note.
+    pub fn routine_todos(&self, kind: &str) -> Vec<(String, String)> {
+        let period = if kind == "week" { "weekly" } else { "daily" };
+        self.routines.iter().filter(|r| r.period == period && !r.todo.is_empty() && r.run != "workflow").map(|r| (format!("/{}", r.id), r.todo.clone())).collect()
+    }
+
+    /// True if `slug` is an n8n workflow that a button may start.
+    pub fn is_runnable_workflow(&self, slug: &str) -> bool {
+        self.routines.iter().any(|r| r.run == "workflow" && r.id == slug)
     }
 
     fn validate_sections(&self) -> Result<(), String> {
@@ -262,6 +362,17 @@ impl Profile {
                 if !seen.insert(h.to_lowercase()) {
                     return Err(format!("profile.toml: {table}.{name} = {h:?} is used for two different sections"));
                 }
+            }
+        }
+        for g in &w.skip_groups {
+            if !valid_heading(g) {
+                return Err(format!("profile.toml: week.sections.skip_groups entry {g:?} must be a heading's text"));
+            }
+        }
+        let l = &self.week.labels;
+        for (name, v) in [("active_list", &l.active_list), ("available", &l.available), ("committed", &l.committed), ("buffer", &l.buffer), ("wip_active", &l.wip_active), ("wip_done", &l.wip_done)] {
+            if !valid_heading(v) || v.contains(':') || v.contains('*') || v.contains('|') {
+                return Err(format!("profile.toml: week.labels.{name} = {v:?} must be plain label text (no colon, * or |)"));
             }
         }
         let subs = [&w.routines, &w.queue, &w.done, &w.events];
@@ -614,6 +725,45 @@ mod tests {
         assert_eq!(p.daily.sections.tasks, "Tasks");
         for bad in ["[daily.sections]\nmits = \"## Top\"\n", "[daily.sections]\nmits = \"\"\n", "[daily.sections]\nmits = \" padded \"\n", "[daily.sections]\nmits = \"Tasks\"\n", "[week.sections]\nqueue = \"Done\"\n"] {
             assert!(Profile::from_toml(bad).is_err(), "should refuse: {bad:?}");
+        }
+    }
+
+    #[test]
+    fn week_labels_and_skip_groups() {
+        let s = Profile::starter();
+        assert_eq!(s.week.sections.skip_groups, vec!["Standing Commitments"]);
+        assert_eq!(s.week.labels.available, "Available");
+        assert_eq!(s.week.labels.active_list, "Active this sprint");
+        assert!(Profile::from_toml("[week.labels]\navailable = \"Cap:\"\n").is_err());
+        assert!(Profile::from_toml("[week.labels]\nbuffer = \"Spare\"\n[week.sections]\nskip_groups = [\"Fixed\"]\n").is_ok());
+    }
+
+    #[test]
+    fn routine_registry() {
+        let s = Profile::starter();
+        assert_eq!(s.routines.len(), 21);
+        let shape: Vec<&str> = s.routines_for_tab("shape").iter().map(|r| r.id.as_str()).collect();
+        assert_eq!(shape, vec!["bod", "eod", "depth-block", "depth-pause", "low-cap"]);
+        let cd: Vec<&str> = s.routines_for_tab("countdowns").iter().map(|r| r.id.as_str()).collect();
+        assert_eq!(cd, vec!["csc-schedule", "bow"]);
+        assert_eq!(s.routine_todos("day"), vec![("/bod".to_string(), "start the day".to_string()), ("/eod".to_string(), "close the day".to_string())]);
+        assert_eq!(s.routine_todos("week")[0].0, "/bow");
+        assert!(s.is_runnable_workflow("news-digest") && !s.is_runnable_workflow("bod") && !s.is_runnable_workflow("nope"));
+        assert!(Profile::default().routines.is_empty() && Profile::default().routine_todos("day").is_empty());
+        let base = "[[routines]]\nid = \"x\"\nlabel = \"X\"\n";
+        assert!(Profile::from_toml(base).is_ok());
+        for bad in [
+            "[[routines]]\nid = \"Bad Id\"\nlabel = \"X\"\n".to_string(),
+            format!("{base}[[routines]]\nid = \"x\"\nlabel = \"Y\"\n"),
+            format!("{base}period = \"hourly\"\n"),
+            format!("{base}run = \"shell\"\n"),
+            format!("{base}input = \"file\"\n"),
+            format!("{base}todo = \"do it\"\n"),
+            format!("{base}period = \"daily\"\nrun = \"workflow\"\ntodo = \"do it\"\n"),
+            format!("{base}tabs = [\"Not A Tab\"]\n"),
+            "[[routines]]\nid = \"y\"\nlabel = \"\"\n".to_string(),
+        ] {
+            assert!(Profile::from_toml(&bad).is_err(), "should refuse:\n{bad}");
         }
     }
 

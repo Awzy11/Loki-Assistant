@@ -106,16 +106,17 @@ pub fn mark(note: &str, text: &str, section: &str, done: Option<bool>, comment: 
 /// line is kept in order.
 pub fn ensure_routines(note: &str, kind: &str) -> Option<String> {
     let p = crate::profile::get();
-    let (area, routines_h, cmds): (String, String, [(&str, &str); 2]) = if kind == "week" {
-        (format!("## {}", p.week.sections.backlog), format!("### {}", p.week.sections.routines), [("/bow", "plan the week"), ("/eow", "close the week")])
-    } else {
-        (format!("## {}", p.daily.sections.tasks), format!("### {}", p.daily.sections.routines), [("/bod", "start the day"), ("/eod", "close the day")])
-    };
+    let (area, routines_h) = if kind == "week" { (format!("## {}", p.week.sections.backlog), format!("### {}", p.week.sections.routines)) } else { (format!("## {}", p.daily.sections.tasks), format!("### {}", p.daily.sections.routines)) };
+    // the to-dos come from the routine registry in the profile (those with a `todo` and a daily or weekly period)
+    let cmds = p.routine_todos(kind);
+    if cmds.is_empty() {
+        return None;
+    }
     let lines: Vec<&str> = note.lines().collect();
     let area_i = lines.iter().position(|l| l.trim_end() == area.as_str())?;
     let area_end = (area_i + 1..lines.len()).find(|&i| lines[i].starts_with("## ")).unwrap_or(lines.len());
     let has = |cmd: &str| lines[area_i..area_end].iter().any(|l| parse(l).is_some_and(|(_, r)| r.trim_start().starts_with(cmd)));
-    let missing: Vec<String> = cmds.iter().filter(|(c, _)| !has(c)).map(|(c, w)| format!("- [ ] {c} — {w}")).collect();
+    let missing: Vec<String> = cmds.iter().filter(|(c, _)| !has(c.as_str())).map(|(c, w)| format!("- [ ] {c} — {w}")).collect();
     if missing.is_empty() {
         return None;
     }

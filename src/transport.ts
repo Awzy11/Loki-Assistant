@@ -1073,3 +1073,7 @@ export const setNewsletterSender = async (address: string, name: string, bucket:
   const res = await authed("/api/v1/mail/newsletters/senders", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ address, name, bucket }) });
   if (!res.ok) throw new Error((await res.text()) || `HTTP ${res.status}`);
 };
+
+/** One entry of the routine registry in the profile (what a tab's buttons run). */
+export type RoutineDef = { id: string; label: string; hint: string; period: string; tabs: string[]; run: "" | "chat" | "workflow"; input: "" | "url"; ask: string; todo: string };
+export const getRoutines = async (): Promise<RoutineDef[]> => (await (await authed("/api/v1/routines")).json()).routines;
