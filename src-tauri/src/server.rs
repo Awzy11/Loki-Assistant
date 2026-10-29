@@ -315,6 +315,7 @@ pub fn router(core: Arc<Core>, static_dir: Option<PathBuf>) -> Router {
         .route("/api/v1/mail/plan", get(v1_mail_plan))
         .route("/api/v1/improve/run", post(v1_improve_run))
         .route("/api/v1/news/geo", get(v1_news_geo))
+        .route("/api/v1/news/render", post(v1_news_render))
         .route("/api/v1/leads/{*rest}", axum::routing::any(v1_leads_proxy))
         .route("/api/v1/tasks/mark", post(v1_tasks_mark))
         .route("/api/v1/backlog/item", get(v1_backlog_item).post(v1_backlog_edit))
@@ -912,6 +913,21 @@ async fn v1_news_geo(Query(params): Query<HashMap<String, String>>) -> Result<ax
     let name = params.get("date").map(String::as_str).unwrap_or("index");
     let text = crate::needs_you::news_geo(name).await.ok_or(StatusCode::NOT_FOUND)?;
     Ok(([(axum::http::header::CONTENT_TYPE, "application/json")], text).into_response())
+}
+
+/// `POST /api/v1/news/render` — turn today's digest note into the `news.lan` page. The script lives on this host
+/// (loki-host), so the n8n news workflow calls this instead of needing shell access of its own.
+async fn v1_news_render() -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    let run = tokio::process::Command::new("python3").arg("/home/user/bin/news-to-html.py").kill_on_drop(true).output();
+    let out = tokio::time::timeout(std::time::Duration::from_secs(120), run)
+        .await
+        .map_err(|_| (StatusCode::GATEWAY_TIMEOUT, "news-to-html.py took over 2 minutes".to_string()))?
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    let tail = |b: &[u8]| String::from_utf8_lossy(b).lines().rev().take(6).collect::<Vec<_>>().into_iter().rev().collect::<Vec<_>>().join("\n");
+    if !out.status.success() {
+        return Err((StatusCode::BAD_GATEWAY, tail(&out.stderr)));
+    }
+    Ok(Json(serde_json::json!({ "ok": true, "log": tail(&out.stdout) })))
 }
 
 /// `GET /api/v1/mail/inbox` — every inbox message with its sorting, for the dashboard (the signed-in user's own mail).
