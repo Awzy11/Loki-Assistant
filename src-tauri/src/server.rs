@@ -1020,7 +1020,7 @@ struct AiFabricRequest {
     json: bool,
 }
 
-/// `POST /api/v1/ai/fabric` — one Fabric call for the n8n workflows (vendor and model per request, else Fabric's defaults). Fabric streams its answer and, after a
+/// `POST /api/v1/ai/fabric` — one Fabric call for the n8n workflows (local-model on the local model by default; Gemini only when asked for). Fabric streams its answer and, after a
 /// Gemini error (a usage limit, say), leaves the stream open forever; n8n's HTTP node then just reports "stream aborted". This reads
 /// the stream itself, stops at the first `complete` or `error` event, and says plainly whether the failure was a usage limit.
 async fn v1_ai_fabric(Json(req): Json<AiFabricRequest>) -> Json<serde_json::Value> {
@@ -1035,7 +1035,8 @@ async fn v1_ai_fabric(Json(req): Json<AiFabricRequest>) -> Json<serde_json::Valu
         Err(e) => return fail(e.to_string(), false),
     };
     let pattern_name = req.pattern.clone().unwrap_or_else(|| "raw_query".into());
-    if req.private || req.vendor.as_deref() == Some("Ollama") {
+    // Local (local-model) is the standard; Gemini is used only when a caller asks for it by name.
+    if req.private || req.vendor.as_deref() != Some("Gemini") {
         // Fabric stays the pattern library, but the model call is ours: Fabric cannot switch thinking off or cap the output, and it keeps
         // its upstream call running after a caller gives up, which is what left local-model busy for half an hour.
         let model = req.model.clone().filter(|m| m.starts_with("local-model") || m.starts_with("gemma")).unwrap_or_else(|| "local-model-1.5:35b-a3b".into());
