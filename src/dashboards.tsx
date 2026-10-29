@@ -3,9 +3,10 @@ import { BarList, Kpis, Pills, type Opt } from "./dash";
 import { navigate } from "./router";
 import RoutineBar, { RunContext } from "./routines";
 import BacklogItem from "./BacklogItem";
+import NewWorkflow from "./NewWorkflow";
 import TaskCheck from "./TaskCheck";
 import { RefreshContext } from "./refresh";
-import { ensureRoutines, financeSyncNow, type Briefing } from "./transport";
+import { ensureRoutines, financeSyncNow, runWorkflow, type Briefing } from "./transport";
 
 // ---------- shared bits ----------
 const TYPE_COLOR: [string, string][] = [["school", "#3987e5"], ["research", "#3987e5"], ["admin", "#8c98a2"], ["home", "#d55181"], ["family", "#d55181"], ["project", "#199e70"], ["fitness", "#2f9e4a"], ["physical", "#2f9e4a"], ["personal", "#c98500"]];
@@ -402,6 +403,25 @@ const dayLabel = (iso: string) => when(`${iso.slice(0, 10)}T12:00:00`).toLocaleD
 // ---------- Workflows ----------
 type WF = { id: string; name: string; active: boolean; link: string; schedule?: string | null; last_status?: string | null; last_ago?: string | null; next?: string | null; runs: number };
 type WData = { workflows: WF[]; by_day: { back: number; ok: number; failed: number }[]; recent: { workflow: string; status: string; ago: string }[]; failing: number };
+const RUNNABLE: [string, string][] = [["News Digest", "news-digest"], ["Leads Scan", "leads-scan"], ["Market Watch", "market-watch"]];
+function RunButton({ name }: { name: string }) {
+  const slug = RUNNABLE.find(([n]) => name.startsWith(n))?.[1];
+  const [state, setState] = useState<"idle" | "busy" | "started" | string>("idle");
+  if (!slug) return null;
+  const go = async (force: boolean) => {
+    if (force && !window.confirm("Run again even though today's note exists? It will be overwritten.")) return;
+    setState("busy");
+    try { await runWorkflow(slug, force); setState("started"); } catch (e) { setState(String((e as Error).message || e)); }
+  };
+  return (
+    <p className="mx-meta">
+      <button type="button" className="loki-chipbtn" disabled={state === "busy"} onClick={() => go(false)}>{state === "busy" ? "Starting…" : "Run now"}</button>{" "}
+      <button type="button" className="loki-chipbtn" disabled={state === "busy"} onClick={() => go(true)} title="Run even if today's note already exists">Re-run</button>
+      {state === "started" && <em className="db-dim"> Started. It takes a few minutes; check the note when it finishes.</em>}
+      {state !== "idle" && state !== "busy" && state !== "started" && <em className="db-dim"> {state}</em>}
+    </p>
+  );
+}
 const wfState = (w: WF) => (!w.last_status ? "warn" : w.last_status === "success" ? "ok" : "fail");
 
 function Workflows({ b, onAsk }: { b: Briefing; onAsk: (p: string) => void }) {
@@ -437,6 +457,7 @@ function Workflows({ b, onAsk }: { b: Briefing; onAsk: (p: string) => void }) {
           <div className="db-items">{d.recent.length === 0 && <p className="mx-meta">No runs recorded.</p>}{d.recent.map((r, i) => <div key={i} className="db-item"><span className={`loki-dot loki-dot-${r.status === "success" ? "ok" : "fail"}`} aria-hidden="true" /><span>{r.workflow}</span><em className="db-dim">{r.status} · {r.ago}</em></div>)}</div>
         </section>
       </div>
+      <div style={{ marginTop: 14 }}><NewWorkflow /></div>
       <h3 className="db-month" style={{ marginTop: 14 }}>Active workflows</h3>
       <div className="db-cards">
         {active.map((w) => (
@@ -444,6 +465,7 @@ function Workflows({ b, onAsk }: { b: Briefing; onAsk: (p: string) => void }) {
             <h4><span className={`loki-dot loki-dot-${wfState(w)}`} aria-hidden="true" /> <a {...href(w.link)}>{w.name}</a></h4>
             <div className="mx-tags">{w.schedule && <span className="mx-chip">{w.schedule}</span>}<span className="mx-chip">{wfState(w) === "ok" ? "Last run OK" : wfState(w) === "fail" ? `Last run ${w.last_status}` : "No runs yet"}</span></div>
             <p className="mx-meta">{w.last_ago ? `Last run ${w.last_ago}` : "Never run in the records n8n returned"}{w.next ? ` · next ${w.next}` : ""}{w.runs > 1 ? ` · ${w.runs} recent runs` : ""}</p>
+            <RunButton name={w.name} />
           </article>
         ))}
       </div>
