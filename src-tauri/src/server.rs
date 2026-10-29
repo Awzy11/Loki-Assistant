@@ -329,6 +329,9 @@ pub fn router(core: Arc<Core>, static_dir: Option<PathBuf>) -> Router {
         .route("/api/v1/extract", post(v1_extract))
         .route("/api/v1/extract/apply", post(v1_extract_apply))
         .route("/api/v1/mail/inbox", get(v1_mail_inbox))
+        .route("/api/v1/mail/newsletters", get(v1_newsletters))
+        .route("/api/v1/mail/newsletters/digested", post(v1_newsletters_digested))
+        .route("/api/v1/mail/newsletters/senders", get(v1_newsletter_senders).post(v1_newsletter_sender_set))
         .route("/api/v1/mail/inbox/status", get(v1_mail_inbox_status))
         .route("/api/v1/mail/inbox/scan", post(v1_mail_inbox_scan))
         .route("/api/v1/mail/inbox/act", post(v1_mail_inbox_act))
@@ -1022,6 +1025,44 @@ async fn v1_ai_fabric(Json(req): Json<AiFabricRequest>) -> Json<serde_json::Valu
         }
     }
     Json(serde_json::json!({ "ok": !text.trim().is_empty(), "text": text, "limit": false, "error": if text.trim().is_empty() { "stream ended with no content" } else { "" } }))
+}
+
+/// `GET /api/v1/mail/newsletters?bucket=news|market&limit=` — recent messages from the senders tagged for that bucket, for the
+/// morning workflows. The text is for a local model only; the n8n workflows summarize it on local-model and nowhere else.
+async fn v1_newsletters(Query(params): Query<HashMap<String, String>>) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    let bucket = params.get("bucket").map(String::as_str).unwrap_or("news");
+    let limit = params.get("limit").and_then(|l| l.parse().ok()).unwrap_or(12);
+    crate::newsletters::pending(bucket, limit).await.map(Json).map_err(|e| (StatusCode::BAD_REQUEST, e))
+}
+
+#[derive(Deserialize)]
+struct DigestedRequest {
+    ids: Vec<String>,
+}
+
+/// `POST /api/v1/mail/newsletters/digested` — the workflow reports which messages made it into a digest.
+async fn v1_newsletters_digested(Json(req): Json<DigestedRequest>) -> StatusCode {
+    crate::newsletters::mark_digested(&req.ids);
+    StatusCode::NO_CONTENT
+}
+
+/// `GET /api/v1/mail/newsletters/senders` — who writes to the inbox (names and counts only) and which bucket each is tagged for.
+async fn v1_newsletter_senders() -> Json<serde_json::Value> {
+    Json(crate::newsletters::senders_json())
+}
+
+#[derive(Deserialize)]
+struct SenderSetRequest {
+    address: String,
+    #[serde(default)]
+    name: String,
+    #[serde(default)]
+    bucket: String,
+}
+
+/// `POST /api/v1/mail/newsletters/senders` — tag a sender `news`, `market` or `ignore` (empty bucket clears it).
+async fn v1_newsletter_sender_set(Json(req): Json<SenderSetRequest>) -> Result<StatusCode, (StatusCode, String)> {
+    crate::newsletters::set_bucket(&req.address, &req.name, &req.bucket).map(|_| StatusCode::NO_CONTENT).map_err(|e| (StatusCode::BAD_REQUEST, e))
 }
 
 /// `GET /api/v1/mail/inbox` — every inbox message with its sorting, for the dashboard (the signed-in user's own mail).

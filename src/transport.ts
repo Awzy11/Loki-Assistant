@@ -1066,3 +1066,10 @@ export const runWorkflow = async (slug: string, force = false): Promise<void> =>
   const res = await authed("/api/v1/workflows/run", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ slug, force }) });
   if (!res.ok) throw new Error((await res.text()) || `HTTP ${res.status}`);
 };
+
+export type NewsletterSender = { address: string; name: string; count: number; last_ms: number; bucket: "" | "news" | "market" | "ignore" };
+export const newsletterSenders = async (): Promise<NewsletterSender[]> => (await (await authed("/api/v1/mail/newsletters/senders")).json()).senders;
+export const setNewsletterSender = async (address: string, name: string, bucket: string): Promise<void> => {
+  const res = await authed("/api/v1/mail/newsletters/senders", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ address, name, bucket }) });
+  if (!res.ok) throw new Error((await res.text()) || `HTTP ${res.status}`);
+};

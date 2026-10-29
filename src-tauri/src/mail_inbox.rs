@@ -112,6 +112,11 @@ pub fn page_json() -> Value {
                      "categories": CATEGORIES, "urgencies": URGENCIES, "classes": CLASSES }))
 }
 
+/// (From header, received ms) of every sorted message: lets the newsletter settings list who writes most. Names and times only.
+pub fn sender_samples() -> Vec<(String, i64)> {
+    with(|s| s.items.iter().map(|i| (i.from.clone(), i.at_ms)).collect())
+}
+
 /// Counts only (safe to read in a Claude session).
 pub fn status_json() -> Value {
     with(|s| {

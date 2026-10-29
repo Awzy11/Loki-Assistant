@@ -30,6 +30,7 @@ pub mod mail_review;
 pub mod mcp_hub;
 pub mod backlog_edit;
 pub mod note_tasks;
+pub mod newsletters;
 pub mod notes_ai;
 pub mod mcp_manage;
 pub mod needs_you;

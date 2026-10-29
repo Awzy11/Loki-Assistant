@@ -1,6 +1,7 @@
 import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
 import { BarList, Kpis, Pills, type Opt } from "./dash";
 import ExtractPanel from "./ExtractPanel";
+import NewsletterSources from "./NewsletterSources";
 import { navigate } from "./router";
 import { mailInbox, mailInboxAct, mailInboxDraft, mailInboxMessage, mailInboxScan, type InboxItem, type InboxMessage, type InboxPage } from "./transport";
 
@@ -65,6 +66,7 @@ export default function MailDashboard() {
   const [error, setError] = useState("");
   const [filters, setFilters] = useState<Filters>(EMPTY);
   const [view, setView] = useState<"columns" | "list">("columns");
+  const [showNl, setShowNl] = useState(false);
   const [scope, setScope] = useState<"inbox" | "archived" | "all">("inbox");
   const [sel, setSel] = useState<Set<string>>(new Set());
   const [busy, setBusy] = useState<string | null>(null);
@@ -231,9 +233,11 @@ export default function MailDashboard() {
         <div className="mx-head-actions">
           <button type="button" className="loki-chipbtn" disabled={running} onClick={() => void scan(false)}>{running ? "Reading…" : "Rescan inbox"}</button>
           <button type="button" className="loki-chipbtn" disabled={running} onClick={() => void scan(true)} title="Eisenhower quadrant, then GAIN for Q1 and Q2">Run two-matrix triage</button>
+          <button type="button" className="loki-chipbtn" aria-pressed={showNl} onClick={() => setShowNl((v) => !v)}>Newsletter sources</button>
           <button type="button" className="loki-chipbtn" onClick={() => navigate("/mail/review")}>Inbox review →</button>
         </div>
       </div>
+      {showNl && <NewsletterSources />}
       <p className="loki-home-note">
         {running ? `${page.phase} · ${page.done}/${page.total}` : page.updated ? `Sorted ${new Date(page.updated * 1000).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })} by the local model. Read and unread are both included.` : "Not scanned yet: press Rescan inbox."}
         {" "}Nothing here leaves your servers.
