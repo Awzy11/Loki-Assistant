@@ -5,7 +5,7 @@ use crate::needs_you::clean_md;
 
 /// Notes Loki may tick tasks in: today's and past daily notes, and sprint notes.
 pub fn allowed_path(p: &str) -> bool {
-    (p.starts_with("10 - Daily/") || p.starts_with("20 - Weeks/")) && p.ends_with(".md") && !p.contains("..") && p.matches('/').count() == 1
+    crate::profile::get().is_task_note(p)
 }
 
 /// Comparable form of a task's text: markdown cleaned, lowercase, and no whitespace at all (cards show "School : 2303" for

@@ -10,7 +10,10 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::HashMap;
 
-pub const EVENTS_PATH: &str = "60 - MOCs/Upcoming Events.md";
+/// The dated-events file (from the profile).
+pub fn events_path() -> String {
+    crate::profile::get().events_path()
+}
 pub const TOPICS: [&str; 5] = ["Technology", "Self", "Philosophy", "Work", "Other"];
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]

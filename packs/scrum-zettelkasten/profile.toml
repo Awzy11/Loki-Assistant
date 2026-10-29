@@ -20,6 +20,10 @@ templates = "90 - Templates"
 archive   = "99 - Archive"
 # Where your AI routines and findings live (BOD/EOD/BOW/EOW instructions, run notes). Loki edits here only with your confirmation.
 agent     = "AI Infrastructure"
+# Optional: where specific things go. Leave these out to get "<mocs>/Upcoming Events.md", "<daily>/News" and "<backlog>/Leads".
+events    = "60 - MOCs/Upcoming Events.md"
+news      = "10 - Daily/News"
+leads     = "30 - Backlog/Tech/Scout Leads"
 
 [backlog]
 # Backlog items live in one subfolder per area: <backlog>/<area>/<Title>.md. Leave the list empty for a flat backlog.

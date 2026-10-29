@@ -27,6 +27,12 @@ pub struct Vault {
     pub archive: String,
     /// Where AI routines and findings live; edits there always need confirmation.
     pub agent: String,
+    /// Your dated-events file (vault-relative, ends in .md). Default: `<mocs>/Upcoming Events.md`.
+    pub events: Option<String>,
+    /// Where the morning news digests are written. Default: `<daily>/News`.
+    pub news: Option<String>,
+    /// Where the lead scans are written. Default: `<backlog>/Leads`.
+    pub leads: Option<String>,
 }
 
 impl Default for Vault {
@@ -48,6 +54,9 @@ impl Default for Vault {
             templates: s("Templates"),
             archive: s("Archive"),
             agent: s("Loki"),
+            events: None,
+            news: None,
+            leads: None,
         }
     }
 }
@@ -66,10 +75,23 @@ pub struct Profile {
     pub backlog: Backlog,
 }
 
-/// A folder name that is safe to join onto the vault root.
+/// A folder name that is safe to join onto the vault root and to put inside a shell script: no quotes, `$`, backticks, `;`, `|`,
+/// redirections, wildcards, backslashes, colons or control characters.
 fn valid_folder(f: &str) -> bool {
     let f = f.trim();
-    !f.is_empty() && f == f.trim_matches('/') && !f.starts_with('.') && !f.starts_with('~') && !f.contains("..") && !f.contains('\\') && !f.contains("//") && !f.contains(':') && f.len() <= 120
+    !f.is_empty()
+        && f == f.trim_matches('/')
+        && !f.starts_with('.')
+        && !f.starts_with('~')
+        && !f.contains("..")
+        && !f.contains("//")
+        && f.len() <= 120
+        && !f.chars().any(|c| c.is_control() || "\"'`$\\;|<>*?:&".contains(c))
+}
+
+/// A vault-relative path made of safe segments (`A/B/C`), optionally required to end in `.md`.
+fn valid_rel_path(p: &str, file: bool) -> bool {
+    !p.is_empty() && p.split('/').all(valid_folder) && (!file || (p.ends_with(".md") && p.len() > 3))
 }
 
 impl Profile {
@@ -91,6 +113,18 @@ impl Profile {
         for (i, (a, fa)) in folders.iter().enumerate() {
             if let Some((b, _)) = folders.iter().skip(i + 1).find(|(_, fb)| fb.to_lowercase() == fa.to_lowercase()) {
                 return Err(format!("profile.toml: vault.{a} and vault.{b} point at the same folder ({fa})"));
+            }
+        }
+        if let Some(e) = &v.events {
+            if !valid_rel_path(e, true) {
+                return Err(format!("profile.toml: vault.events = {e:?} must be a vault-relative path ending in .md"));
+            }
+        }
+        for (name, f) in [("news", &v.news), ("leads", &v.leads)] {
+            if let Some(f) = f {
+                if !valid_rel_path(f, false) {
+                    return Err(format!("profile.toml: vault.{name} = {f:?} must be a vault-relative folder"));
+                }
             }
         }
         for a in &self.backlog.areas {
@@ -125,6 +159,53 @@ impl Profile {
     /// Folders Loki never writes into on its own: finished work, templates, the AI instructions, today's notes and Obsidian's own files.
     pub fn protected_prefixes(&self) -> Vec<String> {
         vec![Self::prefix(&self.vault.archive), Self::prefix(&self.vault.templates), Self::prefix(&self.vault.agent), Self::prefix(&self.vault.daily), ".obsidian/".to_string()]
+    }
+
+    // ---- derived places ----
+
+    pub fn events_path(&self) -> String {
+        self.vault.events.clone().unwrap_or_else(|| format!("{}/Upcoming Events.md", self.vault.mocs))
+    }
+
+    pub fn news_dir(&self) -> String {
+        self.vault.news.clone().unwrap_or_else(|| format!("{}/News", self.vault.daily))
+    }
+
+    pub fn leads_dir(&self) -> String {
+        self.vault.leads.clone().unwrap_or_else(|| format!("{}/Leads", self.vault.backlog))
+    }
+
+    pub fn daily_path(&self, date: &str) -> String {
+        format!("{}/{date}.md", self.vault.daily)
+    }
+
+    pub fn week_path(&self, week: &str) -> String {
+        format!("{}/{week}.md", self.vault.weeks)
+    }
+
+    /// Where a finished week's daily notes are filed: `<archive>/Weekly/<week>/<date>.md`.
+    pub fn archived_daily_path(&self, week: &str, date: &str) -> String {
+        format!("{}/Weekly/{week}/{date}.md", self.vault.archive)
+    }
+
+    /// `(label, folder)` for each place backlog items live: one per area, or the backlog folder itself when it is flat.
+    pub fn backlog_dirs(&self) -> Vec<(String, String)> {
+        if self.backlog.areas.is_empty() {
+            vec![(self.vault.backlog.clone(), self.vault.backlog.clone())]
+        } else {
+            self.backlog.areas.iter().map(|a| (a.clone(), format!("{}/{a}", self.vault.backlog))).collect()
+        }
+    }
+
+    /// Folders whose notes Loki may link to from a card (`<folder>/` prefixes).
+    pub fn linkable_prefixes(&self) -> Vec<String> {
+        let v = &self.vault;
+        [&v.backlog, &v.projects, &v.notes, &v.mocs, &v.reference].iter().map(|f| Self::prefix(f)).collect()
+    }
+
+    /// True for a note Loki may tick tasks in: directly inside the daily or weekly folder.
+    pub fn is_task_note(&self, p: &str) -> bool {
+        (Self::inside(p, &self.vault.daily) || Self::inside(p, &self.vault.weeks)) && p.ends_with(".md") && !p.contains("..") && p.matches('/').count() == 1
     }
 
     /// `<backlog>/<area>/<file>.md` (or `<backlog>/<file>.md` for a flat backlog) and nothing else.
@@ -235,6 +316,43 @@ mod tests {
         assert_eq!(Profile::starter().archive_target("30 - Backlog/Tech/Thing.md").as_deref(), Some("99 - Archive/Tech/Thing.md"));
         assert_eq!(Profile::default().archive_target("Backlog/Thing.md").as_deref(), Some("Archive/Thing.md"));
         assert_eq!(Profile::starter().archive_target("50 - Notes/x.md"), None);
+    }
+
+    #[test]
+    fn derived_places_follow_the_profile() {
+        let s = Profile::starter();
+        assert_eq!(s.events_path(), "60 - MOCs/Upcoming Events.md");
+        assert_eq!(s.news_dir(), "10 - Daily/News");
+        assert_eq!(s.leads_dir(), "30 - Backlog/Tech/Scout Leads");
+        assert_eq!(s.daily_path("2026-10-29"), "10 - Daily/2026-10-29.md");
+        assert_eq!(s.archived_daily_path("2026-W43", "2026-10-22"), "99 - Archive/Weekly/2026-W43/2026-10-22.md");
+        assert_eq!(s.backlog_dirs()[0], ("Tech".to_string(), "30 - Backlog/Tech".to_string()));
+        assert!(s.linkable_prefixes().contains(&"60 - MOCs/".to_string()));
+        let d = Profile::default();
+        assert_eq!(d.events_path(), "MOCs/Upcoming Events.md");
+        assert_eq!(d.news_dir(), "Daily/News");
+        assert_eq!(d.backlog_dirs(), vec![("Backlog".to_string(), "Backlog".to_string())]);
+        let moved = Profile::from_toml("[vault]\nmocs = \"Maps\"\n").unwrap();
+        assert_eq!(moved.events_path(), "Maps/Upcoming Events.md");
+    }
+
+    #[test]
+    fn task_notes_are_daily_and_weekly_files_only() {
+        let s = Profile::starter();
+        assert!(s.is_task_note("10 - Daily/2026-10-29.md") && s.is_task_note("20 - Weeks/2026-W44.md"));
+        for bad in ["10 - Daily/sub/x.md", "10 - Daily/x.txt", "10 - Daily/../AGENTS.md", "30 - Backlog/Home/x.md", "AI Infrastructure/bod.md"] {
+            assert!(!s.is_task_note(bad), "{bad}");
+        }
+    }
+
+    #[test]
+    fn unsafe_folder_names_are_refused() {
+        for bad in ["a\"b", "a$b", "a`b", "a;b", "a|b", "a'b", "a\\b", "a*b", "a:b"] {
+            assert!(Profile::from_toml(&format!("[vault]\ninbox = {bad:?}\n")).is_err(), "should refuse {bad}");
+        }
+        assert!(Profile::from_toml("[vault]\nevents = \"Maps/Events\"\n").is_err());
+        assert!(Profile::from_toml("[vault]\nnews = \"../x\"\n").is_err());
+        assert!(Profile::from_toml("[vault]\nnews = \"Daily/My News\"\nleads = \"Backlog/Tech/Leads\"\nevents = \"Maps/Events.md\"\n").is_ok());
     }
 
     #[test]

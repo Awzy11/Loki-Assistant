@@ -1720,7 +1720,7 @@ impl Core {
         let mut results = Vec::new();
         let dated: Vec<&ex::Proposal> = props.iter().filter(|p| ex::is_dated(p)).collect();
         if !dated.is_empty() {
-            let old = self.obsidian.read_file(ex::EVENTS_PATH).await.map_err(|e| e.to_string())?;
+            let old = self.obsidian.read_file(&ex::events_path()).await.map_err(|e| e.to_string())?;
             let mut text = old.clone();
             for p in dated {
                 let marker = if p.kind == "todo" { format!("**Due: {}**", p.title) } else { format!("**{}**", p.title) };
@@ -1736,7 +1736,7 @@ impl Core {
                 if !ex::preserves(&old, &text) {
                     return Err("stopped: the edit would have changed existing lines in Upcoming Events. Nothing was written.".into());
                 }
-                self.obsidian.put_content(ex::EVENTS_PATH, &text).await.map_err(|e| e.to_string())?;
+                self.obsidian.put_content(&ex::events_path(), &text).await.map_err(|e| e.to_string())?;
             }
         }
         for p in props.iter().filter(|p| !ex::is_dated(p)) {

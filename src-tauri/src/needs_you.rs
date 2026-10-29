@@ -761,7 +761,7 @@ pub fn rhythm_briefing(days: &[DayProps]) -> Option<Briefing> {
     if known > 0 {
         bits.push(format!("{} of {known} starts Partial", count(&|d| &d.starting, "Partial")));
     }
-    let mut b = briefing("rhythm", "Rhythm", &bits.join(" · "), &format!("{} days", days.len()), None, "10 - Daily (properties)", rows);
+    let mut b = briefing("rhythm", "Rhythm", &bits.join(" · "), &format!("{} days", days.len()), None, &format!("{} (properties)", crate::profile::get().vault.daily), rows);
     b.series = series;
     b.data = Some(json!({ "days": days.iter().map(|d| json!({ "date": d.date, "sleep": d.sleep, "weight": d.weight, "waist": d.waist, "starting": d.starting, "depletion": d.depletion, "masking": d.masking, "mits": d.mits })).collect::<Vec<_>>() }));
     Some(b)
@@ -772,10 +772,10 @@ async fn recent_days(obs: &ObsidianClient, today: &str, n: i64) -> Vec<DayProps>
     let mut out = Vec::new();
     for back in (0..n).rev() {
         let date = add_days(today, -back);
-        let mut note = obs.read_file(&format!("10 - Daily/{date}.md")).await.ok();
+        let mut note = obs.read_file(&crate::profile::get().daily_path(&date)).await.ok();
         if note.is_none() {
             if let Some(week) = crate::conversation_log::date_format_for(&date, "%G-W%V") {
-                note = obs.read_file(&format!("99 - Archive/Weekly/{week}/{date}.md")).await.ok();
+                note = obs.read_file(&crate::profile::get().archived_daily_path(&week, &date)).await.ok();
             }
         }
         if let Some(text) = note {
@@ -942,11 +942,20 @@ pub fn network_briefing(ops: &HashMap<String, String>, devices: &[(String, Strin
     Some(b)
 }
 
-const SAVED_SCRIPT: &str = r#"cd "${LOKI_VAULT_DIR:-/opt/obsidian/config/Obsidian Vault}" || exit 0
-find "70 - Sources" -name '*.md' ! -name 'AGENTS.md' -mtime -14 -printf 'src|%T@|%p\n' | sort -t'|' -k2 -rn | head -6
-echo inbox_old=$(find "00 - Inbox" -maxdepth 1 -name '*.md' ! -name '_README.md' -mtime +2 | wc -l)
-echo inbox_all=$(find "00 - Inbox" -maxdepth 1 -name '*.md' ! -name '_README.md' | wc -l)
-"#;
+/// The shell script that scans the vault on its host. Folder names come from the profile, which only allows characters that are
+/// safe inside double quotes (no quotes, `$`, backticks, backslashes).
+fn saved_script() -> String {
+    let v = &crate::profile::get().vault;
+    format!(
+        r#"cd "${{LOKI_VAULT_DIR:-/opt/obsidian/config/Obsidian Vault}}" || exit 0
+find "{sources}" -name '*.md' ! -name 'AGENTS.md' -mtime -14 -printf 'src|%T@|%p\n' | sort -t'|' -k2 -rn | head -6
+echo inbox_old=$(find "{inbox}" -maxdepth 1 -name '*.md' ! -name '_README.md' -mtime +2 | wc -l)
+echo inbox_all=$(find "{inbox}" -maxdepth 1 -name '*.md' ! -name '_README.md' | wc -l)
+"#,
+        sources = v.sources,
+        inbox = v.inbox
+    )
+}
 
 pub fn saved_briefing(text: &str) -> Option<Briefing> {
     let mut rows = Vec::new();
@@ -957,7 +966,7 @@ pub fn saved_briefing(text: &str) -> Option<Briefing> {
         }
         let path = p[2];
         let name = path.rsplit('/').next().unwrap_or(path).trim_end_matches(".md");
-        let folder = path.trim_start_matches("70 - Sources/").rsplit_once('/').map(|(f, _)| f).unwrap_or("");
+        let folder = path.trim_start_matches(crate::profile::Profile::prefix(&crate::profile::get().vault.sources).as_str()).rsplit_once('/').map(|(f, _)| f).unwrap_or("");
         let when = p[1].split('.').next().and_then(|s| s.parse::<i64>().ok()).map(|t| crate::conversation_log::date_format_at(t, "%b %-d")).unwrap_or_default();
         rows.push(row_l(name, &format!("{folder} · {when}"), Some(note_url(path))));
     }
@@ -1464,18 +1473,18 @@ pub fn day_briefing(date: &str, label: &str, note: Option<&str>, events: &str, p
 
 /// Reads the day's note (daily folder, then the weekly archive) and builds its page.
 pub async fn build_day(obs: &ObsidianClient, date: &str) -> Briefing {
-    let mut path = format!("10 - Daily/{date}.md");
+    let mut path = crate::profile::get().daily_path(date);
     let mut note = obs.read_file(&path).await.ok();
     if note.is_none() {
         if let Some(week) = crate::conversation_log::date_format_for(date, "%G-W%V") {
-            let alt = format!("99 - Archive/Weekly/{week}/{date}.md");
+            let alt = crate::profile::get().archived_daily_path(&week, date);
             if let Ok(t) = obs.read_file(&alt).await {
                 path = alt;
                 note = Some(t);
             }
         }
     }
-    let events = obs.read_file("60 - MOCs/Upcoming Events.md").await.unwrap_or_default();
+    let events = obs.read_file(&crate::profile::get().events_path()).await.unwrap_or_default();
     let label = crate::conversation_log::date_format_for(date, "%A, %B %-d").unwrap_or_else(|| date.to_string());
     let mut b = day_briefing(date, &label, note.as_deref(), &events, &path);
     // the Day tab gets the same dashboard as Today; only the current day has a "now" marker
@@ -1584,7 +1593,7 @@ pub fn pick_note(results: &[(String, f64)], text: &str) -> Option<String> {
     results
         .iter()
         .map(|(p, _)| p)
-        .filter(|p| ["30 - Backlog/", "40 - Projects/", "50 - Notes/", "60 - MOCs/", "80 - Reference/"].iter().any(|d| p.starts_with(d)) && p.ends_with(".md") && !p.ends_with("AGENTS.md"))
+        .filter(|p| crate::profile::get().linkable_prefixes().iter().any(|d| p.starts_with(d.as_str())) && p.ends_with(".md") && !p.ends_with("AGENTS.md"))
         .find(|p| !words(p.rsplit('/').next().unwrap_or(p)).is_disjoint(&want))
         .cloned()
 }
@@ -1653,14 +1662,15 @@ pub async fn backlog_data(obs: &ObsidianClient, week: &str) -> Value {
     let active: Vec<String> = active_items(week).iter().flat_map(|a| names(a)).collect();
     let queued: Vec<String> = names(&section(week, "### ⏳ Queue"));
     let mut files: Vec<(String, String)> = Vec::new();
-    for area in ["Tech", "Home", "School", "Self"] {
-        if let Ok(list) = obs.list_files(Some(&format!("30 - Backlog/{area}"))).await {
-            files.extend(list.into_iter().filter(|f| f.ends_with(".md")).map(|f| (area.to_string(), f)));
+    for (area, dir) in crate::profile::get().backlog_dirs() {
+        if let Ok(list) = obs.list_files(Some(&dir)).await {
+            files.extend(list.into_iter().filter(|f| f.ends_with(".md")).map(|f| (area.clone(), f)));
         }
     }
     let items: Vec<Value> = futures_util::stream::iter(files)
         .map(|(area, f)| async move {
-            let path = format!("30 - Backlog/{area}/{}", f.trim_start_matches('/'));
+            let dir = crate::profile::get().backlog_dirs().into_iter().find(|(a, _)| *a == area).map(|(_, d)| d).unwrap_or_default();
+            let path = format!("{dir}/{}", f.trim_start_matches('/'));
             let text = obs.read_file(&path).await.unwrap_or_default();
             let fm = frontmatter(&text);
             let get = |k: &str| fm.get(k).map(|v| clean_md(v)).filter(|v| !matches!(v.to_lowercase().as_str(), "null" | "~" | "none")).unwrap_or_default();
@@ -1699,17 +1709,18 @@ pub async fn build_briefings(obs: &ObsidianClient, now: &Clock, day: &str, week:
         link_rows_by_search(obs, &mut b.rows, &["Active", "Priority"]).await;
     }
     out.extend(week_card);
-    let events_text = obs.read_file("60 - MOCs/Upcoming Events.md").await.unwrap_or_default();
-    let mut count_card = countdowns_briefing(&events_text, &now.date, "60 - MOCs/Upcoming Events.md");
+    let events_file = crate::profile::get().events_path();
+    let events_text = obs.read_file(&events_file).await.unwrap_or_default();
+    let mut count_card = countdowns_briefing(&events_text, &now.date, &events_file);
     if let Some(b) = count_card.as_mut() {
         b.data = Some(countdowns_data(&events_text, &now.date));
         link_rows_by_search(obs, &mut b.rows, &["in ", "tomorrow"]).await;
     }
     out.extend(count_card);
     let mut counts = Vec::new();
-    for area in ["Tech", "Home", "School", "Self"] {
-        if let Ok(files) = obs.list_files(Some(&format!("30 - Backlog/{area}"))).await {
-            counts.push((area.to_string(), files.iter().filter(|f| f.ends_with(".md")).count()));
+    for (area, dir) in crate::profile::get().backlog_dirs() {
+        if let Ok(files) = obs.list_files(Some(&dir)).await {
+            counts.push((area, files.iter().filter(|f| f.ends_with(".md")).count()));
         }
     }
     let mut backlog_card = backlog_briefing(&counts, week, week_path);
@@ -1719,20 +1730,21 @@ pub async fn build_briefings(obs: &ObsidianClient, now: &Clock, day: &str, week:
     }
     out.extend(backlog_card);
     out.extend(rhythm_briefing(&recent_days(obs, &now.date, 14).await));
-    if let Some(path) = latest_dated(obs, "10 - Daily/News", "").await {
+    if let Some(path) = latest_dated(obs, &crate::profile::get().news_dir(), "").await {
         if let Ok(text) = obs.read_file(&path).await {
             let date = path.rsplit('/').next().unwrap_or("").trim_end_matches(".md").to_string();
             out.extend(news_briefing(&text, &date, &path));
             out.extend(signals_briefing(&text, &path));
         }
     }
-    if let Some(path) = latest_dated(obs, "30 - Backlog/Tech/Scout Leads", " Leads").await {
+    if let Some(path) = latest_dated(obs, &crate::profile::get().leads_dir(), " Leads").await {
         if let Ok(text) = obs.read_file(&path).await {
             out.extend(leads_briefing(&text, &path, leads_stats().await.as_ref()));
         }
     }
     let ttl = std::time::Duration::from_secs(300);
-    let (saved, ops, devices) = tokio::join!(remote_script("saved", "homeserver", SAVED_SCRIPT, ttl), remote_script("network", "homeserver", NETWORK_SCRIPT, ttl), tailscale_devices());
+    let saved_sh = saved_script();
+    let (saved, ops, devices) = tokio::join!(remote_script("saved", "homeserver", &saved_sh, ttl), remote_script("network", "homeserver", NETWORK_SCRIPT, ttl), tailscale_devices());
     out.extend(saved.and_then(|t| saved_briefing(&t)));
     // Ledger (finance.home): Loki's own copy, refreshed every 10 minutes (see finance_sync); parsed here and never logged or sent to a model.
     if let Some((snap, last_try, err)) = crate::finance_sync::current().await {
@@ -1856,9 +1868,10 @@ fn fmt_min(m: u32) -> String {
 /// Everything the dashboard shows, assembled from the vault and Loki's own queue.
 pub async fn build(obs: &ObsidianClient) -> Value {
     let now = clock();
-    let day_path = format!("10 - Daily/{}.md", now.date);
-    let week_path = format!("20 - Weeks/{}.md", now.iso_week);
-    let events_path = "60 - MOCs/Upcoming Events.md";
+    let day_path = crate::profile::get().daily_path(&now.date);
+    let week_path = crate::profile::get().week_path(&now.iso_week);
+    let events_path = crate::profile::get().events_path();
+    let events_path = events_path.as_str();
     let day = obs.read_file(&day_path).await.unwrap_or_default();
     let week = obs.read_file(&week_path).await.unwrap_or_default();
     let events = obs.read_file(events_path).await.unwrap_or_default();
@@ -1929,8 +1942,8 @@ pub async fn build(obs: &ObsidianClient) -> Value {
         let mut it = item("sprint", &title, format!("Active in this week's sprint ({})", now.iso_week), "Week note", &week_path, 50);
         it.link = first_link(&a).or(it.link);
         for link in wikilinks(&a) {
-            for folder in ["Home", "School", "Self", "Tech"] {
-                if let Ok(note) = obs.read_file(&format!("30 - Backlog/{folder}/{link}.md")).await {
+            for (_, dir) in crate::profile::get().backlog_dirs() {
+                if let Ok(note) = obs.read_file(&format!("{dir}/{link}.md")).await {
                     if let Some(n) = frontmatter(&note).get("next_action").filter(|v| !v.is_empty()) {
                         it.next_action = Some(n.clone());
                     }

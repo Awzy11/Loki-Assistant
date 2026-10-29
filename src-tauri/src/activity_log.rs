@@ -54,7 +54,7 @@ pub async fn record(obsidian: &ObsidianClient, tool: &str, path: &str, ok: bool,
         return;
     }
     let Some((date, time)) = now_local() else { return };
-    let daily = format!("10 - Daily/{date}.md");
+    let daily = crate::profile::get().daily_path(&date);
     let existing = match obsidian.read_file(&daily).await {
         Ok(s) => s,
         Err(e) => {
