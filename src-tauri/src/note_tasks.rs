@@ -43,8 +43,11 @@ pub fn mark(note: &str, text: &str, section: &str, done: Option<bool>, comment: 
     let lines: Vec<&str> = note.lines().collect();
     for (i, l) in lines.iter().enumerate() {
         if let Some(h) = l.strip_prefix("## ") {
-            // only the task areas: a daily note's Tasks and SAVERS, a sprint note's Sprint Backlog
-            in_tasks = ["Tasks", "SAVERS", "Sprint Backlog"].iter().any(|a| h.trim().starts_with(a));
+            // only the task areas: a daily note's tasks and habits, a sprint note's backlog (headings come from the profile)
+            in_tasks = {
+                let p = crate::profile::get();
+                [p.daily.sections.tasks.as_str(), p.daily.sections.savers.as_str(), p.week.sections.backlog.as_str()].iter().any(|a| h.trim().starts_with(*a))
+            };
             sec.clear();
         }
         if let Some(h) = l.strip_prefix("### ") {
@@ -98,13 +101,18 @@ pub fn mark(note: &str, text: &str, section: &str, done: Option<bool>, comment: 
 }
 
 /// The routine to-dos every day and every sprint should carry (`/bod` and `/eod`, `/bow` and `/eow`), added to the
-/// note if they're missing: under a `### Routines` heading at the top of `## Tasks` (daily) or at the top of
-/// `## Sprint Backlog`'s sections (sprint). Returns the new text, or `None` if nothing was missing. Every original
+/// note if they're missing: under a routines heading at the top of the tasks section (daily) or at the top of
+/// the sprint backlog's sections (sprint); the heading names come from the profile. Returns the new text, or `None` if nothing was missing. Every original
 /// line is kept in order.
 pub fn ensure_routines(note: &str, kind: &str) -> Option<String> {
-    let (area, cmds): (&str, [(&str, &str); 2]) = if kind == "week" { ("## Sprint Backlog", [("/bow", "plan the week"), ("/eow", "close the week")]) } else { ("## Tasks", [("/bod", "start the day"), ("/eod", "close the day")]) };
+    let p = crate::profile::get();
+    let (area, routines_h, cmds): (String, String, [(&str, &str); 2]) = if kind == "week" {
+        (format!("## {}", p.week.sections.backlog), format!("### {}", p.week.sections.routines), [("/bow", "plan the week"), ("/eow", "close the week")])
+    } else {
+        (format!("## {}", p.daily.sections.tasks), format!("### {}", p.daily.sections.routines), [("/bod", "start the day"), ("/eod", "close the day")])
+    };
     let lines: Vec<&str> = note.lines().collect();
-    let area_i = lines.iter().position(|l| l.trim_end() == area)?;
+    let area_i = lines.iter().position(|l| l.trim_end() == area.as_str())?;
     let area_end = (area_i + 1..lines.len()).find(|&i| lines[i].starts_with("## ")).unwrap_or(lines.len());
     let has = |cmd: &str| lines[area_i..area_end].iter().any(|l| parse(l).is_some_and(|(_, r)| r.trim_start().starts_with(cmd)));
     let missing: Vec<String> = cmds.iter().filter(|(c, _)| !has(c)).map(|(c, w)| format!("- [ ] {c} — {w}")).collect();
@@ -112,7 +120,7 @@ pub fn ensure_routines(note: &str, kind: &str) -> Option<String> {
         return None;
     }
     let mut out: Vec<String> = lines.iter().map(|s| s.to_string()).collect();
-    if let Some(h) = (area_i + 1..area_end).find(|&i| lines[i].trim() == "### Routines") {
+    if let Some(h) = (area_i + 1..area_end).find(|&i| lines[i].trim() == routines_h) {
         let e = (h + 1..area_end).find(|&i| lines[i].starts_with('#')).unwrap_or(area_end);
         let at = (h + 1..e).rev().find(|&i| !lines[i].trim().is_empty()).map_or(h + 1, |i| i + 1);
         for (k, m) in missing.iter().enumerate() {
@@ -120,7 +128,7 @@ pub fn ensure_routines(note: &str, kind: &str) -> Option<String> {
         }
     } else {
         let at = if kind == "week" { (area_i + 1..area_end).find(|&i| lines[i].starts_with("### ")).unwrap_or(area_end) } else { area_i + 1 + usize::from(lines.get(area_i + 1).is_some_and(|l| l.trim().is_empty())) };
-        let mut block = vec!["### Routines".to_string()];
+        let mut block = vec![routines_h.clone()];
         block.extend(missing);
         block.push(String::new());
         for (k, b) in block.into_iter().enumerate() {

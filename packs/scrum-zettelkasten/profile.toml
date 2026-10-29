@@ -29,6 +29,23 @@ leads     = "30 - Backlog/Tech/Scout Leads"
 # Backlog items live in one subfolder per area: <backlog>/<area>/<Title>.md. Leave the list empty for a flat backlog.
 areas = ["Tech", "Home", "School", "Self"]
 
+# The headings Loki reads in your daily and weekly notes (the text after "## " or "### ").
+[daily.sections]
+mits          = "Today's 3"
+focus_windows = "Focus Windows"
+tasks         = "Tasks"
+routines      = "Routines"
+savers        = "SAVERS"
+weather       = "Weather"
+
+[week.sections]
+goal     = "Sprint Goal"
+backlog  = "Sprint Backlog"
+routines = "Routines"
+queue    = "⏳ Queue"
+done     = "✅ Done"
+events   = "Events this week"
+
 # What the daily notes track in their frontmatter. Rhythm and the day cards are built from this list.
 # Options for a choice go from best to worst. The one property with role = "energy" tells Loki how much you have today:
 # values in `low` give a very short Needs-you list and quiet dashboards; values in `gentle` give a shorter list.

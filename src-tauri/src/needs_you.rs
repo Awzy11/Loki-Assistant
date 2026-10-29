@@ -88,6 +88,23 @@ pub fn frontmatter(text: &str) -> HashMap<String, String> {
     out
 }
 
+/// `## <title>` / `### <title>`: the heading lines the section parsers look for. The titles come from the profile.
+fn h2(title: &str) -> String {
+    format!("## {title}")
+}
+
+fn h3(title: &str) -> String {
+    format!("### {title}")
+}
+
+fn dsec() -> &'static crate::profile::DailySections {
+    &crate::profile::get().daily.sections
+}
+
+fn wsec() -> &'static crate::profile::WeekSections {
+    &crate::profile::get().week.sections
+}
+
 fn section<'a>(text: &'a str, heading: &str) -> &'a str {
     let Some(start) = text.find(heading) else { return "" };
     let rest = &text[start + heading.len()..];
@@ -106,7 +123,7 @@ pub struct Task {
 
 /// Unchecked top-level tasks under `## Tasks`, with their `### Section` and whether they're tagged MIT.
 pub fn open_tasks(text: &str) -> Vec<Task> {
-    let body = section(text, "\n## Tasks");
+    let body = section(text, &format!("\n## {}", dsec().tasks));
     let mut sec = String::new();
     let mut out = Vec::new();
     for line in body.lines() {
@@ -125,7 +142,7 @@ pub fn open_tasks(text: &str) -> Vec<Task> {
 
 /// Today's 3 as plain text (empty slots dropped).
 pub fn todays_three(text: &str) -> Vec<String> {
-    section(text, "## Today's 3")
+    section(text, &h2(&dsec().mits))
         .lines()
         .filter_map(|l| {
             let (n, rest) = l.split_once(". ")?;
@@ -137,7 +154,7 @@ pub fn todays_three(text: &str) -> Vec<String> {
 
 /// Today's 3 as written (links intact).
 pub fn todays_three_raw(text: &str) -> Vec<String> {
-    section(text, "## Today's 3")
+    section(text, &h2(&dsec().mits))
         .lines()
         .filter_map(|l| {
             let (n, rest) = l.split_once(". ")?;
@@ -193,7 +210,7 @@ pub fn focus_windows(text: &str) -> Vec<(u32, u32, String, String)> {
 /// Same, with the assignment as written (links intact).
 pub fn focus_windows_raw(text: &str) -> Vec<(u32, u32, String, String)> {
     let range = Regex::new(r"(\d{4})\s*[–-]\s*(\d{4})").unwrap();
-    section(text, "## Focus Windows")
+    section(text, &h2(&dsec().focus_windows))
         .lines()
         .filter(|l| l.starts_with('|'))
         .filter_map(|l| {
@@ -426,7 +443,7 @@ pub fn all_tasks(text: &str) -> Vec<TaskFull> {
     let mit = Regex::new(r"MIT\s*(\d)").unwrap();
     let mut sec = String::new();
     let mut out = Vec::new();
-    for line in section(text, "\n## Tasks").lines() {
+    for line in section(text, &format!("\n## {}", dsec().tasks)).lines() {
         if let Some(h) = line.strip_prefix("### ") {
             sec = h.trim().to_string();
             continue;
@@ -474,8 +491,8 @@ pub fn shape_data(day: &str, now_min: u32) -> Value {
         let done = items.iter().filter(|i| i["done"] == true).count();
         sections.push(json!({ "name": name, "done": done, "total": items.len(), "items": items }));
     }
-    let savers: Vec<Value> = section(day, "## SAVERS").lines().filter_map(|l| { let t = l.trim_start(); let (done, r) = if let Some(r) = t.strip_prefix("- [ ] ") { (false, r) } else { (true, t.strip_prefix("- [x] ").or_else(|| t.strip_prefix("- [X] "))?) }; Some(json!({ "text": clean_md(r), "done": done })) }).collect();
-    let weather: Vec<Value> = section(day, "## Weather")
+    let savers: Vec<Value> = section(day, &h2(&dsec().savers)).lines().filter_map(|l| { let t = l.trim_start(); let (done, r) = if let Some(r) = t.strip_prefix("- [ ] ") { (false, r) } else { (true, t.strip_prefix("- [x] ").or_else(|| t.strip_prefix("- [X] "))?) }; Some(json!({ "text": clean_md(r), "done": done })) }).collect();
+    let weather: Vec<Value> = section(day, &h2(&dsec().weather))
         .lines()
         .filter(|l| l.starts_with('|') && !l.contains("---") && !l.contains("| Time "))
         .filter_map(|l| {
@@ -485,7 +502,7 @@ pub fn shape_data(day: &str, now_min: u32) -> Value {
         .collect();
     let fm = frontmatter(day);
     json!({
-        "now_min": now_min, "windows": windows, "mits": mits, "sections": sections, "routines": routines, "savers": savers, "weather": weather,
+        "now_min": now_min, "windows": windows, "mits": mits, "mits_title": dsec().mits, "sections": sections, "routines": routines, "savers": savers, "weather": weather,
         "state": energy_value(&fm), "done": tasks.iter().filter(|t| t.done).count(), "total": tasks.len(),
     })
 }
@@ -507,13 +524,13 @@ pub fn week_data(week: &str, today: &str, iso_week: &str) -> Value {
     let pct = Regex::new(r"\((\d+)%\)").unwrap().captures(&buffer).and_then(|c| c[1].parse::<f64>().ok());
     let wip_line = week.lines().find(|l| l.contains("Active:") && l.contains("Done:")).map(clean_md).unwrap_or_default();
     let wip = Regex::new(r"Active:\s*(\d+)/(\d+).*Done:\s*(\d+)").unwrap().captures(&wip_line).map(|c| (c[1].parse::<u32>().unwrap_or(0), c[2].parse::<u32>().unwrap_or(5), c[3].parse::<u32>().unwrap_or(0)));
-    let goal_sec = section(week, "## Sprint Goal");
+    let goal_sec = section(week, &h2(&wsec().goal));
     let goal = goal_sec.lines().map(clean_md).find(|l| !l.is_empty()).unwrap_or_default();
     let priorities: Vec<String> = goal_sec.lines().filter_map(|l| { let (n, t) = l.trim_start().split_once(". ")?; n.chars().all(|c| c.is_ascii_digit()).then(|| clip(t, 260)) }).collect();
     let days_left = frontmatter(week).get("dates").and_then(|d| d.split('/').nth(1).map(|e| e.trim().to_string())).and_then(|end| days_between(today, &end)).map(|d| d + 1);
     let active: Vec<Value> = active_items(week).iter().map(|a| json!({ "text": clip(&a.replace("~~", ""), 200), "done": a.contains("~~"), "link": first_link(a) })).collect();
     // domains: the ### sections under Sprint Backlog that hold checkboxes (not standing commitments, events, queue or done)
-    let backlog = section(week, "## Sprint Backlog");
+    let backlog = section(week, &h2(&wsec().backlog));
     let mut domains: Vec<Value> = Vec::new();
     let (mut name, mut items): (String, Vec<Value>) = (String::new(), Vec::new());
     let mut flush = |name: &str, items: &mut Vec<Value>, domains: &mut Vec<Value>| {
@@ -536,10 +553,10 @@ pub fn week_data(week: &str, today: &str, iso_week: &str) -> Value {
     }
     flush(&name, &mut items, &mut domains);
     let ev_re = Regex::new(r"^- \*\*([^*]+)\*\*\s*[—-]\s*(.*)$").unwrap();
-    let events: Vec<Value> = section(&backlog, "### Events this week").lines().filter_map(|l| ev_re.captures(l.trim_start()).map(|c| json!({ "day": c[1].trim(), "text": clip(&c[2], 320) }))).collect();
-    let queue: usize = section(&backlog, "### ⏳ Queue").lines().filter(|l| l.trim_start().starts_with("- [ ] ")).map(|l| l.split(" · ").count()).sum();
-    let done_items: Vec<String> = section(&backlog, "### ✅ Done").lines().filter(|l| l.trim_start().starts_with("- ")).map(|l| clip(l.trim_start().trim_start_matches("- "), 200)).collect();
-    let routines: Vec<Value> = section(&backlog, "### Routines").lines().take_while(|l| !l.starts_with('#')).filter_map(|l| { let t = l.trim_start(); let (done, r) = if let Some(r) = t.strip_prefix("- [ ] ") { (false, r) } else { (true, t.strip_prefix("- [x] ").or_else(|| t.strip_prefix("- [X] "))?) }; Some(json!({ "cmd": r.split_whitespace().next().unwrap_or(""), "text": clean_md(r), "done": done })) }).collect();
+    let events: Vec<Value> = section(&backlog, &h3(&wsec().events)).lines().filter_map(|l| ev_re.captures(l.trim_start()).map(|c| json!({ "day": c[1].trim(), "text": clip(&c[2], 320) }))).collect();
+    let queue: usize = section(&backlog, &h3(&wsec().queue)).lines().filter(|l| l.trim_start().starts_with("- [ ] ")).map(|l| l.split(" · ").count()).sum();
+    let done_items: Vec<String> = section(&backlog, &h3(&wsec().done)).lines().filter(|l| l.trim_start().starts_with("- ")).map(|l| clip(l.trim_start().trim_start_matches("- "), 200)).collect();
+    let routines: Vec<Value> = section(&backlog, &h3(&wsec().routines)).lines().take_while(|l| !l.starts_with('#')).filter_map(|l| { let t = l.trim_start(); let (done, r) = if let Some(r) = t.strip_prefix("- [ ] ") { (false, r) } else { (true, t.strip_prefix("- [x] ").or_else(|| t.strip_prefix("- [X] "))?) }; Some(json!({ "cmd": r.split_whitespace().next().unwrap_or(""), "text": clean_md(r), "done": done })) }).collect();
     json!({
         "routines": routines, "week": iso_week, "days_left": days_left, "goal": first_sentence(&goal, 220), "priorities": priorities,
         "capacity": { "available": first_number(&avail), "committed": first_number(&committed), "buffer": first_number(&buffer), "buffer_pct": pct },
@@ -586,7 +603,7 @@ pub fn week_briefing(week: &str, today: &str, iso_week: &str, path: &str) -> Opt
         bits.push(format!("{} day{} left", d + 1, if d == 0 { "" } else { "s" }));
     }
     let mut rows = Vec::new();
-    let goal = section(week, "## Sprint Goal");
+    let goal = section(week, &h2(&wsec().goal));
     if let Some(g) = goal.lines().map(clean_md).find(|l| !l.is_empty()) {
         rows.push(row("Goal", &first_sentence(&g, 200), None));
     }
@@ -1542,7 +1559,7 @@ pub fn backlog_briefing(counts: &[(String, usize)], week: &str, path: &str) -> O
         return None;
     }
     let mut rows: Vec<Row> = counts.iter().map(|(a, n)| row(a, &format!("{n} item{}", if *n == 1 { "" } else { "s" }), None)).collect();
-    let queue: Vec<(String, Option<String>)> = section(week, "### ⏳ Queue")
+    let queue: Vec<(String, Option<String>)> = section(week, &h3(&wsec().queue))
         .lines()
         .filter(|l| l.trim_start().starts_with("- [ ] "))
         .map(|l| l.trim_start().trim_start_matches("- [ ] ").to_string())
@@ -1699,7 +1716,7 @@ pub async fn backlog_data(obs: &ObsidianClient, week: &str) -> Value {
     let link = Regex::new(r"\[\[([^\]|#]+)").unwrap();
     let names = |s: &str| -> Vec<String> { link.captures_iter(s).map(|c| c[1].trim().to_lowercase()).collect() };
     let active: Vec<String> = active_items(week).iter().flat_map(|a| names(a)).collect();
-    let queued: Vec<String> = names(&section(week, "### ⏳ Queue"));
+    let queued: Vec<String> = names(&section(week, &h3(&wsec().queue)));
     let mut files: Vec<(String, String)> = Vec::new();
     for (area, dir) in crate::profile::get().backlog_dirs() {
         if let Ok(list) = obs.list_files(Some(&dir)).await {

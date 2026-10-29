@@ -43,7 +43,7 @@ type TWin = { start: number; end: number; type: string; what: string; link?: str
 type TItem = { text: string; done: boolean; mit?: number | null; link?: string | null };
 type TRoutine = { cmd: string; text: string; done: boolean };
 type TData = {
-  now_min: number; windows: TWin[]; mits: { n: number; text: string; state: string }[];
+  now_min: number; windows: TWin[]; mits: { n: number; text: string; state: string }[]; mits_title?: string;
   sections: { name: string; done: number; total: number; items: TItem[] }[];
   routines?: TRoutine[]; savers?: { text: string; done: boolean }[]; weather?: { slot: string; cond: string; temp: string; humidity: string; rain: string }[];
   state: string; done: number; total: number;
@@ -115,7 +115,7 @@ function Today({ b, onAsk }: { b: Briefing; onAsk: (p: string) => void }) {
               <text x="42" y="47" textAnchor="middle" className="td-ring-n">{d.done}/{d.total}</text>
             </svg>
             <div>
-              <h3>Today's 3</h3>
+              <h3>{d.mits_title || "Priorities"}</h3>
               <div className="db-mits">
                 {d.mits.map((m) => (
                   <div key={m.n} className={`db-mit ${m.state}`}><b>{m.n}</b><span>{m.text}</span><em>{m.state === "done" ? "Done" : m.state === "open" ? "In progress" : "Not tracked"}</em></div>

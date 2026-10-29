@@ -98,10 +98,61 @@ pub struct Property {
     pub compact: bool,
 }
 
+/// The headings Loki looks for in a daily note: `## <name>` for each, and `### <routines>` inside the tasks section.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(default)]
+pub struct DailySections {
+    /// Your top priorities for the day.
+    pub mits: String,
+    /// The time-blocked plan (lines like `1300-1500 Deep work`).
+    pub focus_windows: String,
+    /// Checkbox tasks, grouped under `###` headings.
+    pub tasks: String,
+    /// A `###` group inside the tasks section for routine to-dos (`/bod`, `/eod`).
+    pub routines: String,
+    /// A checkbox list of daily habits.
+    pub savers: String,
+    pub weather: String,
+}
+
+impl Default for DailySections {
+    fn default() -> Self {
+        let s = |x: &str| x.to_string();
+        DailySections { mits: s("Top 3"), focus_windows: s("Schedule"), tasks: s("Tasks"), routines: s("Routines"), savers: s("Habits"), weather: s("Weather") }
+    }
+}
+
+/// The headings Loki looks for in a weekly (sprint) note.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(default)]
+pub struct WeekSections {
+    pub goal: String,
+    /// The section holding the sprint's work, with `###` groups for routines, the queue, what is done and this week's events.
+    pub backlog: String,
+    pub routines: String,
+    pub queue: String,
+    pub done: String,
+    pub events: String,
+}
+
+impl Default for WeekSections {
+    fn default() -> Self {
+        let s = |x: &str| x.to_string();
+        WeekSections { goal: s("Goal"), backlog: s("Backlog"), routines: s("Routines"), queue: s("Queue"), done: s("Done"), events: s("Events") }
+    }
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 #[serde(default)]
 pub struct Daily {
     pub properties: Vec<Property>,
+    pub sections: DailySections,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(default)]
+pub struct Week {
+    pub sections: WeekSections,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
@@ -110,6 +161,13 @@ pub struct Profile {
     pub vault: Vault,
     pub backlog: Backlog,
     pub daily: Daily,
+    pub week: Week,
+}
+
+/// A heading's text: no `#`, no line breaks, not empty.
+fn valid_heading(h: &str) -> bool {
+    let t = h.trim();
+    !t.is_empty() && t == h && t.chars().count() <= 60 && !t.starts_with('#') && !t.chars().any(|c| c.is_control())
 }
 
 fn valid_key(k: &str) -> bool {
@@ -181,7 +239,37 @@ impl Profile {
         if let Some(d) = self.backlog.areas.iter().find(|a| !seen.insert(a.to_lowercase())) {
             return Err(format!("profile.toml: backlog area {d:?} is listed twice"));
         }
+        self.validate_sections()?;
         self.validate_properties()
+    }
+
+    fn validate_sections(&self) -> Result<(), String> {
+        let d = &self.daily.sections;
+        let w = &self.week.sections;
+        let groups: [(&str, Vec<(&str, &String)>); 2] = [
+            ("daily.sections", vec![("mits", &d.mits), ("focus_windows", &d.focus_windows), ("tasks", &d.tasks), ("routines", &d.routines), ("savers", &d.savers), ("weather", &d.weather)]),
+            ("week.sections", vec![("goal", &w.goal), ("backlog", &w.backlog), ("routines", &w.routines), ("queue", &w.queue), ("done", &w.done), ("events", &w.events)]),
+        ];
+        for (table, items) in groups {
+            for (name, h) in &items {
+                if !valid_heading(h) {
+                    return Err(format!("profile.toml: {table}.{name} = {h:?} must be the heading's text: no leading #, no line breaks, at most 60 characters"));
+                }
+            }
+            // `routines` is a ### group inside another section, so it may share a name with a ## heading; the ## headings may not share names
+            let mut seen = std::collections::HashSet::new();
+            for (name, h) in items.iter().filter(|(n, _)| *n != "routines" && *n != "queue" && *n != "done" && *n != "events") {
+                if !seen.insert(h.to_lowercase()) {
+                    return Err(format!("profile.toml: {table}.{name} = {h:?} is used for two different sections"));
+                }
+            }
+        }
+        let subs = [&w.routines, &w.queue, &w.done, &w.events];
+        let mut seen = std::collections::HashSet::new();
+        if let Some(h) = subs.iter().find(|h| !seen.insert(h.to_lowercase())) {
+            return Err(format!("profile.toml: week.sections has {h:?} for two different groups"));
+        }
+        Ok(())
     }
 
     fn validate_properties(&self) -> Result<(), String> {
@@ -509,6 +597,24 @@ mod tests {
         }
         let two = "[[daily.properties]]\nkey=\"a\"\nlabel=\"A\"\ntype=\"choice\"\noptions=[\"x\",\"y\"]\nrole=\"energy\"\nlow=[\"y\"]\n[[daily.properties]]\nkey=\"b\"\nlabel=\"B\"\ntype=\"choice\"\noptions=[\"x\",\"y\"]\nrole=\"energy\"\nlow=[\"y\"]\n";
         assert!(Profile::from_toml(two).is_err());
+    }
+
+    #[test]
+    fn section_headings_follow_the_profile() {
+        let s = Profile::starter();
+        assert_eq!(s.daily.sections.mits, "Today's 3");
+        assert_eq!(s.daily.sections.savers, "SAVERS");
+        assert_eq!(s.week.sections.backlog, "Sprint Backlog");
+        assert_eq!(s.week.sections.queue, "⏳ Queue");
+        let d = Profile::default();
+        assert_eq!(d.daily.sections.tasks, "Tasks");
+        assert_eq!(d.week.sections.goal, "Goal");
+        let p = Profile::from_toml("[daily.sections]\nmits = \"Priorities\"\n").unwrap();
+        assert_eq!(p.daily.sections.mits, "Priorities");
+        assert_eq!(p.daily.sections.tasks, "Tasks");
+        for bad in ["[daily.sections]\nmits = \"## Top\"\n", "[daily.sections]\nmits = \"\"\n", "[daily.sections]\nmits = \" padded \"\n", "[daily.sections]\nmits = \"Tasks\"\n", "[week.sections]\nqueue = \"Done\"\n"] {
+            assert!(Profile::from_toml(bad).is_err(), "should refuse: {bad:?}");
+        }
     }
 
     #[test]
