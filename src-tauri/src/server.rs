@@ -965,6 +965,34 @@ async fn v1_workflow_run(Json(req): Json<WorkflowRun>) -> Result<Json<serde_json
     Ok(Json(serde_json::json!({ "started": true })))
 }
 
+/// One local-model call with a Fabric pattern's prompt as the system message: thinking off, capped output, hard timeout.
+async fn local_with_pattern(client: &reqwest::Client, input: &str, pattern: &str, model: &str, json: bool) -> Result<String, String> {
+    let mut messages = Vec::new();
+    if pattern != "raw_query" {
+        if pattern.is_empty() || !pattern.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
+            return Err("bad pattern name".into());
+        }
+        let p: serde_json::Value = client.get(format!("http://127.0.0.1:8080/patterns/{pattern}")).send().await.map_err(|e| format!("Fabric pattern lookup failed: {e}"))?.json().await.map_err(|e| format!("Fabric pattern lookup failed: {e}"))?;
+        let text = p["Pattern"].as_str().unwrap_or("").trim();
+        if text.is_empty() {
+            return Err(format!("Fabric has no pattern called {pattern}"));
+        }
+        messages.push(serde_json::json!({ "role": "system", "content": text }));
+    }
+    messages.push(serde_json::json!({ "role": "user", "content": input }));
+    let mut body = serde_json::json!({ "model": model, "stream": false, "think": false, "options": { "temperature": 0.2, "num_ctx": 16384, "num_predict": 4096 }, "messages": messages });
+    if json {
+        body["format"] = "json".into();
+    }
+    let res = client.post("http://100.64.0.13:11434/api/chat").timeout(std::time::Duration::from_secs(280)).json(&body).send().await.map_err(|e| format!("the local model did not answer: {e}"))?;
+    if !res.status().is_success() {
+        return Err(format!("the local model said {}", res.status()));
+    }
+    let v: serde_json::Value = res.json().await.map_err(|e| e.to_string())?;
+    let text = v["message"]["content"].as_str().unwrap_or("").trim().to_string();
+    if text.is_empty() { Err("the local model returned nothing".into()) } else { Ok(text) }
+}
+
 #[derive(Deserialize)]
 struct AiFabricRequest {
     input: String,
@@ -978,6 +1006,9 @@ struct AiFabricRequest {
     /// Mail or other private text: always the local model, whatever vendor, model or Fabric default says.
     #[serde(default)]
     private: bool,
+    /// Ask a local model for strict JSON.
+    #[serde(default)]
+    json: bool,
 }
 
 /// `POST /api/v1/ai/fabric` — one Fabric call for the n8n workflows (vendor and model per request, else Fabric's defaults). Fabric streams its answer and, after a
@@ -985,12 +1016,26 @@ struct AiFabricRequest {
 /// the stream itself, stops at the first `complete` or `error` event, and says plainly whether the failure was a usage limit.
 async fn v1_ai_fabric(Json(req): Json<AiFabricRequest>) -> Json<serde_json::Value> {
     use futures_util::StreamExt;
+    // One call at a time: a burst of parallel requests is what hangs the model runner on the GPU box, so callers queue here instead.
+    static SLOT: std::sync::OnceLock<tokio::sync::Semaphore> = std::sync::OnceLock::new();
+    let _slot = SLOT.get_or_init(|| tokio::sync::Semaphore::new(1)).acquire().await;
+    let mut engine = String::from("Fabric default");
     let fail = |error: String, limit: bool| Json(serde_json::json!({ "ok": false, "text": "", "limit": limit, "error": error }));
     let client = match reqwest::Client::builder().timeout(std::time::Duration::from_secs(170)).build() {
         Ok(c) => c,
         Err(e) => return fail(e.to_string(), false),
     };
-    let mut prompt = serde_json::json!({ "userInput": req.input, "patternName": req.pattern.unwrap_or_else(|| "raw_query".into()) });
+    let pattern_name = req.pattern.clone().unwrap_or_else(|| "raw_query".into());
+    if req.private || req.vendor.as_deref() == Some("Ollama") {
+        // Fabric stays the pattern library, but the model call is ours: Fabric cannot switch thinking off or cap the output, and it keeps
+        // its upstream call running after a caller gives up, which is what left local-model busy for half an hour.
+        let model = req.model.clone().filter(|m| m.starts_with("local-model") || m.starts_with("gemma")).unwrap_or_else(|| "local-model-1.5:35b-a3b".into());
+        return match local_with_pattern(&client, &req.input, &pattern_name, &model, req.json).await {
+            Ok(text) => Json(serde_json::json!({ "ok": true, "text": text, "limit": false, "engine": format!("Ollama {model} (Fabric pattern {pattern_name}, thinking off)"), "error": "" })),
+            Err(e) => fail(e, false),
+        };
+    }
+    let mut prompt = serde_json::json!({ "userInput": req.input, "patternName": pattern_name });
     if let Some(v) = req.vendor.filter(|v| !v.is_empty()) {
         prompt["vendor"] = v.into();
     }
@@ -1003,6 +1048,11 @@ async fn v1_ai_fabric(Json(req): Json<AiFabricRequest>) -> Json<serde_json::Valu
         if !prompt["model"].as_str().is_some_and(|m| m.starts_with("local-model") || m.starts_with("gemma")) {
             prompt["model"] = "local-model-1.5:35b-a3b".into();
         }
+    }
+    if let (Some(v), Some(m)) = (prompt["vendor"].as_str(), prompt["model"].as_str()) {
+        engine = format!("{v} {m}");
+    } else if let Some(v) = prompt["vendor"].as_str() {
+        engine = v.to_string();
     }
     let body = serde_json::json!({ "prompts": [prompt], "language": "en" });
     let res = match client.post("http://127.0.0.1:8080/chat").json(&body).send().await {
@@ -1029,12 +1079,12 @@ async fn v1_ai_fabric(Json(req): Json<AiFabricRequest>) -> Json<serde_json::Valu
                     let m = ev["content"].as_str().unwrap_or("unknown error").to_string();
                     return fail(m.chars().take(400).collect(), is_limit(&m));
                 }
-                Some("complete") => return Json(serde_json::json!({ "ok": !text.trim().is_empty(), "text": text, "limit": false, "error": if text.trim().is_empty() { "empty reply" } else { "" } })),
+                Some("complete") => return Json(serde_json::json!({ "ok": !text.trim().is_empty(), "text": text, "limit": false, "engine": engine, "error": if text.trim().is_empty() { "empty reply" } else { "" } })),
                 _ => {}
             }
         }
     }
-    Json(serde_json::json!({ "ok": !text.trim().is_empty(), "text": text, "limit": false, "error": if text.trim().is_empty() { "stream ended with no content" } else { "" } }))
+    Json(serde_json::json!({ "ok": !text.trim().is_empty(), "text": text, "limit": false, "engine": engine, "error": if text.trim().is_empty() { "stream ended with no content" } else { "" } }))
 }
 
 /// `GET /api/v1/mail/newsletters?bucket=news|market&limit=` — recent messages from the senders tagged for that bucket, for the
