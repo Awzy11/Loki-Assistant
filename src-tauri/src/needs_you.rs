@@ -985,9 +985,9 @@ pub fn saved_briefing(text: &str) -> Option<Briefing> {
         if p.len() < 3 { return None; }
         let path = p[2];
         let at = p[1].split('.').next().and_then(|s| s.parse::<i64>().ok());
-        Some(json!({ "name": path.rsplit('/').next().unwrap_or(path).trim_end_matches(".md"), "folder": path.trim_start_matches("70 - Sources/").rsplit_once('/').map(|(f, _)| f).unwrap_or(""), "at": at, "link": note_url(path) }))
+        Some(json!({ "name": path.rsplit('/').next().unwrap_or(path).trim_end_matches(".md"), "folder": path.trim_start_matches(crate::profile::Profile::prefix(&crate::profile::get().vault.sources).as_str()).rsplit_once('/').map(|(f, _)| f).unwrap_or(""), "at": at, "link": note_url(path) }))
     }).collect();
-    let mut b = briefing("saved", "Recently saved", &blurb, &format!("{} new", rows.iter().filter(|r| r.head != "Inbox").count()), None, "70 - Sources", rows);
+    let mut b = briefing("saved", "Recently saved", &blurb, &format!("{} new", rows.iter().filter(|r| r.head != "Inbox").count()), None, &crate::profile::get().vault.sources, rows);
     b.data = Some(json!({ "items": sitems, "inbox_all": all, "inbox_old": old }));
     Some(b)
 }

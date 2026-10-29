@@ -272,7 +272,7 @@ impl Tool for ReadFile {
             json!({
                 "type": "object",
                 "properties": {
-                    "path": { "type": "string", "description": "File path relative to vault root, e.g. '10 - Daily/2026-08-06.md'" }
+                    "path": { "type": "string", "description": "File path relative to the vault root, e.g. 'Folder/Note.md'" }
                 },
                 "required": ["path"]
             }),
