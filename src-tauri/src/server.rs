@@ -316,6 +316,7 @@ pub fn router(core: Arc<Core>, static_dir: Option<PathBuf>) -> Router {
         .route("/api/v1/improve/run", post(v1_improve_run))
         .route("/api/v1/news/geo", get(v1_news_geo))
         .route("/api/v1/news/render", post(v1_news_render))
+        .route("/api/v1/ai/fabric", post(v1_ai_fabric))
         .route("/api/v1/workflows/run", post(v1_workflow_run))
         .route("/api/v1/leads/{*rest}", axum::routing::any(v1_leads_proxy))
         .route("/api/v1/tasks/mark", post(v1_tasks_mark))
@@ -959,6 +960,56 @@ async fn v1_workflow_run(Json(req): Json<WorkflowRun>) -> Result<Json<serde_json
         return Err((StatusCode::BAD_GATEWAY, format!("n8n said {} (is the workflow published?)", res.status())));
     }
     Ok(Json(serde_json::json!({ "started": true })))
+}
+
+#[derive(Deserialize)]
+struct AiFabricRequest {
+    input: String,
+    #[serde(default)]
+    pattern: Option<String>,
+}
+
+/// `POST /api/v1/ai/fabric` — one Fabric call on Gemini 2.5 Flash for the n8n workflows. Fabric streams its answer and, after a
+/// Gemini error (a usage limit, say), leaves the stream open forever; n8n's HTTP node then just reports "stream aborted". This reads
+/// the stream itself, stops at the first `complete` or `error` event, and says plainly whether the failure was a usage limit.
+async fn v1_ai_fabric(Json(req): Json<AiFabricRequest>) -> Json<serde_json::Value> {
+    use futures_util::StreamExt;
+    let fail = |error: String, limit: bool| Json(serde_json::json!({ "ok": false, "text": "", "limit": limit, "error": error }));
+    let client = match reqwest::Client::builder().timeout(std::time::Duration::from_secs(170)).build() {
+        Ok(c) => c,
+        Err(e) => return fail(e.to_string(), false),
+    };
+    let body = serde_json::json!({ "prompts": [{ "userInput": req.input, "vendor": "Gemini", "model": "gemini-2.5-flash", "patternName": req.pattern.unwrap_or_else(|| "raw_query".into()) }], "language": "en" });
+    let res = match client.post("http://127.0.0.1:8080/chat").json(&body).send().await {
+        Ok(r) => r,
+        Err(e) => return fail(format!("Fabric did not answer: {e}"), false),
+    };
+    if !res.status().is_success() {
+        let code = res.status();
+        let text = res.text().await.unwrap_or_default();
+        return fail(format!("Fabric said {code}: {}", text.chars().take(300).collect::<String>()), false);
+    }
+    let (mut buf, mut text, mut stream) = (String::new(), String::new(), res.bytes_stream());
+    let is_limit = |m: &str| { let l = m.to_lowercase(); ["429", "quota", "rate limit", "rate-limit", "resource_exhausted", "resource exhausted", "too many requests"].iter().any(|k| l.contains(k)) };
+    while let Some(chunk) = stream.next().await {
+        let Ok(chunk) = chunk else { break };
+        buf.push_str(&String::from_utf8_lossy(&chunk));
+        while let Some(i) = buf.find('\n') {
+            let line: String = buf.drain(..=i).collect();
+            let Some(data) = line.trim().strip_prefix("data: ") else { continue };
+            let Ok(ev) = serde_json::from_str::<serde_json::Value>(data) else { continue };
+            match ev["type"].as_str() {
+                Some("content") => text.push_str(ev["content"].as_str().unwrap_or("")),
+                Some("error") => {
+                    let m = ev["content"].as_str().unwrap_or("unknown error").to_string();
+                    return fail(m.chars().take(400).collect(), is_limit(&m));
+                }
+                Some("complete") => return Json(serde_json::json!({ "ok": !text.trim().is_empty(), "text": text, "limit": false, "error": if text.trim().is_empty() { "empty reply" } else { "" } })),
+                _ => {}
+            }
+        }
+    }
+    Json(serde_json::json!({ "ok": !text.trim().is_empty(), "text": text, "limit": false, "error": if text.trim().is_empty() { "stream ended with no content" } else { "" } }))
 }
 
 /// `GET /api/v1/mail/inbox` — every inbox message with its sorting, for the dashboard (the signed-in user's own mail).
