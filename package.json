@@ -31,5 +31,11 @@
     "@vitejs/plugin-react": "^4.6.0",
     "typescript": "~5.8.3",
     "vite": "^7.0.4"
+  },
+  "license": "Apache-2.0",
+  "author": "Awzy11",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Awzy11/Loki-Assistant.git"
   }
 }

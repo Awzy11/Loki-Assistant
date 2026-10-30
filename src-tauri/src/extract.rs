@@ -51,12 +51,15 @@ pub struct Proposal {
 }
 
 pub fn prompt(text: &str, today: &str, weekday: &str) -> (String, String) {
-    let who = crate::profile::get().person_intro();
+    let prof = crate::profile::get();
+    let who = prof.person_intro();
+    // The backlog areas come from the profile; a flat backlog has none, so the field is left out.
+    let area_field = if prof.backlog.areas.is_empty() { String::new() } else { format!("\"area\":\"{}\",", prof.backlog.areas.join("|")) };
     let system = format!(
         "You find what is worth keeping in a piece of text, for one person: {who}. Today is {weekday} {today}. Resolve relative dates (Friday, next week) to YYYY-MM-DD from today.\n\
 Output a JSON array and nothing else; [] if there is nothing. One object per item. Leave a field \"\" when the text does not give it.\n\
 event: {{\"kind\":\"event\",\"title\":\"what it is\",\"date\":\"YYYY-MM-DD\",\"start\":\"HH:MM 24h\",\"end\":\"HH:MM\",\"place\":\"\",\"people\":\"names\",\"purpose\":\"why it matters, one line\",\"note\":\"\"}}\n\
-todo: {{\"kind\":\"todo\",\"title\":\"short imperative\",\"date\":\"due date YYYY-MM-DD\",\"next_action\":\"first step, under 12 words\",\"area\":\"Home|School|Self|Tech\",\"estimate\":\"30m or 1h\",\"people\":\"\",\"note\":\"\"}}\n\
+todo: {{\"kind\":\"todo\",\"title\":\"short imperative\",\"date\":\"due date YYYY-MM-DD\",\"next_action\":\"first step, under 12 words\",{area_field}\"estimate\":\"30m or 1h\",\"people\":\"\",\"note\":\"\"}}\n\
 knowledge: {{\"kind\":\"knowledge\",\"title\":\"one assertive sentence stating the idea\",\"topic\":\"Technology|Self|Philosophy|Work|Other\",\"note\":\"1 to 4 sentences explaining it in your own words\"}}\n\
 reference: {{\"kind\":\"reference\",\"title\":\"what it is\",\"note\":\"the fact to keep: a number, address, rule or instruction\"}}\n\
 Rules: an event has a date he should be at or aware of. A todo is something he must do or reply to. Knowledge is a durable idea, insight or claim worth keeping, not a task. Reference is a concrete fact he may need later. Do not invent dates, times, places, names or facts that are not in the text. Skip marketing and anything with nothing worth keeping. At most 10 items. Titles under 100 characters; do not copy long passages."
@@ -340,6 +343,13 @@ mod tests {
         let t = Proposal { kind: "todo".into(), title: "Renew policy".into(), date: "2026-11-05".into(), next_action: "compare quotes".into(), ..Default::default() };
         assert_eq!(event_lines(&t, "an email", "2026-10-27")[1], "  - First step: compare quotes");
         assert!(is_dated(&t) && !is_dated(&Proposal { kind: "knowledge".into(), date: "2026-11-05".into(), ..Default::default() }));
+    }
+
+    #[test]
+    fn prompt_offers_the_profile_areas_and_names_nobody() {
+        let (sys, _) = prompt("x", "2026-10-30", "Friday");
+        assert!(sys.contains("\"area\":\"Tech|Home|School|Self\"") || sys.contains("\"area\":\"Home|School|Self|Tech\""), "{sys}");
+        assert!(sys.contains("for one person: the user") || sys.contains("for one person:"));
     }
 
     #[test]
