@@ -27,6 +27,8 @@ pub struct Vault {
     pub archive: String,
     /// Where AI routines and findings live; edits there always need confirmation.
     pub agent: String,
+    /// Raw journal entries, one file each. Default `Journal`.
+    pub journal: String,
     /// Your dated-events file (vault-relative, ends in .md). Default: `<mocs>/Upcoming Events.md`.
     pub events: Option<String>,
     /// Where the morning news digests are written. Default: `<daily>/News`.
@@ -40,6 +42,10 @@ pub struct Vault {
     /// The templates new daily and weekly notes are made from. Default: `<templates>/Daily Note.md` and `<templates>/Weekly Note.md`.
     pub daily_template: Option<String>,
     pub week_template: Option<String>,
+    /// A note collecting what you have found you actually want. Default: `<mocs>/Found Wants.md`.
+    pub values: Option<String>,
+    /// Your 5- and 10-year plan by life area. Default: `<mocs>/Long-Term Vision.md`.
+    pub long_term_vision: Option<String>,
 }
 
 impl Default for Vault {
@@ -61,6 +67,7 @@ impl Default for Vault {
             templates: s("Templates"),
             archive: s("Archive"),
             agent: s("Loki"),
+            journal: s("Journal"),
             events: None,
             news: None,
             leads: None,
@@ -68,6 +75,8 @@ impl Default for Vault {
             estimation_log: None,
             daily_template: None,
             week_template: None,
+            values: None,
+            long_term_vision: None,
         }
     }
 }
@@ -296,7 +305,7 @@ impl Profile {
 
     pub fn validate(&self) -> Result<(), String> {
         let v = &self.vault;
-        let folders = [("inbox", &v.inbox), ("daily", &v.daily), ("weeks", &v.weeks), ("months", &v.months), ("quarters", &v.quarters), ("backlog", &v.backlog), ("projects", &v.projects), ("notes", &v.notes), ("mocs", &v.mocs), ("sources", &v.sources), ("reference", &v.reference), ("templates", &v.templates), ("archive", &v.archive), ("agent", &v.agent)];
+        let folders = [("inbox", &v.inbox), ("daily", &v.daily), ("weeks", &v.weeks), ("months", &v.months), ("quarters", &v.quarters), ("backlog", &v.backlog), ("projects", &v.projects), ("notes", &v.notes), ("mocs", &v.mocs), ("sources", &v.sources), ("reference", &v.reference), ("templates", &v.templates), ("archive", &v.archive), ("agent", &v.agent), ("journal", &v.journal)];
         for (name, f) in folders {
             if !valid_folder(f) {
                 return Err(format!("profile.toml: vault.{name} = {f:?} must be a plain folder name relative to the vault (no leading or trailing slash, no \"..\")"));
@@ -307,7 +316,7 @@ impl Profile {
                 return Err(format!("profile.toml: vault.{a} and vault.{b} point at the same folder ({fa})"));
             }
         }
-        for (name, f) in [("events", &v.events), ("priorities", &v.priorities), ("estimation_log", &v.estimation_log), ("daily_template", &v.daily_template), ("week_template", &v.week_template)] {
+        for (name, f) in [("events", &v.events), ("priorities", &v.priorities), ("estimation_log", &v.estimation_log), ("daily_template", &v.daily_template), ("week_template", &v.week_template), ("values", &v.values), ("long_term_vision", &v.long_term_vision)] {
             if let Some(f) = f {
                 if !valid_rel_path(f, true) {
                     return Err(format!("profile.toml: vault.{name} = {f:?} must be a vault-relative path ending in .md"));
@@ -535,8 +544,11 @@ impl Profile {
             "vault.templates" => s(&v.templates),
             "vault.archive" => s(&v.archive),
             "vault.agent" => s(&v.agent),
+            "vault.journal" => s(&v.journal),
             "events" => Some(self.events_path()),
             "priorities" => Some(self.priorities_path()),
+            "values" => Some(self.values_path()),
+            "long_term_vision" => Some(self.long_term_vision_path()),
             "estimation_log" => Some(self.estimation_log_path()),
             "daily_template" => Some(self.daily_template_path()),
             "week_template" => Some(self.week_template_path()),
@@ -669,6 +681,14 @@ impl Profile {
 
     pub fn priorities_path(&self) -> String {
         self.vault.priorities.clone().unwrap_or_else(|| format!("{}/Current Priorities.md", self.vault.mocs))
+    }
+
+    pub fn values_path(&self) -> String {
+        self.vault.values.clone().unwrap_or_else(|| format!("{}/Found Wants.md", self.vault.mocs))
+    }
+
+    pub fn long_term_vision_path(&self) -> String {
+        self.vault.long_term_vision.clone().unwrap_or_else(|| format!("{}/Long-Term Vision.md", self.vault.mocs))
     }
 
     pub fn estimation_log_path(&self) -> String {
