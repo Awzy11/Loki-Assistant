@@ -10,6 +10,8 @@ pub async fn news_geo(_name: &str) -> Option<String> {
     None
 }
 
+pub fn finance_sync_spawn_loop() {}
+
 pub async fn finance_sync_now() -> Result<String, String> {
     Err("the Finance sync is not part of this build".into())
 }
