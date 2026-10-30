@@ -61,6 +61,10 @@ pub struct ObsidianConfig {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ClaudeConfig {
+    /// Use a Claude Code subscription as an engine. A config.toml with no `[claude]` section leaves it off; writing the
+    /// section turns it on unless you set `enabled = false`.
+    #[serde(default = "default_true")]
+    pub enabled: bool,
     #[serde(default = "default_claude_binary")]
     pub binary_path: String,
     #[serde(default = "default_claude_timeout_secs")]
@@ -123,6 +127,7 @@ fn default_inference_models() -> Vec<String> {
 impl Default for ClaudeConfig {
     fn default() -> Self {
         Self {
+            enabled: false,
             binary_path: default_claude_binary(),
             timeout_secs: default_claude_timeout_secs(),
             routine_working_dir: None,
@@ -346,6 +351,10 @@ pub struct Config {
     /// cloud entry — see `Core::send_message_in_session_with_images`.
     #[serde(default)]
     pub fallbacks: Vec<LlmBackend>,
+    /// With a local model as `llm` and a cloud provider in `fallbacks`: send everything that is not sensitive to the cloud first and keep
+    /// sensitive turns on the local model (the default is local first, cloud only when the local model fails).
+    #[serde(default)]
+    pub cloud_first: bool,
     pub obsidian: ObsidianConfig,
     /// Optional — an existing config.toml with no [claude] section still loads fine and
     /// falls back to `claude` on PATH with a 120s timeout.
@@ -516,4 +525,20 @@ fn fill_in_api_key(backend: &mut LlmBackend, ciphertext: &str) -> anyhow::Result
         *slot = Some(crate::secrets::decrypt(ciphertext)?);
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod claude_default_tests {
+    use super::*;
+
+    #[test]
+    fn claude_is_off_without_a_section_and_on_with_one() {
+        let base = "[llm]\nvendor = \"ollama\"\nhost = \"h\"\nport = 1\nmodel = \"m\"\n[obsidian]\nhost = \"h\"\nport = 2\napi_key = \"k\"\n";
+        let off: Config = toml::from_str(base).unwrap();
+        assert!(!off.claude.enabled && !off.cloud_first);
+        let on: Config = toml::from_str(&format!("{base}[claude]\ntimeout_secs = 5\n")).unwrap();
+        assert!(on.claude.enabled);
+        let explicit: Config = toml::from_str(&format!("cloud_first = true\n{base}[claude]\nenabled = false\n")).unwrap();
+        assert!(!explicit.claude.enabled && explicit.cloud_first);
+    }
 }

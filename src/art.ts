@@ -275,7 +275,7 @@ function forest(c: Ctx): string {
 type Motif = (c: Ctx) => string;
 const MOTIFS: Record<string, Motif> = { hills, ocean, city, constellation, contour, dunes, vortex, trail, aurora, chart, forest };
 const MOTIF_PALETTE: Record<string, string> = { ocean: "rhythm", city: "news", constellation: "signals", contour: "leads", dunes: "desert", vortex: "signals", trail: "desert", aurora: "countdowns", chart: "sprint", forest: "saved", hills: "task" };
-const KIND_MOTIF: Record<string, string> = { mail: "aurora", workflows: "constellation", zotero: "forest", weather: "hills", day: "trail", backlog: "forest", finance: "chart", shape: "trail", week: "aurora", countdowns: "aurora", rhythm: "ocean", news: "city", signals: "vortex", leads: "contour", saved: "forest", network: "constellation", loki: "constellation" };
+const KIND_MOTIF: Record<string, string> = { mail: "aurora", workflows: "constellation", zotero: "forest", weather: "hills", day: "trail", backlog: "forest", finance: "chart", shape: "trail", week: "aurora", countdowns: "aurora", rhythm: "ocean", news: "city", signals: "vortex", leads: "contour", saved: "forest", network: "constellation", loki: "constellation", start: "trail" };
 
 /** Picks the scene from what the card is about; the seed decides among the neutral ones. */
 export function motifFor(kind: string, text: string, seed: string): string {

@@ -101,25 +101,9 @@ short = "slept"
 compact = true
 
 [[daily.properties]]
-key = "weight_lbs"
-asked_by = "bod"
-label = "Weight"
-type = "number"
-unit = "lbs"
-summary = "trend"
-
-[[daily.properties]]
-key = "waist_in"
-asked_by = "bod"
-label = "Waist"
-type = "number"
-unit = "in"
-summary = "none"
-
-[[daily.properties]]
 key = "starting_state"
 asked_by = "bod"
-label = "Starting state"
+label = "Energy this morning"
 type = "choice"
 options = ["Fresh", "Partial", "Depleted"]
 role = "energy"
@@ -129,21 +113,12 @@ short = "start"
 compact = true
 
 [[daily.properties]]
-key = "depletion_state"
+key = "day_rating"
 asked_by = "eod"
-label = "Depletion"
+label = "How the day went"
 type = "choice"
-options = ["Fresh", "Partial", "Depleted"]
-short = "ended"
-compact = true
-
-[[daily.properties]]
-key = "masking_cost"
-asked_by = "eod"
-label = "Masking cost"
-type = "choice"
-options = ["Low", "Med", "High"]
-short = "masking"
+options = ["Good", "Okay", "Hard"]
+short = "day"
 compact = true
 
 [[daily.properties]]
@@ -152,6 +127,7 @@ label = "MITs done"
 type = "number"
 summary = "average_nonzero"
 chart = "bars"
+
 
 # Everything you can run. A button appears on each listed tab. `run = "chat"` starts the slash command (the markdown file of
 # the same name) in a Loki conversation; `run = "workflow"` starts the n8n workflow of that name. A `todo` keeps a to-do line in your

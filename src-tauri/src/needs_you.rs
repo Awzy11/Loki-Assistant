@@ -1248,6 +1248,25 @@ fn weather_cache() -> &'static std::sync::Mutex<Option<(std::time::Instant, Valu
     C.get_or_init(|| std::sync::Mutex::new(None))
 }
 
+/// A first-run card for a fresh install: what to do next to make Loki yours. Shown until the profile names the user and has routines.
+pub fn start_here_briefing(p: &crate::profile::Profile) -> Option<Briefing> {
+    let no_routines = p.routines.is_empty();
+    let no_name = p.person.name.trim().is_empty();
+    if !no_routines && !no_name {
+        return None;
+    }
+    let mut rows: Vec<Row> = Vec::new();
+    if no_routines {
+        rows.push(row("1 · Pick a starter pack", "Run ops/install-pack.sh scrum-zettelkasten for a ready-made daily and weekly system with 11 routines (/bod, /eod, /bow...), or skip it and keep the blank vault.", None));
+    }
+    if no_name {
+        rows.push(row("2 · Tell Loki who you are", "Add your name, a line about you and your location under [person] and [location] in ~/.config/loki/profile.toml, then restart loki-server. It shapes mail sorting, replies in your voice and the weather card.", None));
+    }
+    rows.push(row("3 · Say hello", "Open Chat and ask: \"What can you do with my notes?\"", None));
+    rows.push(row("4 · Look around", "Settings holds your models, tools and notifications; docs/PROFILE.md explains every profile field.", None));
+    Some(briefing("start", "Start here", "A few quick steps to make Loki yours", "New", None, "", rows))
+}
+
 /// Open-Meteo (keyless) for the profile's location; cached 15 minutes. Only the place's coordinates leave this machine. None when no coordinates are set.
 pub async fn fetch_weather() -> Option<Value> {
     let loc = &crate::profile::get().location;
@@ -1898,7 +1917,7 @@ mod tests {
         };
         let days = vec![mk("2026-10-25", Some(6.0), Some(216.0), "Partial"), mk("2026-10-26", Some(7.0), Some(214.8), "Partial"), mk("2026-10-27", None, None, "")];
         let r = rhythm_briefing(&days).unwrap();
-        assert!(r.blurb.contains("sleep 6.5 h") && r.blurb.contains("216.0 → 214.8") && r.blurb.contains("2 of 2 starts Partial"), "{}", r.blurb);
+        assert!(r.blurb.contains("sleep 6.5 h") && r.blurb.contains("2 of 2 starts Partial"), "{}", r.blurb);
         assert_eq!(r.series[0].points, vec![Some(6.0), Some(7.0), None]);
     }
 
@@ -2014,8 +2033,8 @@ mod tests {
         assert_eq!(r["days"][0]["values"]["sleep_h"], 7.5);
         assert_eq!(r["days"][0]["values"]["starting_state"], "Fresh");
         assert!(r["days"][0]["values"]["waist_in"].is_null());
-        assert_eq!(r["props"].as_array().unwrap().len(), 7);
-        assert_eq!(r["props"][3]["role"], "energy");
+        assert_eq!(r["props"].as_array().unwrap().len(), 4);
+        assert_eq!(r["props"][1]["role"], "energy");
     }
 
     #[test]
@@ -2103,6 +2122,18 @@ mod tests {
         let mut old = vec![item("task", "Fix the quote", "why".into(), "t", "p", 50)];
         adjust(&mut old, &[mk("rate", "down", "2026-09-01")], "2026-10-27");
         assert_eq!(old[0].score, 50, "old ratings don't count");
+    }
+
+    #[test]
+    fn start_here_card_shows_until_the_profile_is_filled_in() {
+        let blank = crate::profile::Profile::default();
+        let b = start_here_briefing(&blank).unwrap();
+        assert_eq!((b.kind.as_str(), b.pill.as_str()), ("start", "New"));
+        assert!(b.rows.iter().any(|r| r.head.starts_with("1 ")) && b.rows.iter().any(|r| r.head.starts_with("2 ")));
+        let mut full = crate::profile::Profile::starter();
+        assert!(start_here_briefing(&full).is_some(), "starter pack but no name yet");
+        full.person.name = "Sam".into();
+        assert!(start_here_briefing(&full).is_none());
     }
 
     #[test]

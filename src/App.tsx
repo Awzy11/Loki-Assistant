@@ -788,7 +788,7 @@ function App() {
           ☰ Conversations
         </button>
         <span className="loki-subtitle">
-          Auto: Claude when it helps, a local model for anything sensitive
+          {engineList?.summary ?? "Auto"}
           {usageChip(usage)}
           <ContextChip report={ctxReport} onClick={() => setShowCtx(true)} />
         </span>

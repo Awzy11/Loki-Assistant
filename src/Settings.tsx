@@ -147,8 +147,7 @@ function ApiTokenSettings() {
     <div className="loki-settings-section">
       <h2>Loki API token</h2>
       <p className="loki-settings-note">
-        Required for chatting with Loki (talks to Claude Code by default, including running
-        /bod, /eod, etc.) and for saving model config from this web deployment. Find it at{" "}
+        Required for chatting with Loki and for saving model config from this web deployment. Find it at{" "}
         <code>~/.config/loki/api_token</code> on the machine running <code>loki-server</code>.
       </p>
       <label className="loki-settings-field">
@@ -407,8 +406,8 @@ export default function Settings() {
     <div className="loki-settings">
       <p className="loki-settings-note">
         Most changes take effect on Loki's next restart (the tools section below applies right away). "Claude subprocess" below
-        is Routine Mode's own subprocess config (your own Claude Code subscription) —
-        it's not selectable as a chat/embedding backend, that stays BYOK via the sections below.
+        is optional: it lets Loki use your own Claude Code subscription, and it stays off unless you add a [claude] section.
+        Your chat and embedding models are set in the sections below.
       </p>
       <ApiTokenSettings />
       <NotificationSettings />

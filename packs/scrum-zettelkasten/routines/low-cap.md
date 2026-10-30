@@ -6,7 +6,7 @@ Low-capacity mode. Run it when the tank is empty after a hard day, or any time t
 ## Steps
 
 ### 1. Read the context
-Read today's daily note: the energy and social-load properties (if the profile sets them) and the task list.
+Read today's daily note: the energy property (if the profile sets one) and the task list.
 
 {{energy_note}}
 
@@ -21,7 +21,7 @@ Ask one question, and nothing else before the protocol: **"Partial or Depleted?"
 Scan today's unchecked tasks and produce two short columns, **Still on** and **Defer to tomorrow**, following the tier above. No full review, just the split.
 
 ### 5. Update today's note
-If the depletion or masking-cost fields in today's `{{section.reflection}}` section are empty, prefill them from what the user confirmed. Make a targeted edit of that section if it exists, otherwise rewrite the note in full.
+If today's `{{section.reflection}}` section is empty, note the tier the user confirmed and how the day went. Make a targeted edit of that section if it exists, otherwise rewrite the note in full.
 
 ### 6. Tell the people who need to know
 Ask once: **"Is there anyone who should hear that you are low tonight?"** If yes, offer to draft one sentence the user can say or send before going quiet ("I had a draining day and need twenty minutes, then I'm all yours"). If no, move on.

@@ -29,6 +29,8 @@ pub struct EngineList {
     /// This conversation's own choice, if it has one.
     pub session: Option<String>,
     pub claude_mode: ClaudeMode,
+    /// What `Auto` does here, in one sentence (shown in the chat header).
+    pub summary: String,
 }
 
 #[derive(Debug, Default, Serialize, Deserialize)]

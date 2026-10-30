@@ -583,7 +583,7 @@ export async function revokeHost(host: string): Promise<void> {
 // ---- engine picker ----
 
 export type Engine = { id: string; label: string; kind: string; cloud: boolean };
-export type EngineList = { engines: Engine[]; default: string; session: string | null; claude_mode: string };
+export type EngineList = { engines: Engine[]; default: string; session: string | null; claude_mode: string; summary?: string };
 
 export async function listEngines(): Promise<EngineList> {
   const q = sessionId ? `?session_id=${encodeURIComponent(sessionId)}` : "";
@@ -867,7 +867,7 @@ export type BriefingRow = { head: string; text: string; link: string | null; sta
 export type BriefingSeries = { name: string; unit: string; points: (number | null)[] };
 export type Briefing = {
   id: string;
-  kind: "shape" | "week" | "weather" | "countdowns" | "backlog" | "rhythm" | "finance" | "news" | "signals" | "leads" | "mail" | "mailreview" | "workflows" | "zotero" | "saved" | "network" | "loki" | "day";
+  kind: "shape" | "week" | "weather" | "countdowns" | "backlog" | "rhythm" | "finance" | "news" | "signals" | "leads" | "mail" | "mailreview" | "workflows" | "zotero" | "saved" | "network" | "loki" | "day" | "start";
   series: BriefingSeries[];
   title: string;
   blurb: string;

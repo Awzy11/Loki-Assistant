@@ -1429,3 +1429,6 @@ option { background-color: #0d1f2b; color: #f3e6d4; }
 /* mail: "Mark sender as newsletter" */
 .mx-nl { font: inherit; font-size: 0.85em; max-width: 100%; padding: 4px 6px; border-radius: 6px; border: 1px solid var(--border, rgba(127,127,127,.4)); background: transparent; color: inherit; }
 .mx-nl-compact { max-width: 15em; }
+
+.loki-login-hint { margin: 14px 0 0; font-size: 0.8rem; line-height: 1.4; color: var(--muted, #8a9099); }
+.loki-login-hint code { font-size: 0.78rem; }

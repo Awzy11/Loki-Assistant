@@ -42,6 +42,7 @@ export default function Login({ onSuccess }: { onSuccess: () => void }) {
         <button type="submit" disabled={busy || !password.trim()}>
           {busy ? "Logging in…" : "Log in"}
         </button>
+        <p className="loki-login-hint">First time? The username and password were printed once in the terminal where you started <code>loki-server</code>.</p>
       </form>
     </div>
   );

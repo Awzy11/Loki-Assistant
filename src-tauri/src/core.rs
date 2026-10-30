@@ -148,6 +148,8 @@ pub struct Core {
     skills: crate::skills::Skills,
     /// Ordered backup chat models after `llm` — see `Config::fallbacks`.
     fallbacks: Vec<Arc<dyn LlmProvider>>,
+    /// See `Config::cloud_first`.
+    cloud_first: bool,
     /// Set when Claude Code reports a usage limit/overload; skips Claude until it expires.
     claude_cooldown: Cooldown,
     /// Claude CLI settings for building inference providers on demand (see `providers::claude_cli`).
@@ -306,6 +308,7 @@ impl Core {
         if let Some(local) = std::iter::once(&llm).chain(fallbacks.iter()).find(|p| !p.is_cloud()) {
             crate::agent::tools::set_local_provider(local.clone());
         }
+        let cloud_first = config.cloud_first;
         let claude_cfg = config.claude.clone();
         let agy_cfg = config.agy.clone();
         let agent_cfg = config.agent.clone();
@@ -370,6 +373,7 @@ impl Core {
             local_context,
             skills,
             fallbacks,
+            cloud_first,
             claude_cfg,
             agy_cfg,
             agent_cfg,
@@ -590,13 +594,28 @@ impl Core {
         own.or_else(|| self.engine_settings.lock().unwrap().default_engine.clone()).unwrap_or_else(|| engines::AUTO.to_string())
     }
 
+    /// One plain sentence on what `Auto` does with the current setup, for the chat header.
+    pub fn auto_summary(&self) -> String {
+        let local = !self.llm.is_cloud() || self.fallbacks.iter().any(|p| !p.is_cloud());
+        let cloud = self.llm.is_cloud() || self.fallbacks.iter().any(|p| p.is_cloud());
+        if self.claude_cfg.enabled {
+            return "Auto: Claude when it helps, a local model for anything sensitive".into();
+        }
+        match (local, cloud) {
+            (true, true) if self.cloud_first => "Auto: your cloud provider, and a local model for anything sensitive".into(),
+            (true, true) => "Auto: your local model, with your cloud provider as backup".into(),
+            (false, true) => "Using your cloud provider for everything (no local model set up)".into(),
+            _ => "Using your local model; nothing leaves this machine".into(),
+        }
+    }
+
     pub async fn list_engines(&self, session_id: Option<&str>) -> EngineList {
-        let mut list = vec![
-            Engine { id: engines::AUTO.into(), label: "Auto (recommended)".into(), kind: "auto", cloud: false },
-            Engine { id: engines::CLAUDE_CODE.into(), label: "Claude Code (its own agent loop)".into(), kind: "claude_code", cloud: true },
-        ];
-        for m in &self.claude_cfg.inference_models {
-            list.push(Engine { id: format!("claude:{m}"), label: format!("Claude {m} (Loki's loop)"), kind: "claude", cloud: true });
+        let mut list = vec![Engine { id: engines::AUTO.into(), label: "Auto (recommended)".into(), kind: "auto", cloud: false }];
+        if self.claude_cfg.enabled {
+            list.push(Engine { id: engines::CLAUDE_CODE.into(), label: "Claude Code (its own agent loop)".into(), kind: "claude_code", cloud: true });
+            for m in &self.claude_cfg.inference_models {
+                list.push(Engine { id: format!("claude:{m}"), label: format!("Claude {m} (Loki's loop)"), kind: "claude", cloud: true });
+            }
         }
         for m in &self.agy_cfg.models {
             list.push(Engine { id: format!("agy:{m}"), label: format!("Agy {m} (Loki's loop)"), kind: "agy", cloud: true });
@@ -621,6 +640,7 @@ impl Core {
             default: self.engine_settings.lock().unwrap().default_engine.clone().unwrap_or_else(|| engines::AUTO.to_string()),
             session,
             claude_mode: self.claude_cfg.mode,
+            summary: self.auto_summary(),
         }
     }
 
@@ -818,7 +838,7 @@ impl Core {
         let expansion = {
             let engine_now = self.effective_engine(session_id);
             let delegated_now = engine_now == engines::CLAUDE_CODE
-                || (engine_now == engines::AUTO && self.claude_cfg.mode == crate::config::ClaudeMode::Delegated);
+                || (engine_now == engines::AUTO && self.claude_cfg.enabled && self.claude_cfg.mode == crate::config::ClaudeMode::Delegated);
             if allow_routines && !delegated_now { crate::commands::expand(&message) } else { None }
         };
         let (history, active_routine_session, force_local, claude_synced, summary, summarized_upto, private_turns) = {
@@ -870,7 +890,7 @@ impl Core {
         // when explicitly chosen; any other engine runs in Loki's own loop below.
         let delegated = match engine.as_str() {
             engines::CLAUDE_CODE => true,
-            engines::AUTO => self.claude_cfg.mode == crate::config::ClaudeMode::Delegated,
+            engines::AUTO => self.claude_cfg.enabled && self.claude_cfg.mode == crate::config::ClaudeMode::Delegated,
             _ => false,
         };
 
@@ -1022,6 +1042,7 @@ impl Core {
                 // `auto` in inference mode: Claude (as a pure model) first, unless it's out of
                 // usage or this message must stay local; then the usual chain.
                 if engine == engines::AUTO
+                    && self.claude_cfg.enabled
                     && self.claude_cfg.mode == crate::config::ClaudeMode::Inference
                     && !local_only
                     && allow_routines
@@ -1033,8 +1054,15 @@ impl Core {
                         None => chain.push(self.claude_inference(self.claude_cfg.inference_model.clone(), session_id)),
                     }
                 }
-                chain.push(self.llm.clone());
-                chain.extend(self.fallbacks.iter().filter(|p| !(local_only && p.is_cloud())).cloned());
+                if self.cloud_first && !local_only && engine == engines::AUTO {
+                    // Everything that is not sensitive goes to the cloud provider first; the local model is the backup.
+                    chain.extend(self.fallbacks.iter().filter(|p| p.is_cloud()).cloned());
+                    chain.push(self.llm.clone());
+                    chain.extend(self.fallbacks.iter().filter(|p| !p.is_cloud()).cloned());
+                } else {
+                    chain.push(self.llm.clone());
+                    chain.extend(self.fallbacks.iter().filter(|p| !(local_only && p.is_cloud())).cloned());
+                }
             }
             explicit => {
                 let provider = self
@@ -1531,6 +1559,11 @@ impl Core {
                     list.insert(at, z);
                 }
                 list.push(status);
+            }
+        }
+        if let Some(start) = crate::needs_you::start_here_briefing(&crate::profile::get()).and_then(|b| serde_json::to_value(b).ok()) {
+            if let Some(list) = v["briefings"].as_array_mut() {
+                list.insert(0, start);
             }
         }
         v

@@ -924,7 +924,7 @@ mod tests {
     #[test]
     fn starter_properties_and_the_energy_role() {
         let s = Profile::starter();
-        assert_eq!(s.daily.properties.len(), 7);
+        assert_eq!(s.daily.properties.len(), 4);
         let e = s.energy().unwrap();
         assert_eq!(e.key, "starting_state");
         assert_eq!((s.energy_mode("Depleted"), s.energy_mode("partial"), s.energy_mode("Fresh"), s.energy_mode(""), s.energy_mode("???")), ("low", "gentle", "normal", "normal", "normal"));
@@ -1049,10 +1049,10 @@ mod tests {
         let bod = s.render("{{properties:bod}}");
         assert!(bod.contains("**Sleep**") && bod.contains("`sleep_h`") && bod.contains("one of Fresh / Partial / Depleted") && bod.contains("the number only"), "{bod}");
         assert!(!bod.contains("Depletion"), "depletion is asked at EOD");
-        assert!(s.render("{{properties:eod}}").contains("`depletion_state`"));
+        assert!(s.render("{{properties:eod}}").contains("`day_rating`"));
         assert!(s.render("{{properties:ghost}}").starts_with("(No properties"));
         let e = s.render("{{energy_note}}");
-        assert!(e.contains("Starting state") && e.contains("**Depleted**") && e.contains("**Partial**") && e.contains("decline"), "{e}");
+        assert!(e.contains("Energy this morning") && e.contains("**Depleted**") && e.contains("**Partial**") && e.contains("decline"), "{e}");
         let d = Profile::default();
         assert_eq!(d.render("{{energy_note}}"), "");
         assert_eq!(d.render("{{section.tasks}} {{vault.inbox}} {{location.name}}"), "Tasks Inbox (not set)");
