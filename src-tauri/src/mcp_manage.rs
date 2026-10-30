@@ -255,7 +255,7 @@ mod tests {
     #[test]
     fn validation_refuses_anything_that_could_smuggle_a_shell() {
         assert!(validate(&s("good-one", Some("npx"), None)).is_ok());
-        assert!(validate(&s("good-two", None, Some("http://100.64.0.12:8096/mcp"))).is_ok());
+        assert!(validate(&s("good-two", None, Some("http://100.64.0.10:8096/mcp"))).is_ok());
         for bad in [s("Bad Name", Some("npx"), None), s("a_b", Some("npx"), None), s("loki-mcp", Some("npx"), None), s("x", Some("npx -y thing"), None), s("x", Some("sh;rm"), None), s("x", Some("$(id)"), None), s("x", None, Some("file:///etc/passwd")), s("x", None, None), s("x", Some("npx"), Some("http://a"))] {
             assert!(validate(&bad).is_err(), "{:?}", bad.name);
         }

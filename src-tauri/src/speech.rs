@@ -20,7 +20,7 @@ pub struct SpeechConfig {
 }
 
 fn default_worker_url() -> String {
-    "http://100.64.0.13:8100".to_string()
+    std::env::var("LOKI_SPEECH_URL").unwrap_or_else(|_| "http://127.0.0.1:8100".to_string())
 }
 
 impl Default for SpeechConfig {

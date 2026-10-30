@@ -1699,7 +1699,7 @@ async fn latest_dated(obs: &ObsidianClient, folder: &str, suffix: &str) -> Optio
 }
 
 pub fn leads_url() -> String {
-    std::env::var("LOKI_LEADS_URL").unwrap_or_else(|_| "http://100.64.0.12:8030".to_string())
+    std::env::var("LOKI_LEADS_URL").unwrap_or_else(|_| "http://127.0.0.1:8030".to_string())
 }
 
 async fn leads_stats() -> Option<Value> {
@@ -2193,7 +2193,7 @@ mod tests {
         let r = rhythm_briefing(&days).unwrap();
         assert!(r.blurb.contains("sleep 6.5 h") && r.blurb.contains("216.0 → 214.8") && r.blurb.contains("2 of 2 starts Partial"), "{}", r.blurb);
         assert_eq!(r.series[0].points, vec![Some(6.0), Some(7.0), None]);
-        let ts = "100.64.0.12   loki-host  user@  linux  -\n100.64.0.11    homeserver  tagged-devices  linux  active; exit node; direct 1.2.3.4:41641\n100.64.0.14   hub  user@  linux  idle, tx 1 rx 2\n100.64.0.15  austinphone  Awzy11@  android  offline\n";
+        let ts = "100.64.0.10    loki-host  user@  linux  -\n100.64.0.11    homeserver  tagged-devices  linux  active; exit node; direct 1.2.3.4:41641\n100.64.0.14   hub  user@  linux  idle, tx 1 rx 2\n100.64.0.15  austinphone  Awzy11@  android  offline\n";
         let dev = parse_tailscale(ts);
         assert_eq!(dev.len(), 4);
         assert!(dev[1].1.starts_with("active"));

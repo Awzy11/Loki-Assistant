@@ -993,6 +993,20 @@ async fn local_with_pattern(client: &reqwest::Client, input: &str, pattern: &str
     local_chat(client, model, messages, format).await
 }
 
+/// Where the local model runs: `LOKI_OLLAMA_URL`, else the `[llm]` host and port of config.toml, else this machine.
+fn ollama_base() -> &'static str {
+    static BASE: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    BASE.get_or_init(|| {
+        if let Ok(u) = std::env::var("LOKI_OLLAMA_URL") {
+            return u.trim_end_matches('/').to_string();
+        }
+        match crate::config::load().map(|c| c.llm) {
+            Ok(crate::config::LlmBackend::Ollama { host, port, .. }) => format!("http://{host}:{port}"),
+            _ => "http://127.0.0.1:11434".to_string(),
+        }
+    })
+}
+
 async fn local_chat(client: &reqwest::Client, model: &str, messages: Vec<serde_json::Value>, format: Option<serde_json::Value>) -> Result<String, String> {
     use futures_util::StreamExt;
     // The same context size Loki's own chat uses: Ollama reloads the whole model when a request asks for a different one, and the gateway
@@ -1005,7 +1019,7 @@ async fn local_chat(client: &reqwest::Client, model: &str, messages: Vec<serde_j
         body["format"] = f;
     }
     let run = async {
-        let res = client.post("http://100.64.0.13:11434/api/chat").json(&body).send().await.map_err(|e| format!("the local model did not answer: {e}"))?;
+        let res = client.post(format!("{}/api/chat", ollama_base())).json(&body).send().await.map_err(|e| format!("the local model did not answer: {e}"))?;
         if !res.status().is_success() {
             return Err(format!("the local model said {}", res.status()));
         }

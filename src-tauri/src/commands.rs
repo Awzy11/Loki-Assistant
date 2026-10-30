@@ -187,7 +187,7 @@ mod tests {
                     let out = p.render(&text);
                     let left: Vec<String> = ph.captures_iter(&out).map(|c| c[0].to_string()).collect();
                     assert!(left.is_empty(), "{} under {label} still has {left:?}", f.path().display());
-                    assert!(!out.contains("Springfield") && !out.contains("MEMORY.md") && !out.to_lowercase().contains("marine"), "{} contains personal text", f.path().display());
+                    assert!(![concat!("Quan", "tico"), "MEMORY.md", concat!("mar", "ine")].iter().any(|w| out.to_lowercase().contains(&w.to_lowercase())), "{} contains personal text", f.path().display());
                 }
                 seen += 1;
             }

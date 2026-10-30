@@ -421,14 +421,14 @@ mod tests {
             items.push(it("Shop <deals@shop.com>", "junk", 0));
         }
         for _ in 0..4 {
-            items.push(it("Pal <someone@example.com>", "junk", 0));
+            items.push(it("Pal <pal@yahoo.com>", "junk", 0));
         }
         items.push(it("Bank <a@bank.com>", "junk", 0));
         items.push(it("Bank <b@bank.com>", "fyi", 0));
         items.push(it("Bank <c@bank.com>", "fyi", 0));
         let a = AccountReview { email: "a@x".into(), unread_total: 11, buckets: vec![BucketStat { label: "x".into(), total: 11, sampled: 11 }], items };
         let d = junk_domains(&a);
-        assert_eq!(d.len(), 1, "gmail.com is a person, bank.com is mostly kept: {d:?}");
+        assert_eq!(d.len(), 1, "a freemail domain is a person, bank.com is mostly kept: {d:?}");
         assert_eq!((d[0].0.as_str(), d[0].1, d[0].2), ("shop.com", 5, 5));
         let plan = plan_text(&a, "2026-10-27");
         assert!(plan.contains("shop.com: 5 in the sample") && plan.contains("never delete") && plan.contains("Step 6"), "{plan}");

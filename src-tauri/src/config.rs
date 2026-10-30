@@ -382,7 +382,7 @@ impl Config {
 /// present, valid, or even exists at all.
 #[derive(Debug, Clone, Deserialize)]
 pub struct DesktopConfig {
-    /// Where the real `Core` lives — e.g. `http://100.64.0.12:8420` (a `loki-server`
+    /// Where the real `Core` lives — e.g. `http://100.64.0.10:8420` (a `loki-server`
     /// instance's Tailscale IP:port; matches the pattern already proven to work for this
     /// deployment — see the README's Routine Mode / testing notes on why the Tailscale IP
     /// directly, not `https://loki.lan/`, sidesteps the self-signed-cert trust problem a

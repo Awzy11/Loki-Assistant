@@ -45,7 +45,7 @@ port = 11434
 model = "nomic-embed-text"
 
 [obsidian]
-host = "192.168.50.153"  # Pi 5 vault server, LAN IP (or Tailscale IP if remote)
+host = "192.0.2.10"  # Pi 5 vault server, LAN IP (or Tailscale IP if remote)
 port = 27123
 api_key = "REPLACE_ME"
 
@@ -84,7 +84,7 @@ api_key = "REPLACE_ME"
 # https://loki.lan/, since a webview is stricter than a browser about trusting a self-signed
 # cert (same reason this session's own Playwright testing used the Tailscale IP directly).
 # [desktop]
-# server_url = "http://100.64.0.12:8420"
+# server_url = "http://100.64.0.10:8420"
 
 # Optional, inside [claude]: lets approvals and device tools reach the Loki UI during Claude turns.
 #   bridge_binary = "/home/user/Desktop/Loki/src-tauri/target/release/loki-bridge-mcp"
@@ -93,6 +93,6 @@ api_key = "REPLACE_ME"
 
 # Desktop app only (~/.config/loki/config.toml on the machine running the app):
 # [desktop]
-# server_url    = "http://100.64.0.12:8420"
+# server_url    = "http://100.64.0.10:8420"
 # device_write  = true    # allow device_write_file / device_edit_file (each still asks you)
 # device_shell  = false   # allow device_run_command (OFF by default; each still asks you)

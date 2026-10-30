@@ -7,7 +7,7 @@ const now = Date.now();
 const d = (days: number) => now - days * 86_400_000;
 const mk = (account: string, id: string, from: string, subject: string, days: number, unread: boolean, category: string, urgency: string, cls: string, why: string, extra: object = {}) =>
   ({ account, id, from, subject, at_ms: d(days), unread, snippet: "", category, urgency, class: cls, reply: false, why, quadrant: "", gain: "", next: "", ...extra });
-const A = "someone@example.com", B = "someone@example.com";
+const A = "sample.one@example.com", B = "sample.two@example.com";
 const items = [
   mk(A, "1", "Example Bank <alerts@bank.example>", "Statement ready for October", 0.2, true, "finance", "routine", "receipt", "monthly statement", { quadrant: "q4" }),
   mk(A, "2", "Course Office <office@school.example>", "Assignment 2304 due Friday", 1, false, "school", "urgent", "action", "deadline this week", { quadrant: "q1", gain: "a", next: "open the prompt, outline in 30 minutes" }),
@@ -28,7 +28,7 @@ const real = window.fetch.bind(window);
 window.fetch = (input: RequestInfo | URL, init?: RequestInit) => {
   const u = String(input);
   if (u.includes("/api/v1/mail/inbox/message")) return Promise.resolve(new Response(JSON.stringify({ account: A, id: "2", from: "Course Office <office@school.example>", to: A, cc: "", subject: "Assignment 2304 due Friday", date: "Mon, 26 Oct 2026 09:12:00 -0400", body: "Hello,\n\nThis is a reminder that the 2304 writing assignment is due Friday at 1700.\nSubmission link: https://school.example/submit/2304\n\nThanks,\nCourse Office", attachments: ["Prompt.pdf"], unread: false, link: "https://mail.google.com/" })));
-  if (u.includes("/api/v1/mail/inbox/draft")) return Promise.resolve(new Response(JSON.stringify({ draft: "Hi,\n\nThursday at 10:00 works for me.\n\nSam", saved: "Saved as a draft in someone@example.com. Nothing was sent." })));
+  if (u.includes("/api/v1/mail/inbox/draft")) return Promise.resolve(new Response(JSON.stringify({ draft: "Hi,\n\nThursday at 10:00 works for me.\n\nSam", saved: "Saved as a draft in sample.one@example.com. Nothing was sent." })));
   if (u.includes("/api/v1/mail/inbox")) return Promise.resolve(new Response(JSON.stringify(page)));
   return real(input, init);
 };

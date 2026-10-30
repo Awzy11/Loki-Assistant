@@ -6,8 +6,8 @@ desktop app, the Omarchy sidebar, and any future client — is a thin client of 
 client only: sends messages, renders events, answers approval prompts, and (optionally) runs
 device tools on the machine it runs on. If you can do those four things you have full parity.
 
-Base URL examples: `https://loki.lan`, `https://loki-host.example-tailnet.ts.net:8443`,
-`http://100.64.0.12:8420`. All `/api/*` calls except `/api/login` need
+Base URL examples: `https://loki.lan`, `https://loki-server.your-tailnet.ts.net:8443`,
+`http://100.64.0.10:8420`. All `/api/*` calls except `/api/login` need
 `Authorization: Bearer <token>`.
 
 ## 1. Auth

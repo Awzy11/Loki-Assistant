@@ -643,7 +643,7 @@ mod tests {
     fn parses_message_metadata_and_bodies() {
         let m = json!({"id": "18c", "internalDate": "1792000000000", "snippet": "Can you send the Q3 numbers&#39; summary?", "labelIds": ["INBOX", "UNREAD"],
             "payload": {"headers": [{"name": "From", "value": "\"Col Lee\" <sinclair@example.mil>"}, {"name": "subject", "value": "Q3 numbers"}]}});
-        let meta = parse_meta("someone@example.com", &m).unwrap();
+        let meta = parse_meta("me@example.com", &m).unwrap();
         assert_eq!((meta.id.as_str(), meta.subject.as_str(), meta.unread), ("18c", "Q3 numbers", true));
         assert_eq!(sender_name(&meta.from), "Col Lee");
         assert!(meta.snippet.contains("numbers' summary"));
