@@ -994,17 +994,40 @@ async fn local_with_pattern(client: &reqwest::Client, input: &str, pattern: &str
 }
 
 async fn local_chat(client: &reqwest::Client, model: &str, messages: Vec<serde_json::Value>, format: Option<serde_json::Value>) -> Result<String, String> {
-    let mut body = serde_json::json!({ "model": model, "stream": false, "think": false, "options": { "temperature": 0.2, "num_ctx": 16384, "num_predict": 4096 }, "messages": messages });
+    use futures_util::StreamExt;
+    // The same context size Loki's own chat uses: Ollama reloads the whole model when a request asks for a different one, and the gateway
+    // alternates with chat. Streamed, so that giving up (the timeout below) closes the connection and Ollama stops generating; a
+    // non-streamed request that is abandoned keeps running on the GPU and starves the next one.
+    let num_ctx = crate::context_stats::get().num_ctx;
+    let mut body = serde_json::json!({ "model": model, "stream": true, "think": false, "options": { "temperature": 0.2, "num_ctx": num_ctx, "num_predict": 4096 }, "messages": messages });
     let wants_json = format.is_some();
     if let Some(f) = format {
         body["format"] = f;
     }
-    let res = client.post("http://100.64.0.13:11434/api/chat").timeout(std::time::Duration::from_secs(280)).json(&body).send().await.map_err(|e| format!("the local model did not answer: {e}"))?;
-    if !res.status().is_success() {
-        return Err(format!("the local model said {}", res.status()));
-    }
-    let v: serde_json::Value = res.json().await.map_err(|e| e.to_string())?;
-    let text = v["message"]["content"].as_str().unwrap_or("").trim().to_string();
+    let run = async {
+        let res = client.post("http://100.64.0.13:11434/api/chat").json(&body).send().await.map_err(|e| format!("the local model did not answer: {e}"))?;
+        if !res.status().is_success() {
+            return Err(format!("the local model said {}", res.status()));
+        }
+        let (mut stream, mut buf, mut text) = (res.bytes_stream(), String::new(), String::new());
+        'read: while let Some(chunk) = stream.next().await {
+            buf.push_str(&String::from_utf8_lossy(&chunk.map_err(|e| format!("the local model stopped mid-answer: {e}"))?));
+            while let Some(i) = buf.find('\n') {
+                let line: String = buf.drain(..=i).collect();
+                let Ok(v) = serde_json::from_str::<serde_json::Value>(line.trim()) else { continue };
+                if let Some(err) = v["error"].as_str() {
+                    return Err(format!("the local model reported: {err}"));
+                }
+                text.push_str(v["message"]["content"].as_str().unwrap_or(""));
+                if v["done"].as_bool().unwrap_or(false) {
+                    break 'read;
+                }
+            }
+        }
+        Ok(text)
+    };
+    let text = tokio::time::timeout(std::time::Duration::from_secs(280), run).await.map_err(|_| "the local model took longer than 280 seconds, so the call was cancelled".to_string())??;
+    let text = text.trim().to_string();
     if text.is_empty() {
         return Err("the local model returned nothing".into());
     }
