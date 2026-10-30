@@ -229,8 +229,9 @@ pub struct AgyConfig {
     pub timeout_secs: u64,
 }
 
+/// No Agy models unless you list them under `[agy]`: the engine is an optional extra, not part of a fresh setup.
 fn default_agy_models() -> Vec<String> {
-    ["gemini-3.1-pro-high", "gemini-3.8-flash-high", "claude-sonnet-4-6", "claude-opus-4-6-thinking"].iter().map(|s| s.to_string()).collect()
+    Vec::new()
 }
 
 fn default_agy_timeout() -> u64 {
