@@ -710,7 +710,7 @@ export function parseFixOutcome(job: TroubleshootJob): FixOutcome {
 }
 
 
-// ---- speech (STT/TTS through the GPU box's worker) ----
+// ---- speech (STT/TTS through the model server's worker) ----
 
 export async function getSpeechStatus(): Promise<{ configured: boolean; voice: string }> {
   try {
@@ -721,7 +721,7 @@ export async function getSpeechStatus(): Promise<{ configured: boolean; voice: s
   }
 }
 
-/** Sends a recording to the speech-to-text model on the GPU box; resolves to the transcript. */
+/** Sends a recording to the speech-to-text model on the model server; resolves to the transcript. */
 export async function transcribeAudio(blob: Blob): Promise<string> {
   const res = await fetch("/api/v1/stt", {
     method: "POST",
@@ -732,7 +732,7 @@ export async function transcribeAudio(blob: Blob): Promise<string> {
   return (await res.json()).text as string;
 }
 
-/** Asks the text-to-speech model on the GPU box to read `text`; resolves to the audio. */
+/** Asks the text-to-speech model on the model server to read `text`; resolves to the audio. */
 export async function synthesizeSpeech(text: string): Promise<Blob> {
   const res = await fetch("/api/v1/tts", {
     method: "POST",
@@ -1007,7 +1007,7 @@ export type LeadDetail = Lead & {
 export type LeadFacets = { total: number; kind: Record<string, number>; source: Record<string, number>; tool: Record<string, number>; status: Record<string, number>; process: Record<string, number>; effort: Record<string, number>; flags: Record<string, number> };
 export type LeadFamily = { id: number; label: string; reuse: string; size: number; steps: LeadStep[]; members: Lead[] };
 
-/** The leads app's API (leads.lan), reached through Loki's server. */
+/** The leads app's API (the leads app), reached through Loki's server. */
 export async function leadsApi<T = unknown>(path: string, init: RequestInit = {}): Promise<T> {
   const res = await authed(`/api/v1/leads/${path}`, { ...init, headers: { ...(init.headers ?? {}), ...(init.body ? { "Content-Type": "application/json" } : {}) } });
   return res.json();
@@ -1044,7 +1044,7 @@ export async function backlogEdit(req: { path: string; action: "save" | "comment
   return (await (await authed("/api/v1/backlog/item", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(req) })).json()).message;
 }
 
-/** Asks the Ledger (finance.home) to sync now; resolves with what Loki did. */
+/** Asks the Ledger (the ledger) to sync now; resolves with what Loki did. */
 export async function financeSyncNow(): Promise<string> {
   return (await (await authed("/api/v1/finance/sync", { method: "POST" })).json()).message;
 }

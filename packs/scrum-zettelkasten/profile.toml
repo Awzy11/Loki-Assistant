@@ -39,6 +39,13 @@ name = ""     # e.g. "Sam"
 about = ""    # a sentence of context, e.g. "a nurse with two kids and a marathon in spring"
 email = ""    # contact address for web-push (optional)
 
+[links]
+# Where the dashboard cards link to, if you run these yourself (leave blank for no link).
+news = ""
+leads = ""
+workflows = ""   # your n8n address; each workflow links to <workflows>/workflow/<id>
+zotero = ""
+
 [location]
 # Weather needs a name and both coordinates; leave them out and the weather card is simply not shown.
 name = ""
@@ -166,20 +173,6 @@ tabs = ["shape"]
 todo = "close the day"
 
 [[routines]]
-id = "depth-block"
-label = "Start a deep-work block"
-hint = "Launch ritual before focused work."
-period = "anytime"
-tabs = ["shape"]
-
-[[routines]]
-id = "depth-pause"
-label = "Pause the block"
-hint = "Records progress and marks the current window."
-period = "anytime"
-tabs = ["shape"]
-
-[[routines]]
 id = "haid"
 label = "How am I doing?"
 hint = "Energy and performance trend check."
@@ -201,13 +194,6 @@ period = "anytime"
 tabs = ["shape", "rhythm"]
 
 [[routines]]
-id = "csc-schedule"
-label = "Add a School schedule"
-hint = "Parses a chunk of the School schedule into Upcoming Events and daily notes."
-period = "anytime"
-tabs = ["countdowns"]
-
-[[routines]]
 id = "bow"
 label = "Plan the week"
 hint = "Monday sprint launch: capacity, backlog pull, week map."
@@ -222,13 +208,6 @@ hint = "Sprint review and retrospective, then archives the week."
 period = "weekly"
 tabs = ["week"]
 todo = "close the week"
-
-[[routines]]
-id = "slow-check"
-label = "Read the sprint"
-hint = "Reads the current sprint note."
-period = "anytime"
-tabs = ["week"]
 
 [[routines]]
 id = "bom"
@@ -252,57 +231,9 @@ period = "anytime"
 tabs = ["backlog"]
 
 [[routines]]
-id = "align"
-label = "Check knowledge against action"
-hint = "Audits whether your actions match what you've learned."
-period = "anytime"
-tabs = ["backlog"]
-
-[[routines]]
-id = "news-digest"
-label = "Run the news digest"
-hint = "Runs the morning news digest now (the same workflow that runs at 04:30; takes about 12 minutes)."
-period = "daily"
-tabs = ["news", "signals"]
-run = "workflow"
-
-[[routines]]
-id = "market-watch"
-label = "Run market watch"
-hint = "Runs the weekly market and sentiment research now."
-period = "weekly"
-tabs = ["news", "signals"]
-run = "workflow"
-
-[[routines]]
-id = "leads-scan"
-label = "Run the lead scan"
-hint = "Scans the Automation Leads feeds, ranks them and writes today's note (about 2 minutes)."
-period = "daily"
-tabs = ["leads"]
-run = "workflow"
-
-[[routines]]
 id = "inbox-triage"
 label = "Triage the vault inbox"
 hint = "Routes everything in 00 - Inbox with the two-matrix filter."
 period = "anytime"
-tabs = ["saved"]
+tabs = ["backlog"]
 
-[[routines]]
-id = "yt-wisdom"
-label = "Save a YouTube video"
-hint = "Extracts wisdom from a video into a source note."
-period = "anytime"
-tabs = ["saved"]
-input = "url"
-ask = "Paste a YouTube link"
-
-[[routines]]
-id = "substack-wisdom"
-label = "Save a Substack post"
-hint = "Extracts wisdom from a post into a source note."
-period = "anytime"
-tabs = ["saved"]
-input = "url"
-ask = "Paste a Substack link"

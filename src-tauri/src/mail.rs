@@ -464,7 +464,7 @@ pub async fn tool_act(action: &str, args: &Value) -> Result<String, String> {
     Ok(format!("{}: {} messages {done}. {} more still match.", acct.email, ids.len(), actual.saturating_sub(ids.len())))
 }
 
-/// A click on the dashboard (the owner's own action, no model involved): mark read/unread or move to Trash for specific
+/// A click on the dashboard (the user's own action, no model involved): mark read/unread or move to Trash for specific
 /// message ids in one account. Trash is never permanent.
 pub async fn act_ids(account: &str, ids: &[String], action: &str) -> Result<usize, String> {
     let cfg = load_config().ok_or("Mail isn't set up on this server")?;
@@ -511,7 +511,7 @@ pub async fn tool_draft(args: &Value) -> Result<String, String> {
     }
     let d = api_post(&token, "drafts", &payload).await?;
     *data_cache().lock().unwrap() = None;
-    Ok(format!("Saved as a draft in {} (draft id {}). Nothing was sent; the owner reviews and sends it himself.", acct.email, d["id"].as_str().unwrap_or("?")))
+    Ok(format!("Saved as a draft in {} (draft id {}). Nothing was sent; the user reviews and sends it themselves.", acct.email, d["id"].as_str().unwrap_or("?")))
 }
 
 /// What the local model gets to read about one message, as text lines (for `mail_inbox`).
@@ -555,7 +555,7 @@ pub async fn tool_read(args: &Value) -> Result<String, String> {
     Err("no message with that id in the accounts searched".into())
 }
 
-/// One message for the in-app viewer (the owner's own click): headers, readable text (HTML tags removed, never rendered as
+/// One message for the in-app viewer (the user's own click): headers, readable text (HTML tags removed, never rendered as
 /// HTML), attachment names and a Gmail link. Reading does not mark it read.
 pub async fn read_message(account: &str, id: &str) -> Result<Value, String> {
     let cfg = load_config().ok_or("Mail isn't set up on this server")?;
@@ -642,10 +642,10 @@ mod tests {
     #[test]
     fn parses_message_metadata_and_bodies() {
         let m = json!({"id": "18c", "internalDate": "1792000000000", "snippet": "Can you send the Q3 numbers&#39; summary?", "labelIds": ["INBOX", "UNREAD"],
-            "payload": {"headers": [{"name": "From", "value": "\"Col Lee\" <sinclair@example.mil>"}, {"name": "subject", "value": "Q3 numbers"}]}});
+            "payload": {"headers": [{"name": "From", "value": "\"Col Rivera\" <rivera@example.mil>"}, {"name": "subject", "value": "Q3 numbers"}]}});
         let meta = parse_meta("me@example.com", &m).unwrap();
         assert_eq!((meta.id.as_str(), meta.subject.as_str(), meta.unread), ("18c", "Q3 numbers", true));
-        assert_eq!(sender_name(&meta.from), "Col Lee");
+        assert_eq!(sender_name(&meta.from), "Col Rivera");
         assert!(meta.snippet.contains("numbers' summary"));
         assert_eq!(sender_name("plain@example.com"), "plain@example.com");
         assert_eq!(sender_name("<a@b.c>"), "a@b.c");

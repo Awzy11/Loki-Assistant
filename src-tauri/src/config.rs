@@ -6,7 +6,7 @@ use std::path::PathBuf;
 /// `[embedding]` sections — they don't have to be the same vendor (e.g. a cloud chat model
 /// paired with local embeddings).
 ///
-/// Not on this list, deliberately: the owner's personal Claude Code CLI subscription
+/// Not on this list, deliberately: the user's personal Claude Code CLI subscription
 /// (`crate::claude::ClaudeClient`). That's a separate, non-BYOK escalation feature — see its
 /// own doc comment and `providers::LlmProvider`'s.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -66,7 +66,7 @@ pub struct ClaudeConfig {
     #[serde(default = "default_claude_timeout_secs")]
     pub timeout_secs: u64,
     /// Working directory for Routine Mode's headless `claude` sessions specifically — the
-    /// vault-aware CLAUDE.md project directory (e.g. `/home/user/Desktop`), so command
+    /// vault-aware CLAUDE.md project directory (e.g. `/home/you/Desktop`), so command
     /// files, CLAUDE.md, and the vault's MCP config resolve exactly as they do in an
     /// interactive session. No default on purpose: `escalate_to_claude` deliberately stays
     /// cwd-agnostic (it's a vault-context-free "answer one question" bridge), but Routine
@@ -248,7 +248,7 @@ pub struct RemoteConfig {
     /// Shell snippet run before every command on a host (`[remote.preludes] laptop = '''…'''`).
     /// An SSH session doesn't inherit a desktop session's environment, so for a laptop this
     /// discovers the running Hyprland/Wayland/D-Bus session and puts `omarchy-*` on the PATH.
-    /// Set by the owner in config, never by the model, and not shown in approval prompts.
+    /// Set by the user in config, never by the model, and not shown in approval prompts.
     #[serde(default)]
     pub preludes: std::collections::HashMap<String, String>,
 }
@@ -385,7 +385,7 @@ pub struct DesktopConfig {
     /// Where the real `Core` lives — e.g. `http://100.64.0.10:8420` (a `loki-server`
     /// instance's Tailscale IP:port; matches the pattern already proven to work for this
     /// deployment — see the README's Routine Mode / testing notes on why the Tailscale IP
-    /// directly, not `https://loki.lan/`, sidesteps the self-signed-cert trust problem a
+    /// directly, not `https://loki.example.org/`, sidesteps the self-signed-cert trust problem a
     /// webview is stricter about than a full browser). Defaults to `127.0.0.1:8420` for the
     /// common case of running the desktop app on the same machine as `loki-server` itself.
     #[serde(default = "default_desktop_server_url")]

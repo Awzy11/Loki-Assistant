@@ -81,7 +81,7 @@ export default function LeadsDashboard({ onAsk }: { onAsk: (prompt: string) => v
           <button type="button" className="loki-chipbtn" onClick={() => void leadsDownload(`export?${query(f)}&fmt=json`, "leads.json").catch((e) => setError(String(e)))}>Export JSON</button>
         </div>
       </div>
-      <p className="loki-home-note">Automation requests from forums, sorted and ranked. Nothing is posted anywhere: reply drafts are text you send yourself. Same data and controls as leads.lan.</p>
+      <p className="loki-home-note">Automation requests from forums, sorted and ranked. Nothing is posted anywhere: reply drafts are text you send yourself. Same data and controls as the leads app.</p>
       {error && <div className="loki-error">{error}</div>}
       {note && <div className="mx-notice">{note}</div>}
       <RoutineBar tab="leads" />
@@ -142,7 +142,6 @@ export default function LeadsDashboard({ onAsk }: { onAsk: (prompt: string) => v
         ))}
       </div>
       {items && items.length > shown && <p style={{ marginTop: 12 }}><button type="button" className="loki-chipbtn" onClick={() => setShown((n) => n + 40)}>Show 40 more</button></p>}
-      <p style={{ marginTop: 14 }}><a className="loki-chipbtn" href="https://leads.lan/" target="_blank" rel="noreferrer noopener">Open leads.lan ↗</a></p>
 
       {openId !== null && <LeadPanel id={openId} onClose={() => setOpenId(null)} onOpen={setOpenId} onChanged={() => void load()} onAsk={onAsk} />}
     </div>

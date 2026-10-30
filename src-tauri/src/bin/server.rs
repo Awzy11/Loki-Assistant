@@ -17,7 +17,7 @@ async fn main() -> anyhow::Result<()> {
     if let Some(password) = auth::ensure_credentials_exist()? {
         println!("==============================================================");
         println!(" First run — created login credentials for the Loki API/UI:");
-        println!("   username: user");
+        println!("   username: loki");
         println!("   password: {password}");
         println!(" This is the only time this password is shown. Log in once per");
         println!(" device via the Loki app's login screen — it exchanges this for");

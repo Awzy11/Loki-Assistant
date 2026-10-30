@@ -367,7 +367,7 @@ pub fn router(core: Arc<Core>, static_dir: Option<PathBuf>) -> Router {
         .with_state(core.clone());
 
     // A separate token from the rest of `/api/v1/*` — this one gets handed to the Pebble
-    // Index 01's phone companion app, a *device*, not typed into Settings once by the owner
+    // Index 01's phone companion app, a *device*, not typed into Settings once by the user
     // himself. `webhook_voice_note` shares `v1_chat`'s underlying turn logic (`chat_turn`) —
     // a voice note is just a chat message from a different kind of caller — so conversation
     // logging to `98 - Loki Conversations/` is automatic, for free, via the same path every
@@ -738,7 +738,7 @@ async fn v1_mail_review_status(State(core): State<Arc<Core>>) -> Json<serde_json
     Json(core.mail_review_status())
 }
 
-/// `GET /api/v1/mail/review` — the review as a page (contains senders and subjects: the owner's screens only).
+/// `GET /api/v1/mail/review` — the review as a page (contains senders and subjects: the user's screens only).
 async fn v1_mail_review(State(core): State<Arc<Core>>) -> Json<crate::needs_you::Briefing> {
     Json(core.mail_review_page())
 }
@@ -888,7 +888,7 @@ pub fn leads_path_ok(rest: &str) -> bool {
     }
 }
 
-/// `/api/v1/leads/*` — forwards to the leads app on loki-host (leads.lan's API) so every Loki client can use it. Post text
+/// `/api/v1/leads/*` — forwards to the leads app on the Loki server (the leads app's API) so every Loki client can use it. Post text
 /// and replies pass through untouched; the dashboard renders them as plain text.
 async fn v1_leads_proxy(method: Method, Path(rest): Path<String>, RawQuery(query): RawQuery, body: Bytes) -> Result<axum::response::Response, (StatusCode, String)> {
     if !leads_path_ok(&rest) || !matches!(method, Method::GET | Method::POST | Method::PATCH) {
@@ -921,10 +921,10 @@ async fn v1_news_geo(Query(params): Query<HashMap<String, String>>) -> Result<ax
     Ok(([(axum::http::header::CONTENT_TYPE, "application/json")], text).into_response())
 }
 
-/// `POST /api/v1/news/render` — turn today's digest note into the `news.lan` page. The script lives on this host
-/// (loki-host), so the n8n news workflow calls this instead of needing shell access of its own.
+/// `POST /api/v1/news/render` — turn today's digest note into the `the news page` page. The script lives on this host
+/// (the Loki server), so the n8n news workflow calls this instead of needing shell access of its own.
 async fn v1_news_render() -> Result<Json<serde_json::Value>, (StatusCode, String)> {
-    let run = tokio::process::Command::new("python3").arg("/home/user/bin/news-to-html.py").kill_on_drop(true).output();
+    let run = tokio::process::Command::new("python3").arg(std::env::var("LOKI_NEWS_RENDER").map_err(|_| (StatusCode::NOT_IMPLEMENTED, "news rendering is not configured (LOKI_NEWS_RENDER)".to_string()))?).kill_on_drop(true).output();
     let out = tokio::time::timeout(std::time::Duration::from_secs(120), run)
         .await
         .map_err(|_| (StatusCode::GATEWAY_TIMEOUT, "news-to-html.py took over 2 minutes".to_string()))?
@@ -991,6 +991,22 @@ async fn local_with_pattern(client: &reqwest::Client, input: &str, pattern: &str
     }
     messages.push(serde_json::json!({ "role": "user", "content": input }));
     local_chat(client, model, messages, format).await
+}
+
+/// The local model the gateway uses: the caller's choice, else `LOKI_GATEWAY_MODEL`, else the `[llm]` model of config.toml.
+fn gateway_model(asked: Option<&str>) -> Option<String> {
+    if let Some(m) = asked.map(str::trim).filter(|m| !m.is_empty()) {
+        return Some(m.to_string());
+    }
+    if let Ok(m) = std::env::var("LOKI_GATEWAY_MODEL") {
+        if !m.trim().is_empty() {
+            return Some(m.trim().to_string());
+        }
+    }
+    match crate::config::load().map(|c| c.llm) {
+        Ok(crate::config::LlmBackend::Ollama { model, .. }) => Some(model),
+        _ => None,
+    }
 }
 
 /// Where the local model runs: `LOKI_OLLAMA_URL`, else the `[llm]` host and port of config.toml, else this machine.
@@ -1082,12 +1098,12 @@ fn json_format(json: bool, schema: Option<&serde_json::Value>) -> Option<serde_j
     }
 }
 
-/// `POST /api/v1/ai/fabric` — one Fabric call for the n8n workflows (local-model on the local model by default; Gemini only when asked for). Fabric streams its answer and, after a
+/// `POST /api/v1/ai/fabric` — one Fabric call for the n8n workflows (the local model on the local model by default; Gemini only when asked for). Fabric streams its answer and, after a
 /// Gemini error (a usage limit, say), leaves the stream open forever; n8n's HTTP node then just reports "stream aborted". This reads
 /// the stream itself, stops at the first `complete` or `error` event, and says plainly whether the failure was a usage limit.
 async fn v1_ai_fabric(Json(req): Json<AiFabricRequest>) -> Json<serde_json::Value> {
     use futures_util::StreamExt;
-    // One call at a time: a burst of parallel requests is what hangs the model runner on the GPU box, so callers queue here instead.
+    // One call at a time: a burst of parallel requests is what hangs the model runner on the model server, so callers queue here instead.
     static SLOT: std::sync::OnceLock<tokio::sync::Semaphore> = std::sync::OnceLock::new();
     let _slot = SLOT.get_or_init(|| tokio::sync::Semaphore::new(1)).acquire().await;
     let mut engine = String::from("Fabric default");
@@ -1097,11 +1113,14 @@ async fn v1_ai_fabric(Json(req): Json<AiFabricRequest>) -> Json<serde_json::Valu
         Err(e) => return fail(e.to_string(), false),
     };
     let pattern_name = req.pattern.clone().unwrap_or_else(|| "raw_query".into());
-    // Local (local-model) is the standard; Gemini is used only when a caller asks for it by name.
+    // Local (the local model) is the standard; Gemini is used only when a caller asks for it by name.
     if req.private || req.vendor.as_deref() != Some("Gemini") {
         // Fabric stays the pattern library, but the model call is ours: Fabric cannot switch thinking off or cap the output, and it keeps
-        // its upstream call running after a caller gives up, which is what left local-model busy for half an hour.
-        let model = req.model.clone().filter(|m| m.starts_with("local-model") || m.starts_with("gemma")).unwrap_or_else(|| "local-model-1.5:35b-a3b".into());
+        // its upstream call running after a caller gives up, which is what left the model busy for half an hour.
+        let model = match gateway_model(req.model.as_deref()) {
+            Some(m) => m,
+            None => return fail("no local model is configured: set [llm] in config.toml or LOKI_GATEWAY_MODEL".into(), false),
+        };
         return match local_with_pattern(&client, &req.input, &pattern_name, &model, json_format(req.json, req.schema.as_ref())).await {
             Ok(text) => Json(serde_json::json!({ "ok": true, "text": text, "limit": false, "engine": format!("Ollama {model} (Fabric pattern {pattern_name}, thinking off)"), "error": "" })),
             Err(e) => fail(e, false),
@@ -1117,8 +1136,8 @@ async fn v1_ai_fabric(Json(req): Json<AiFabricRequest>) -> Json<serde_json::Valu
     if req.private {
         // Tier 3 (mail): never a cloud model. Keep a local model if the caller named one, else the standard local model.
         prompt["vendor"] = "Ollama".into();
-        if !prompt["model"].as_str().is_some_and(|m| m.starts_with("local-model") || m.starts_with("gemma")) {
-            prompt["model"] = "local-model-1.5:35b-a3b".into();
+        if prompt["model"].as_str().is_none_or(|m| m.is_empty()) {
+            prompt["model"] = gateway_model(None).unwrap_or_default().into();
         }
     }
     if let (Some(v), Some(m)) = (prompt["vendor"].as_str(), prompt["model"].as_str()) {
@@ -1160,7 +1179,7 @@ async fn v1_ai_fabric(Json(req): Json<AiFabricRequest>) -> Json<serde_json::Valu
 }
 
 /// `GET /api/v1/mail/newsletters?bucket=news|market&limit=` — recent messages from the senders tagged for that bucket, for the
-/// morning workflows. The text is for a local model only; the n8n workflows summarize it on local-model and nowhere else.
+/// morning workflows. The text is for a local model only; the n8n workflows summarize it on the local model and nowhere else.
 async fn v1_newsletters(Query(params): Query<HashMap<String, String>>) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
     let bucket = params.get("bucket").map(String::as_str).unwrap_or("news");
     let limit = params.get("limit").and_then(|l| l.parse().ok()).unwrap_or(12);
@@ -1346,8 +1365,10 @@ struct FixRequest {
     note: String,
 }
 
-const FIX_HOST: &str = "laptop";
-const FIX_CLI: &str = "/home/user/Desktop/Loki/src-tauri/target/release/loki-cli";
+/// The machine that runs the "Fix with Claude" helper over SSH, and where its `loki-cli` lives; unset = the feature is off.
+fn fix_target() -> Option<(String, String)> {
+    Some((std::env::var("LOKI_FIX_HOST").ok().filter(|h| !h.is_empty())?, std::env::var("LOKI_FIX_CLI").ok().filter(|c| !c.is_empty())?))
+}
 
 /// `POST /api/v1/fix` — "Fix with Claude" from a client that isn't on the laptop (web, PWA,
 /// desktop app). The source tree lives on the laptop, so this runs the laptop's
@@ -1369,12 +1390,15 @@ async fn v1_fix(Json(req): Json<FixRequest>) -> Result<Json<serde_json::Value>, 
     if crate::troubleshoot::job(&req.id).is_none() {
         return Err((StatusCode::NOT_FOUND, "unknown troubleshoot report".into()));
     }
+    let Some((fix_host, fix_cli)) = fix_target() else {
+        return Err((StatusCode::NOT_IMPLEMENTED, "the fix helper is not configured (LOKI_FIX_HOST and LOKI_FIX_CLI)".into()));
+    };
     let note_b64 = base64::engine::general_purpose::STANDARD.encode(req.note.chars().take(2000).collect::<String>().as_bytes());
-    let remote = format!("N=$(echo {note_b64} | base64 -d); {FIX_CLI} {sub} {} \"$N\"", req.id);
+    let remote = format!("N=$(echo {note_b64} | base64 -d); {fix_cli} {sub} {} \"$N\"", req.id);
     let job = crate::troubleshoot::new_job(&std::path::PathBuf::new());
     let jid = job.clone();
     tokio::spawn(async move {
-        let run = tokio::process::Command::new("ssh").args(["-o", "BatchMode=yes", "-o", "ConnectTimeout=10", FIX_HOST, &remote]).kill_on_drop(true).output();
+        let run = tokio::process::Command::new("ssh").args(["-o", "BatchMode=yes", "-o", "ConnectTimeout=10", &fix_host, &remote]).kill_on_drop(true).output();
         match tokio::time::timeout(std::time::Duration::from_secs(40 * 60), run).await {
             Ok(Ok(out)) => {
                 let text = String::from_utf8_lossy(&out.stdout).trim().to_string();
@@ -1435,7 +1459,7 @@ async fn v1_speech_status(State(core): State<Arc<Core>>) -> Json<serde_json::Val
 }
 
 /// `POST /api/v1/stt` — the raw recording (webm/ogg/mp4/wav) in the body; answers `{ "text": … }`
-/// from the speech-to-text model on the GPU box. Dictation: the text goes into the input box, not straight
+/// from the speech-to-text model on the model server. Dictation: the text goes into the input box, not straight
 /// into the conversation.
 async fn v1_stt(State(core): State<Arc<Core>>, headers: axum::http::HeaderMap, body: axum::body::Bytes) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
     if body.is_empty() {
@@ -1456,7 +1480,7 @@ struct TtsRequest {
     voice: Option<String>,
 }
 
-/// `POST /api/v1/tts` — `{ text, voice? }` → audio bytes (Kokoro on the GPU box) to play on the client.
+/// `POST /api/v1/tts` — `{ text, voice? }` → audio bytes (Kokoro on the model server) to play on the client.
 async fn v1_tts(State(core): State<Arc<Core>>, Json(req): Json<TtsRequest>) -> Result<axum::response::Response, (StatusCode, String)> {
     match crate::speech::synthesize(core.speech_config(), &req.text, req.voice.as_deref()).await {
         Ok((bytes, ct)) => Ok(([(axum::http::header::CONTENT_TYPE, ct)], bytes).into_response()),

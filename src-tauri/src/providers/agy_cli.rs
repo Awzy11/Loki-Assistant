@@ -1,4 +1,4 @@
-//! Agy (Google Antigravity's CLI) as a plus-up inference engine, on the owner's own Agy login.
+//! Agy (Google Antigravity's CLI) as a plus-up inference engine, on the user's own Agy login.
 //!
 //! Loki's loop (tools, MCP, approvals, skills, remote commands) stays in Loki; Agy only thinks.
 //! Agy is a full coding agent with its own system prompt and tools and offers no "no tools" or
@@ -185,7 +185,7 @@ mod tests {
         let p = build_prompt(&msgs, &tools);
         assert!(p.starts_with("You are being used purely as the language model"));
         assert!(p.contains("You are Loki.") && p.contains("<<TOOL_CALLS>>") && p.contains("search_tools"));
-        assert!(p.ends_with("[the owner]\nhello there\n\n[Loki]\n"));
+        assert!(p.ends_with("[User]\nhello there\n\n[Loki]\n"));
     }
 
     #[test]

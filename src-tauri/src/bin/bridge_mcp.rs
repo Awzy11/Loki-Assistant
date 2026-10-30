@@ -134,24 +134,24 @@ impl Bridge {
         }
     }
 
-    #[tool(name = "device_read_file", description = "Read a text file on the owner's computer (the device running the Loki desktop app). Returns numbered lines.")]
+    #[tool(name = "device_read_file", description = "Read a text file on the user's computer (the device running the Loki desktop app). Returns numbered lines.")]
     async fn device_read_file(&self, Parameters(p): Parameters<ReadParams>) -> String {
         self.device("device_read_file", json!({ "path": p.path, "offset": p.offset, "limit": p.limit })).await
     }
 
-    #[tool(name = "device_list_dir", description = "List a directory on the owner's computer. Directories end with '/'.")]
+    #[tool(name = "device_list_dir", description = "List a directory on the user's computer. Directories end with '/'.")]
     async fn device_list_dir(&self, Parameters(p): Parameters<PathParams>) -> String {
         self.device("device_list_dir", json!({ "path": p.path })).await
     }
 
-    #[tool(name = "device_write_file", description = "Create or overwrite a file on the owner's computer. He is asked to approve each write.")]
+    #[tool(name = "device_write_file", description = "Create or overwrite a file on the user's computer. The user is asked to approve each write.")]
     async fn device_write_file(&self, Parameters(p): Parameters<WriteParams>) -> String {
         self.device("device_write_file", json!({ "path": p.path, "content": p.content })).await
     }
 
     #[tool(
         name = "device_edit_file",
-        description = "Replace text in an existing file on the owner's computer. old_string must match exactly once unless replace_all is true. He is asked to approve each edit."
+        description = "Replace text in an existing file on the user's computer. old_string must match exactly once unless replace_all is true. The user is asked to approve each edit."
     )]
     async fn device_edit_file(&self, Parameters(p): Parameters<EditParams>) -> String {
         self.device(
@@ -161,7 +161,7 @@ impl Bridge {
         .await
     }
 
-    #[tool(name = "device_run_command", description = "Run a shell command on the owner's computer and return its output. He is asked to approve each command.")]
+    #[tool(name = "device_run_command", description = "Run a shell command on the user's computer and return its output. The user is asked to approve each command.")]
     async fn device_run_command(&self, Parameters(p): Parameters<RunParams>) -> String {
         self.device("device_run_command", json!({ "command": p.command, "cwd": p.cwd, "timeout_secs": p.timeout_secs })).await
     }

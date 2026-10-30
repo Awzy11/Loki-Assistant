@@ -160,7 +160,15 @@ fn fixes_dir() -> std::path::PathBuf {
 }
 
 fn plugin_dir() -> std::path::PathBuf {
-    home().join(".config/omarchy/plugins/user.loki-sidebar")
+    if let Ok(d) = std::env::var("LOKI_SIDEBAR_DIR") {
+        return std::path::PathBuf::from(d);
+    }
+    // Plugin folders are named `<author>.<id>`; take the one that ends in loki-sidebar (or `loki.sidebar`).
+    let plugins = home().join(".config/omarchy/plugins");
+    std::fs::read_dir(&plugins)
+        .ok()
+        .and_then(|rd| rd.flatten().map(|e| e.path()).find(|p| p.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.ends_with("loki-sidebar") || n == "loki.sidebar")))
+        .unwrap_or_else(|| plugins.join("loki.sidebar"))
 }
 
 fn tool_path() -> String {
@@ -246,13 +254,13 @@ async fn fix(job_id: &str, note: &str) -> anyhow::Result<i32> {
     let _ = std::process::Command::new("cp").arg("-a").arg(plugin_dir()).arg(&staged).status();
 
     let prompt = format!(
-        "You are fixing problems in Loki, the owner's personal AI agent (Rust server in src-tauri/, React web app in src/, \
+        "You are fixing problems in Loki, the user's personal AI agent (Rust server in src-tauri/, React web app in src/, \
 and a Quickshell/QML desktop sidebar). A troubleshooting review found issues; fix what it identified.\n\n\
-## Troubleshooting report\n{report}\n\n## the owner's note\n{note}\n\n\
+## Troubleshooting report\n{report}\n\n## the user's note\n{note}\n\n\
 ## Rules\n\
 - Your working directory is an isolated git worktree of the Loki repo (branch {branch}). Edit files here.\n\
 - The sidebar plugin is NOT in the repo: a staged copy is at {staged}. Edit LokiSidebar.v2.qml there (LokiSidebar.qml is generated from it by the apply step — do not edit it). Shared JS is LokiEvents.js.\n\
-- Make the smallest change that fixes each identified problem. Do not refactor, rename, or add features beyond that. If a finding needs a decision from the owner or can't be fixed from the code, say so instead of guessing.\n\
+- Make the smallest change that fixes each identified problem. Do not refactor, rename, or add features beyond that. If a finding needs a decision from the user or can't be fixed from the code, say so instead of guessing.\n\
 - Verify before finishing: `cd src-tauri && cargo check` (and `cargo test` if you changed Rust logic), `npx tsc --noEmit` and `npm run build` for web changes. For QML, re-read your edit carefully (no runtime available).\n\
 - Commit your repo changes on this branch (`git add -A` then `git commit -m \"fix: ...\"`). Do not push, do not deploy, do not touch anything outside the worktree and the staged sidebar copy.\n\
 - End with a short plain summary: what you changed (file + why), what you verified, and anything you did NOT fix.",

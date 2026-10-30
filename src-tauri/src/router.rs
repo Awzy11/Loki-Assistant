@@ -110,7 +110,7 @@ pub fn build_catchup(
             if private.contains(&(first + i)) {
                 return "(a private exchange that stayed on this machine is not shown)".to_string();
             }
-            let who = if m.role == "user" { "the owner" } else { "Assistant" };
+            let who = if m.role == "user" { "User" } else { "Assistant" };
             let mut text = m.content.trim().to_string();
             if text.chars().count() > MAX_TURN_CHARS {
                 text = text.chars().take(MAX_TURN_CHARS).collect::<String>() + " …[truncated]";

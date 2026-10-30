@@ -1,12 +1,12 @@
 # Loki client protocol (v1)
 
-Every Loki surface — the web app at `loki.lan`, the installed Android/desktop PWA, the Tauri
+Every Loki surface — the web app at `loki.example.org`, the installed Android/desktop PWA, the Tauri
 desktop app, the Omarchy sidebar, and any future client — is a thin client of one `loki-server`.
 **Models, tools, MCP servers, permissions, settings and sessions all live on the server.** A
 client only: sends messages, renders events, answers approval prompts, and (optionally) runs
 device tools on the machine it runs on. If you can do those four things you have full parity.
 
-Base URL examples: `https://loki.lan`, `https://loki-server.your-tailnet.ts.net:8443`,
+Base URL examples: `https://loki.example.org`, `https://loki-server.your-tailnet.ts.net:8443`,
 `http://100.64.0.10:8420`. All `/api/*` calls except `/api/login` need
 `Authorization: Bearer <token>`.
 
@@ -101,7 +101,7 @@ are refused, writes/shell follow the local `[desktop]` switches, shell is off by
 
 | Surface | Implementation | Device tools |
 |---|---|---|
-| Web `loki.lan`, Tailscale HTTPS URL | React app (`src/`), served by `loki-server` | no |
+| Web `loki.example.org`, Tailscale HTTPS URL | React app (`src/`), served by `loki-server` | no |
 | Android | the same web app, installed as a PWA (manifest + service worker) | no (declares nothing) |
 | Desktop app | Tauri window on the same web app | yes (`device_call` command) |
 | Sidebar (Omarchy) | QML client of this protocol + `loki-device` helper | yes |

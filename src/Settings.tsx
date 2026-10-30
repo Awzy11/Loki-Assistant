@@ -218,7 +218,7 @@ function ClaudeConfigForm() {
         <input
           value={config.routine_working_dir ?? ""}
           onChange={(e) => setConfig((c) => ({ ...c, routine_working_dir: e.currentTarget.value }))}
-          placeholder="/home/user/Desktop"
+          placeholder="/home/you/notes"
         />
       </label>
       <label className="loki-settings-field">
@@ -234,7 +234,7 @@ function ClaudeConfigForm() {
         <input
           value={config.bridge_binary ?? ""}
           onChange={(e) => setConfig((c) => ({ ...c, bridge_binary: e.currentTarget.value || null }))}
-          placeholder="/home/user/Desktop/Loki/src-tauri/target/release/loki-bridge-mcp"
+          placeholder="/path/to/Loki/src-tauri/target/release/loki-bridge-mcp"
         />
       </label>
       <label className="loki-settings-field">
@@ -387,7 +387,7 @@ function TrustedFoldersSettings() {
             </option>
           ))}
         </select>
-        <input value={path} onChange={(e) => setPath(e.target.value)} placeholder="/home/user/projects/thing or ~/projects/thing" style={{ flex: 1, minWidth: "12rem" }} />
+        <input value={path} onChange={(e) => setPath(e.target.value)} placeholder="/home/you/projects/thing or ~/projects/thing" style={{ flex: 1, minWidth: "12rem" }} />
         <select value={how} onChange={(e) => setHow(e.target.value)}>
           <option value="60">1 hour</option>
           <option value="120">2 hours</option>
@@ -407,7 +407,7 @@ export default function Settings() {
     <div className="loki-settings">
       <p className="loki-settings-note">
         Most changes take effect on Loki's next restart (the tools section below applies right away). "Claude subprocess" below
-        is Routine Mode's own subprocess config (the owner's personal Claude Code subscription) —
+        is Routine Mode's own subprocess config (your own Claude Code subscription) —
         it's not selectable as a chat/embedding backend, that stays BYOK via the sections below.
       </p>
       <ApiTokenSettings />

@@ -30,7 +30,7 @@ export default function TurnActions({
   const audio = useRef<HTMLAudioElement | null>(null);
   const speechRun = useRef(0);
 
-  /** Read the reply aloud (Kokoro on the GPU box). Press again to stop. */
+  /** Read the reply aloud (Kokoro on the model server). Press again to stop. */
   async function toggleSpeech() {
     const run = ++speechRun.current;
     if (speech !== "idle") {

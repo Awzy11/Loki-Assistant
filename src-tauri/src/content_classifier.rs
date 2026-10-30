@@ -1,7 +1,7 @@
 //! Content-level backstop for the tool-tier permission model (`permissions.rs`). Tool tier
 //! alone can't catch sensitive content riding through an otherwise-unrestricted tool call —
 //! `append_content` is `Tier::FreeWrite`, but its `content` argument could still carry a
-//! dictated SSN or account number the owner asked Loki to save. This module scans tool-call
+//! dictated SSN or account number the user asked Loki to save. This module scans tool-call
 //! argument text for a fixed set of patterns and returns the matched category so
 //! `agent::run_turn` can treat the call as if a `LocalOnly` tool had fired for the rest of
 //! the turn (same `local_only_touched` mechanism, no separate enforcement path to drift).
@@ -143,7 +143,7 @@ fn parse_verdict(reply: &str) -> Option<bool> {
     }
 }
 
-/// Credentials and ID numbers: never sent to a cloud model, not even when the owner overrides the
+/// Credentials and ID numbers: never sent to a cloud model, not even when the user overrides the
 /// privacy gate for a message with `/cloud`.
 pub fn hard_category(text: &str) -> Option<Category> {
     match classify(text) {
@@ -153,7 +153,7 @@ pub fn hard_category(text: &str) -> Option<Category> {
 }
 
 /// Pre-turn privacy gate: should this message stay on this machine, and if so, why? Returns the
-/// reason (shown to the owner — a flagged message must never be silent), or `None` if it may go to a
+/// reason (shown to the user — a flagged message must never be silent), or `None` if it may go to a
 /// cloud model. Layered, cheapest-first:
 /// 1. The regex `classify()` — near-zero cost, catches clear matches instantly.
 /// 2. If that's clean, one `chat_low_effort` call to the *local* model (deliberately the

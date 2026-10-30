@@ -7,7 +7,7 @@ use serde_json::Value;
 /// Adapter for Anthropic's Messages API (`api.anthropic.com`) — a real BYOK cloud provider,
 /// authenticated with the *user's own* Anthropic API key.
 ///
-/// **Not the same thing as `crate::claude::ClaudeClient`.** That's the owner's personal `claude`
+/// **Not the same thing as `crate::claude::ClaudeClient`.** That's the user's personal `claude`
 /// CLI subscription shell-out (no API key, billed under his Pro/Max login, personal-use-only,
 /// never selectable here — see `providers::LlmProvider`'s doc comment). This file talks to
 /// Anthropic's HTTP API directly with `reqwest`, using whatever key the user configured in

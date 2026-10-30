@@ -37,7 +37,7 @@ struct SessionState {
     /// is answered locally regardless of what the pre-turn classifier says, without touching
     /// `routine_claude_session` — so a later `/exit` back to `false` can resume the same
     /// Claude session where it left off. Independent of the classifier's own per-turn
-    /// local/cloud decision; this is the owner's own override, not a substitute for it.
+    /// local/cloud decision; this is the user's own override, not a substitute for it.
     force_local: bool,
     /// This session's vault conversation-log path (`98 - Loki Conversations/*.md`), set the
     /// first time a turn is logged — `None` beforehand means "not created yet," which is how
@@ -119,7 +119,7 @@ fn persist_state(sessions: &StdMutex<HashMap<String, SessionState>>, session_id:
 ///
 /// `sessions` (Phase 2.5) replaced a single global `Mutex<Vec<Message>>` + one `busy` flag —
 /// real per-session state, so an external caller (REST API, MCP) can hold its own
-/// conversation without blocking or corrupting the owner's own chat window, or vice versa.
+/// conversation without blocking or corrupting the user's own chat window, or vice versa.
 pub struct Core {
     llm: Arc<dyn LlmProvider>,
     knowledge: Arc<dyn KnowledgeStore>,
@@ -769,7 +769,7 @@ impl Core {
     ) -> Result<SentTurn, SendMessageError> {
         let sink = sink.as_ref();
         self.ensure_session_seeded(session_id).await;
-        // `/cloud <message>`: the owner explicitly sends this one message past the privacy gate (credentials
+        // `/cloud <message>`: the user explicitly sends this one message past the privacy gate (credentials
         // and ID numbers still never leave the machine).
         let (message, cloud_override) = match message.trim_start().strip_prefix("/cloud") {
             Some(rest) if rest.is_empty() || rest.starts_with(char::is_whitespace) => {
@@ -860,7 +860,7 @@ impl Core {
         // Set when this turn must not reach a cloud model: the `/exit` override, or the
         // pre-turn classifier flagging the message. Restricts the fallback chain below.
         let mut local_only = force_local;
-        // Why this turn stays local (shown to the owner whenever the privacy gate holds a message back).
+        // Why this turn stays local (shown to the user whenever the privacy gate holds a message back).
         let mut local_reason: Option<String> = None;
         // Why Claude was skipped, if it was — becomes `SentTurn::note`.
         let mut claude_skipped: Option<String> = None;
@@ -1323,7 +1323,7 @@ impl Core {
         let private: Vec<usize> = self.sessions.lock().unwrap().get(session_id).map(|s| s.private_turns.clone()).unwrap_or_default();
         let mut md = format!("# Conversation {session_id}\n\n");
         for t in &turns {
-            let who = if t.role == "user" { "the owner" } else { "Loki" };
+            let who = if t.role == "user" { "User" } else { "Loki" };
             let body = if private.contains(&t.index) { "[withheld: kept local for privacy]".to_string() } else { t.content.clone() };
             md.push_str(&format!("## {who} — {}\n", t.at.as_deref().unwrap_or("time unknown")));
             if let Some(f) = &t.feedback {
@@ -1495,7 +1495,7 @@ impl Core {
             source_type: "chat_exchange".to_string(),
             source_id: format!("{session_id}#{k}"),
             title: Some(format!("Turn {k} · {} · {first_line}", user.at.as_deref().unwrap_or("time unknown"))),
-            content: format!("the owner: {}\n\nLoki: {}", asked.chars().take(2000).collect::<String>(), answer.content.chars().take(6000).collect::<String>()),
+            content: format!("User: {}\n\nLoki: {}", asked.chars().take(2000).collect::<String>(), answer.content.chars().take(6000).collect::<String>()),
             tags: Vec::new(), // auto-tagged by the store
             session_id: Some(session_id.to_string()),
         })
@@ -1561,7 +1561,7 @@ impl Core {
         ny::zotero_briefing(&ny::parse_zotero_recent(&ny::unwrap_result(&text)), ny::now_unix())
     }
 
-    /// Starts the local-only inbox review in the background (local-model reads a sample of each mailbox's unread mail).
+    /// Starts the local-only inbox review in the background (the local model reads a sample of each mailbox's unread mail).
     pub fn start_mail_review(&self) -> Result<(), String> {
         if crate::mail::load_config().is_none() {
             return Err("mail isn't set up".into());
@@ -1588,13 +1588,13 @@ impl Core {
         crate::mail_review::status_json(&self.mail_review.lock().unwrap())
     }
 
-    /// The full review as a page (senders and subjects: for the owner's own screens only).
+    /// The full review as a page (senders and subjects: for the user's own screens only).
     pub fn mail_review_page(&self) -> crate::needs_you::Briefing {
         crate::needs_you::mail_review_briefing(&self.mail_review.lock().unwrap(), crate::needs_you::now_unix() * 1000)
     }
 
     /// Self-improvement loop. Gathers evidence (failed tool calls, step-limit hits, the findings files'
-    /// "Rule for next time" lines), queues *pending* proposals for the owner's approval, and checks what
+    /// "Rule for next time" lines), queues *pending* proposals for the user's approval, and checks what
     /// approved tool hints did a week on. Nothing is applied here.
     pub async fn improve_run(&self) -> String {
         const DAYS: u64 = 7;
@@ -1707,7 +1707,7 @@ impl Core {
         Ok(serde_json::json!({ "key": key, "seen": crate::extract::seen(&key), "label": label, "link": link, "proposals": crate::extract::parse(&reply) }))
     }
 
-    /// Writes what the owner approved: dated items into Upcoming Events (inserted in date order, every existing line kept),
+    /// Writes what the user approved: dated items into Upcoming Events (inserted in date order, every existing line kept),
     /// undated actions as Inbox notes. Only the approved fields are written.
     pub async fn extract_apply(&self, key: &str, label: &str, link: &str, proposals: Vec<crate::extract::Proposal>) -> Result<Vec<String>, String> {
         use crate::extract as ex;
@@ -1900,7 +1900,7 @@ impl Core {
         Ok(serde_json::json!({ "proposals": out, "looked_at": cands.iter().map(|c| c.0.clone()).collect::<Vec<_>>() }))
     }
 
-    /// Writes what the owner approved. New notes never overwrite; additions only add to the end of a note.
+    /// Writes what the user approved. New notes never overwrite; additions only add to the end of a note.
     pub async fn notes_apply(&self, proposals: Vec<crate::notes_ai::NoteProposal>) -> Result<Vec<String>, String> {
         use crate::notes_ai as na;
         let props: Vec<na::NoteProposal> = proposals.into_iter().filter_map(na::sanitize).take(6).collect();
@@ -2006,7 +2006,7 @@ impl Core {
         crate::needs_you::mail_briefing(&data, &tri, crate::needs_you::now_unix() * 1000)
     }
 
-    /// "Loki" briefing: engine, the local model on the GPU box, tools, context, and what waits on you.
+    /// "Loki" briefing: engine, the local model on the model server, tools, context, and what waits on you.
     async fn loki_status_briefing(&self) -> serde_json::Value {
         let row = |head: &str, text: String| serde_json::json!({ "head": head, "text": text, "link": null });
         let mut rows = Vec::new();
@@ -2099,7 +2099,7 @@ impl Core {
             for (key, ask) in missing {
                 let msgs = vec![
                     Message::system(
-                        "You write ONE calm, plain sentence (at most 22 words) telling the owner why an item is worth his attention today. \
+                        "You write ONE calm, plain sentence (at most 22 words) telling the user why an item is worth their attention today. \
                          Use only the facts given; don't invent names, times or details. No exclamation marks and no urgency words such as \
                          urgent, critical, overdue or deadline. Reply with the sentence only.",
                     ),
@@ -2176,7 +2176,7 @@ impl Core {
         if m.eq_ignore_ascii_case("/trusted") {
             let list = rules.trusted_workspaces();
             if list.is_empty() {
-                return Some("No trusted folders. `/trust device ~/projects/x` (this computer's desktop app) or `/trust laptop ~/projects/x` trusts one for 2 hours; add `always` to keep it.".into());
+                return Some("No trusted folders. `/trust device ~/projects/x` (this computer's desktop app) or `/trust <host> ~/projects/x` trusts one for 2 hours; add `always` to keep it.".into());
             }
             let lines: Vec<String> = list
                 .into_iter()
@@ -2266,7 +2266,7 @@ impl Core {
     }
 
     /// `/compact`: fold everything but the newest few turns into the rolling summary now, and file
-    /// the folded exchanges (tagged) for recall. Returns the message shown to the owner.
+    /// the folded exchanges (tagged) for recall. Returns the message shown to the user.
     pub async fn compact_session(&self, session_id: &str) -> Result<String, String> {
         const KEEP: usize = 4;
         let provider = std::iter::once(&self.llm).chain(self.fallbacks.iter()).find(|p| !p.is_cloud()).cloned().ok_or("Compacting needs a local model to write the summary, and none is configured.")?;

@@ -1,4 +1,4 @@
-//! the owner's standing instructions (the vault `CLAUDE.md`) and persistent memory, as grounding
+//! the user's standing instructions (the vault `CLAUDE.md`) and persistent memory, as grounding
 //! for whatever model Loki is running. Read once at startup (restart to pick up changes);
 //! best-effort — a missing file is an empty block, never a startup failure.
 //!
@@ -29,7 +29,7 @@ pub struct LocalContext {
 }
 
 /// Claude Code's own project-memory directory naming convention: the absolute working
-/// directory with `/` replaced by `-`, prefixed with `-` (e.g. `/home/user/Desktop` ->
+/// directory with `/` replaced by `-`, prefixed with `-` (e.g. `/home/you/Desktop` ->
 /// `-home-user-Desktop`). Internal to Claude Code, observed from this machine's own memory
 /// path; fragile if that ever changes, but this targets one fixed personal setup.
 fn memory_dir(routine_working_dir: &str) -> PathBuf {
@@ -87,7 +87,7 @@ pub fn build(routine_working_dir: Option<&str>, cfg: &ContextConfig) -> LocalCon
             block.push_str(content);
         } else {
             let (preamble, secs) = split_sections(content);
-            block.push_str("\n\n--- the owner's standing instructions (CLAUDE.md), condensed ---\n");
+            block.push_str("\n\n--- the user's standing instructions (CLAUDE.md), condensed ---\n");
             block.push_str(preamble.trim());
             block.push('\n');
             let mut other: Vec<String> = Vec::new();

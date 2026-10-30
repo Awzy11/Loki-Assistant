@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# One-time setup of Web Push for Loki on the server (loki-host): a venv with pywebpush and a VAPID key
+# One-time setup of Web Push for Loki on the server (the Loki server): a venv with pywebpush and a VAPID key
 # pair. Safe to re-run (keeps existing keys).
 set -euo pipefail
 DATA="$HOME/.local/share/loki"; CONF="$HOME/.config/loki"

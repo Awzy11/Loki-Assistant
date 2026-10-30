@@ -1,5 +1,5 @@
 //! Bearer-token auth for the routes that need it (Phase 2.5) — `/api/v1/*` and
-//! `/api/config/*`. A single shared token, not per-caller: fine for "the owner's own
+//! `/api/config/*`. A single shared token, not per-caller: fine for "the user's own
 //! integrations reaching Loki over the LAN/Tailscale," not meant to scale into a
 //! multi-tenant auth story. Legacy `/api/message`/`/api/history` stay unauthenticated —
 //! the existing desktop/web chat UI has no token plumbing and this phase doesn't add any
@@ -23,7 +23,7 @@ fn token_path() -> anyhow::Result<PathBuf> {
 
 /// Separate from `token_path()` deliberately — the webhook (voice-note capture from the
 /// Pebble Index 01, via a phone app) is a token handed to a *device*, not just pasted into
-/// Settings once by the owner himself. A lost/compromised phone should only cost revoking this
+/// Settings once by the user. A lost/compromised phone should only cost revoking this
 /// one file, not the token every other integration (Omarchy, Settings, curl testing) relies
 /// on. See `require_webhook_token`.
 fn webhook_token_path() -> anyhow::Result<PathBuf> {
@@ -121,12 +121,12 @@ fn hash_password(password: &str) -> anyhow::Result<String> {
     Argon2::default().hash_password(password.as_bytes(), &salt).map(|h| h.to_string()).map_err(|e| anyhow::anyhow!("{e}"))
 }
 
-/// First run only: generates a random username="user" / password pair, hashes the password,
+/// First run only: generates a random username="loki" / password pair, hashes the password,
 /// and persists it to `credentials.toml` (0600, same permission pattern as `api_token`).
 /// Returns the plaintext password — the ONLY time it's ever available in plaintext anywhere,
 /// including in this process's own memory beyond this call. Printed once to `loki-server`'s
 /// own startup log (see `bin/server.rs`) so it can be read off the machine and handed to
-/// the owner, then never persisted or logged again.
+/// the user, then never persisted or logged again.
 fn create_credentials() -> anyhow::Result<(Credentials, String)> {
     let mut bytes = [0u8; 9];
     rand::RngCore::fill_bytes(&mut rand::rngs::OsRng, &mut bytes);
@@ -135,7 +135,7 @@ fn create_credentials() -> anyhow::Result<(Credentials, String)> {
     const ALPHABET: &[u8] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
     let password: String = bytes.iter().map(|b| ALPHABET[(*b as usize) % ALPHABET.len()] as char).collect();
     let password_hash = hash_password(&password)?;
-    let creds = Credentials { username: "user".to_string(), password_hash };
+    let creds = Credentials { username: "loki".to_string(), password_hash };
     let path = credentials_path()?;
     fs::write(&path, toml::to_string(&creds)?)?;
     #[cfg(unix)]

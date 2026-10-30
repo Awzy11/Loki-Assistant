@@ -5,7 +5,7 @@ import RoutineBar from "./routines";
 import Globe, { type GlobeFocus, type GlobePoint } from "./Globe";
 import { newsGeoDay, newsGeoIndex, type GeoDay, type GeoEvent, type NeedsYou } from "./transport";
 
-// Same region colors as news.lan's globe, so the two read alike.
+// Same region colors as the news page's globe, so the two read alike.
 const COLORS: Record<string, string> = {
   Technology: "#8a63d2", "Defense Tech": "#d9534f", "Economics/Markets": "#3b82f6", Europe: "#22a3c9", "Western Hemisphere": "#2fb36d",
   "Indo-Pacific": "#e0a030", Africa: "#e07b39", "Global/Cross-Regional": "#c0392b", "Sovereignty & Indie Software": "#8c8cb0", "Ukraine War": "#f2d024",
@@ -120,7 +120,7 @@ export default function NewsDashboard({ data, onAsk }: { data: NeedsYou | null; 
   return (
     <div className="loki-page mx">
       <div className="loki-page-head"><h2>News</h2></div>
-      <p className="loki-home-note">Geocoded stories from your feeds, on a globe. Drag to rotate, scroll to zoom, click a dot for the story. Same data as news.home.</p>
+      <p className="loki-home-note">Geocoded stories from your feeds, on a globe. Drag to rotate, scroll to zoom, click a dot for the story. Same data as the news page.</p>
       {error && <div className="loki-error">{error}</div>}
       <RoutineBar tab="news" />
 

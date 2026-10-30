@@ -169,9 +169,9 @@ pub fn now_unix() -> u64 {
 pub const SUMMARY_TRIGGER: usize = 24;
 pub const SUMMARY_KEEP_RECENT: usize = 10;
 
-const SUMMARY_PROMPT: &str = "You maintain a running summary of a conversation between the owner and his assistant. \
+const SUMMARY_PROMPT: &str = "You maintain a running summary of a conversation between the user and their assistant. \
 Merge the existing summary (if any) with the new turns into one updated summary. Keep decisions, facts about \
-the owner's situation, open questions, tasks in progress, and names/paths/numbers that matter. Drop pleasantries and \
+the user's situation, open questions, tasks in progress, and names/paths/numbers that matter. Drop pleasantries and \
 tool noise. Write plain prose or short bullets, under 350 words. Output only the summary.";
 
 /// Produces the merged summary of `turns` into `existing`. `provider` should be a local model:
@@ -183,7 +183,7 @@ pub async fn summarize(provider: &Arc<dyn LlmProvider>, existing: &str, turns: &
     }
     body.push_str("New turns:\n");
     for (_, m) in turns.iter().filter(|(i, m)| is_turn(m) && !private.contains(i)) {
-        let who = if m.role == "user" { "the owner" } else { "Assistant" };
+        let who = if m.role == "user" { "User" } else { "Assistant" };
         let text: String = m.content.trim().chars().take(1500).collect();
         body.push_str(&format!("{who}: {text}\n"));
     }
@@ -212,7 +212,7 @@ mod tests {
     #[test]
     fn model_titles_are_cleaned() {
         assert_eq!(clean_title("\"Loki hook deploy plan.\"\n"), Some("Loki hook deploy plan".into()));
-        assert_eq!(clean_title("Title: research project one-page ask"), Some("research project one-page ask".into()));
+        assert_eq!(clean_title("Title: ATLAS one-page ask"), Some("ATLAS one-page ask".into()));
         assert_eq!(clean_title("## **Weekly sprint review**"), Some("Weekly sprint review".into()));
         assert_eq!(clean_title("  \n"), None);
         assert_eq!(clean_title("This is a very long answer that is really a sentence not a title at all"), None);

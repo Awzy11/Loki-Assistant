@@ -120,7 +120,7 @@ export default function MailDashboard() {
   }, [running, load]);
 
   const everything = page?.items ?? [];
-  // Archived mail is read too, but only shows when the owner picks Archived or All.
+  // Archived mail is read too, but only shows when the user picks Archived or All.
   const nArchived = everything.filter((i) => i.archived).length;
   const items = everything.filter((i) => scope === "all" || (scope === "archived") === !!i.archived);
   const shown = useMemo(() => items.filter((i) => passes(i, filters)), [items, filters]);

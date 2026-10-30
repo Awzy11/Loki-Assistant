@@ -8,8 +8,8 @@ pub fn allowed_path(p: &str) -> bool {
     crate::profile::get().is_task_note(p)
 }
 
-/// Comparable form of a task's text: markdown cleaned, lowercase, and no whitespace at all (cards show "School : 2303" for
-/// "School *(MIT 1)*: 2303").
+/// Comparable form of a task's text: markdown cleaned, lowercase, and no whitespace at all (cards show "College : 2303" for
+/// "College *(MIT 1)*: 2303").
 fn norm(s: &str) -> String {
     clean_md(s).trim_end_matches('…').chars().filter(|c| !c.is_whitespace()).collect::<String>().to_lowercase()
 }
@@ -147,12 +147,12 @@ pub fn ensure_routines(note: &str, kind: &str) -> Option<String> {
 mod tests {
     use super::*;
 
-    const NOTE: &str = "# 2026-10-27\n\n## Tasks\n\n### School\n- [ ] School *(MIT 1)*: 2303 · 2304\n- [x] Read the brief\n\n### Home\n- [ ] Evening reset + Endel\n- [ ] Read the brief\n\n## Captures\n- [ ] not a task\n";
+    const NOTE: &str = "# 2026-10-27\n\n## Tasks\n\n### School\n- [ ] College *(MIT 1)*: 2303 · 2304\n- [x] Read the brief\n\n### Home\n- [ ] Evening reset + Endel\n- [ ] Read the brief\n\n## Captures\n- [ ] not a task\n";
 
     #[test]
     fn ticks_exactly_one_line_and_keeps_the_rest() {
-        let (n, line) = mark(NOTE, "School : 2303 · 2304", "", Some(true), "", "10/27").unwrap_or_else(|e| panic!("{e}"));
-        assert_eq!(line, "- [x] School *(MIT 1)*: 2303 · 2304");
+        let (n, line) = mark(NOTE, "College : 2303 · 2304", "", Some(true), "", "10/27").unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(line, "- [x] College *(MIT 1)*: 2303 · 2304");
         assert_eq!(NOTE.lines().zip(n.lines()).filter(|(a, b)| a != b).count(), 1);
         assert!(n.ends_with('\n'));
     }

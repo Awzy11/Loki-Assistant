@@ -414,7 +414,7 @@ pub fn render_messages(messages: &[&Message]) -> String {
     let mut out = String::new();
     for m in messages.iter().copied() {
         match m.role.as_str() {
-            "user" => out.push_str(&format!("[the owner]\n{}\n\n", m.content.trim())),
+            "user" => out.push_str(&format!("[User]\n{}\n\n", m.content.trim())),
             "assistant" => {
                 if !m.content.trim().is_empty() {
                     out.push_str(&format!("[Loki]\n{}\n\n", m.content.trim()));
@@ -657,7 +657,7 @@ mod tests {
         // Everything before the trailing "[Loki]\n" cue is an unchanged prefix of the new render.
         let stem = before.trim_end_matches("[Loki]\n");
         assert!(after.starts_with(stem));
-        assert!(after.ends_with("[the owner]\nthree\n\n[Loki]\n"));
+        assert!(after.ends_with("[User]\nthree\n\n[Loki]\n"));
     }
 
     #[test]

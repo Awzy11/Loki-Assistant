@@ -64,7 +64,7 @@ impl EngineSettings {
     }
 }
 
-/// "ollama/local-model-1.5:9b", "gemini/gemini-2.5-pro", …
+/// "ollama/llama3.1:8b", "gemini/gemini-2.5-pro", …
 pub fn backend_label(b: &LlmBackend) -> String {
     let model = match b {
         LlmBackend::Ollama { model, .. }

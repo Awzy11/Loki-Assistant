@@ -358,7 +358,7 @@ impl Tool for RecallConversation {
     fn def(&self) -> ToolDef {
         ToolDef::function(
             "recall_conversation",
-            "Search the EARLIER parts of this conversation (older than what you can currently see) by meaning. Each hit shows its turn number, time, tags and the exchange text. Use it when the owner refers to something said earlier that you can't see.",
+            "Search the EARLIER parts of this conversation (older than what you can currently see) by meaning. Each hit shows its turn number, time, tags and the exchange text. Use it when the user refers to something said earlier that you can't see.",
             json!({
                 "type": "object",
                 "properties": { "query": { "type": "string", "description": "What to look for, in plain words." } },
@@ -422,7 +422,7 @@ impl Tool for EscalateToClaude {
     fn def(&self) -> ToolDef {
         ToolDef::function(
             "escalate_to_claude",
-            "Hand a question to Claude Code (the owner's own Pro subscription, running non-interactively on this machine) when it needs better reasoning than you can reliably provide. Pass a complete, self-contained prompt — Claude has no vault access of its own in this call, so include any relevant context you've already gathered.",
+            "Hand a question to Claude Code (the user's own Pro subscription, running non-interactively on this machine) when it needs better reasoning than you can reliably provide. Pass a complete, self-contained prompt — Claude has no vault access of its own in this call, so include any relevant context you've already gathered.",
             json!({
                 "type": "object",
                 "properties": {
@@ -484,7 +484,7 @@ impl DeviceTool {
         vec![
             DeviceTool {
                 name: "device_read_file",
-                description: "Read a text file on the owner's computer (the device running the Loki desktop app). Returns numbered lines.",
+                description: "Read a text file on the user's computer (the device running the Loki desktop app). Returns numbered lines.",
                 schema: json!({"type":"object","properties":{
                     "path":{"type":"string","description":"Absolute path, or relative to the home directory"},
                     "offset":{"type":"integer","description":"1-based first line to return"},
@@ -493,19 +493,19 @@ impl DeviceTool {
             },
             DeviceTool {
                 name: "device_list_dir",
-                description: "List a directory on the owner's computer. Directories end with '/'.",
+                description: "List a directory on the user's computer. Directories end with '/'.",
                 schema: json!({"type":"object","properties":{"path":{"type":"string"}},"required":["path"]}),
                 tier: Tier::Ambient,
             },
             DeviceTool {
                 name: "device_write_file",
-                description: "Create or overwrite a file on the owner's computer. He is asked to approve each write.",
+                description: "Create or overwrite a file on the user's computer. The user is asked to approve each write.",
                 schema: json!({"type":"object","properties":{"path":{"type":"string"},"content":{"type":"string"}},"required":["path","content"]}),
                 tier: Tier::ConfirmRequired,
             },
             DeviceTool {
                 name: "device_edit_file",
-                description: "Replace text in an existing file on the owner's computer. old_string must match exactly once unless replace_all is true. He is asked to approve each edit.",
+                description: "Replace text in an existing file on the user's computer. old_string must match exactly once unless replace_all is true. The user is asked to approve each edit.",
                 schema: json!({"type":"object","properties":{
                     "path":{"type":"string"},"old_string":{"type":"string"},"new_string":{"type":"string"},
                     "replace_all":{"type":"boolean"}},"required":["path","old_string","new_string"]}),
@@ -513,7 +513,7 @@ impl DeviceTool {
             },
             DeviceTool {
                 name: "device_run_command",
-                description: "Run a shell command on the owner's computer and return its output. He is asked to approve each command.",
+                description: "Run a shell command on the user's computer and return its output. The user is asked to approve each command.",
                 schema: json!({"type":"object","properties":{
                     "command":{"type":"string"},"cwd":{"type":"string"},
                     "timeout_secs":{"type":"integer","description":"default 60, max 300"}},"required":["command"]}),
@@ -587,7 +587,7 @@ impl Tool for CallTool {
     fn def(&self) -> ToolDef {
         ToolDef::function(
             "call_tool",
-            "Run an MCP tool found with search_tools. Pass its full name and its arguments object. To feed one tool's output into another WITHOUT retyping it, use \"{{result:tool_name}}\" (alone or inside other text; or \"{{result:tool_name.field}}\" for a JSON field, e.g. \"{{result:get_transcript.transcript}}\") as an argument value — the full earlier result is substituted for you. Tools outside the pre-approved set ask the owner to approve first.",
+            "Run an MCP tool found with search_tools. Pass its full name and its arguments object. To feed one tool's output into another WITHOUT retyping it, use \"{{result:tool_name}}\" (alone or inside other text; or \"{{result:tool_name.field}}\" for a JSON field, e.g. \"{{result:get_transcript.transcript}}\") as an argument value — the full earlier result is substituted for you. Tools outside the pre-approved set ask the user to approve first.",
             json!({"type":"object","properties":{
                 "name":{"type":"string","description":"Full tool name, e.g. mcp__osint__submarine_cables_in_area"},
                 "arguments":{"type":"object","description":"Arguments for that tool"}},"required":["name"]}),
@@ -610,7 +610,7 @@ impl Tool for MailInbox {
     fn def(&self) -> ToolDef {
         ToolDef::function(
             "mail_inbox",
-            "List or search the owner's email (read-only). Defaults to unread inbox messages. Returns one line per message: [id] account | from | subject | age | unread | preview. Use mail_read with the id to read one. Never quote email content into notes unless he asks.",
+            "List or search the user's email (read-only). Defaults to unread inbox messages. Returns one line per message: [id] account | from | subject | age | unread | preview. Use mail_read with the id to read one. Never quote email content into notes unless they ask.",
             json!({"type":"object","properties":{
                 "query":{"type":"string","description":"Gmail search, e.g. 'in:inbox is:unread', 'from:sinclair', 'newer_than:2d'"},
                 "account":{"type":"string","description":"One account's address, or omit for all"},
@@ -647,7 +647,7 @@ impl Tool for MailCount {
     }
 }
 
-/// Mark read / label / trash a batch of messages. Each call is confirmed by the owner and stops if the count has drifted.
+/// Mark read / label / trash a batch of messages. Each call is confirmed by the user and stops if the count has drifted.
 pub struct MailAct(pub &'static str);
 
 #[async_trait]
@@ -686,11 +686,11 @@ impl Tool for MailDraft {
     fn def(&self) -> ToolDef {
         ToolDef::function(
             "mail_draft_reply",
-            "Save a reply to one message as a Gmail DRAFT for the owner to review and send himself. This cannot send anything.",
+            "Save a reply to one message as a Gmail DRAFT for the user to review and send it themselves. This cannot send anything.",
             json!({"type":"object","properties":{
                 "account":{"type":"string","description":"The account address from mail_inbox"},
                 "id":{"type":"string","description":"Message id from mail_inbox"},
-                "body":{"type":"string","description":"Plain-text reply, in the owner's voice"}},"required":["account","id","body"]}),
+                "body":{"type":"string","description":"Plain-text reply, in the user's voice"}},"required":["account","id","body"]}),
         )
     }
     fn tier(&self) -> Tier {
@@ -723,7 +723,7 @@ impl Tool for MailRead {
     }
 }
 
-/// Loads a section of the owner's standing instructions (CLAUDE.md) that the system prompt only
+/// Loads a section of the user's standing instructions (CLAUDE.md) that the system prompt only
 /// indexes.
 struct ReadGuidance;
 
@@ -732,7 +732,7 @@ impl Tool for ReadGuidance {
     fn def(&self) -> ToolDef {
         ToolDef::function(
             "read_guidance",
-            "Load a section of the owner's standing instructions (CLAUDE.md) listed under 'Other sections' in your system prompt — vault conventions, infrastructure and hosts, MCP/tool notes, training and school formats. Call it before working in that area.",
+            "Load a section of the user's standing instructions (CLAUDE.md) listed under 'Other sections' in your system prompt — vault conventions, infrastructure and hosts, MCP/tool notes, training and school formats. Call it before working in that area.",
             json!({"type":"object","properties":{"section":{"type":"string","description":"Section name, e.g. 'Conventions' or 'Machine & Infrastructure Access'"}},"required":["section"]}),
         )
     }
@@ -764,8 +764,8 @@ impl Tool for ReadMemory {
     }
 }
 
-/// Runs a shell command on another machine the owner owns, over SSH (e.g. his laptop). Only hosts
-/// in `[remote] hosts` are accepted; every call asks the owner first (Tier 2) and shows the host and
+/// Runs a shell command on another machine the user owns, over SSH (e.g. their laptop). Only hosts
+/// in `[remote] hosts` are accepted; every call asks the user first (Tier 2) and shows the host and
 /// the exact command. Uses the server's `~/.ssh/config` alias for the host (own key, batch mode).
 struct RemoteRun {
     hosts: Vec<String>,
@@ -831,7 +831,7 @@ impl Tool for RemoteRun {
         ToolDef::function(
             "remote_run_command",
             &format!(
-                "Run a shell command on another machine the owner owns, over SSH. Allowed hosts: {}. the owner approves every command (he sees the host and the exact command), so say briefly what it does and keep commands small and specific. Use it to inspect or change that machine (e.g. his Omarchy laptop: read the omarchy skill first with read_skill). On his laptop the running desktop session is set up for you, so hyprctl and omarchy-* commands work. Prefer one targeted command over several exploratory ones.",
+                "Run a shell command on another machine the user owns, over SSH. Allowed hosts: {}. The user approves every command (they see the host and the exact command), so say briefly what it does and keep commands small and specific. Use it to inspect or change that machine (e.g. a Linux laptop: read the omarchy skill first with read_skill). On their laptop the running desktop session is set up for you, so hyprctl and omarchy-* commands work. Prefer one targeted command over several exploratory ones.",
                 self.hosts.join(", ")
             ),
             json!({"type":"object","properties":{
@@ -916,7 +916,7 @@ impl Tool for ReadSkill {
     fn def(&self) -> ToolDef {
         ToolDef::function(
             "read_skill",
-            "Load a skill named in the Skills index in your system prompt (e.g. 'omarchy' for configuring the owner's Hyprland/Omarchy desktop). Call it BEFORE doing that kind of task. With only `name` you get the skill's main text and a list of its reference files; pass `file` to load one of them.",
+            "Load a skill named in the Skills index in your system prompt (e.g. 'omarchy' for configuring the user's Hyprland/Omarchy desktop). Call it BEFORE doing that kind of task. With only `name` you get the skill's main text and a list of its reference files; pass `file` to load one of them.",
             json!({"type":"object","properties":{
                 "name":{"type":"string","description":"Skill name from the index"},
                 "file":{"type":"string","description":"Optional reference file listed by the skill, e.g. 'hyprland.md'"}},"required":["name"]}),
@@ -986,7 +986,7 @@ impl Tool for DelegateLocal {
     fn def(&self) -> ToolDef {
         ToolDef::function(
             "delegate_local",
-            "Hand a self-contained, read-only job to the owner's local model (local-model), which can read the vault and, when authorized, his email, then returns a short written result. Use it for bulk reading, sorting, counting and first-pass summaries so you spend fewer tokens, and for anything involving his email or finances. If the job touches email, the result is a short summary with addresses and long numbers removed, so ask for what you need (counts, themes, what needs action), not raw text. The local model cannot write anything.",
+            "Hand a self-contained, read-only job to the user's local model (the local model), which can read the vault and, when authorized, the user's email, then returns a short written result. Use it for bulk reading, sorting, counting and first-pass summaries so you spend fewer tokens, and for anything involving the user's email or finances. If the job touches email, the result is a short summary with addresses and long numbers removed, so ask for what you need (counts, themes, what needs action), not raw text. The local model cannot write anything.",
             json!({"type":"object","properties":{
                 "task":{"type":"string","description":"Complete instructions for the local model, including what form the result should take."}},"required":["task"]}),
         )
@@ -1062,7 +1062,7 @@ impl Tool for McpServers {
     }
 }
 
-/// Enable, disable, reconnect, add or remove an MCP server. Every call is confirmed by the owner.
+/// Enable, disable, reconnect, add or remove an MCP server. Every call is confirmed by the user.
 pub struct McpManage;
 
 #[async_trait]
@@ -1070,7 +1070,7 @@ impl Tool for McpManage {
     fn def(&self) -> ToolDef {
         ToolDef::function(
             "mcp_manage",
-            "Change one of Loki's MCP servers: enable, disable, reconnect, add or remove. the owner is asked to approve each call. Adding a server with a `command` runs that program on the Loki server, so only add what he asked for, using the exact command and arguments he gave. Never put secrets in arguments; environment variables can only be set in Settings. Servers from config.toml or Claude's list can be disabled but not removed.",
+            "Change one of Loki's MCP servers: enable, disable, reconnect, add or remove. The user is asked to approve each call. Adding a server with a `command` runs that program on the Loki server, so only add what the user asked for, using the exact command and arguments they gave. Never put secrets in arguments; environment variables can only be set in Settings. Servers from config.toml or Claude's list can be disabled but not removed.",
             json!({"type":"object","properties":{
                 "action":{"type":"string","enum":["enable","disable","reconnect","add","remove"]},
                 "name":{"type":"string","description":"Server name: lowercase letters, digits, hyphens"},

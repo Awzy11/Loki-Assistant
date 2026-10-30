@@ -128,14 +128,14 @@ fn turn_block(role: &str, content: &str) -> String {
 /// goes into the vault transcript — e.g. the sidebar plugin's `sidebarPreamble`
 /// (`LokiSidebar.qml`), which is prepended only to a session's first API call, never shown
 /// in the sidebar's own display, and exists purely to steer the model (identity/tool hints),
-/// not to be part of the human-readable record of what the owner actually typed.
+/// not to be part of the human-readable record of what the user actually typed.
 ///
 /// Matched structurally (`[Context: ...]` followed by a blank line), not against one
 /// hardcoded string — any current or future front door that follows the same
 /// bracket-plus-blank-line convention gets stripped here too, without this file needing to
 /// know each front door's exact wording. Only strips a prefix at the very start of the
 /// message, and only the well-formed `]\n\n` shape; a `[Context:` that doesn't close out that
-/// way (hand-typed by the owner, say) is left alone rather than guessed at.
+/// way (hand-typed by the user, say) is left alone rather than guessed at.
 pub fn strip_preamble(message: &str) -> &str {
     const MARKER: &str = "[Context:";
     if !message.starts_with(MARKER) {
@@ -350,7 +350,7 @@ mod tests {
 
     #[test]
     fn strip_preamble_leaves_a_malformed_context_block_untouched() {
-        // No "]\n\n" close — e.g. the owner himself typed something starting with "[Context:".
+        // No "]\n\n" close — e.g. the user typed something starting with "[Context:".
         let msg = "[Context: I want to give you some context on this project.";
         assert_eq!(strip_preamble(msg), msg);
     }

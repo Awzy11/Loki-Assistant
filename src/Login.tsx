@@ -6,7 +6,7 @@ import { login } from "./transport";
  * by hand. See transport.ts's `login` doc comment: this exchanges username/password for that
  * same shared token, once per device, rather than replacing it with a session concept. */
 export default function Login({ onSuccess }: { onSuccess: () => void }) {
-  const [username, setUsername] = useState("user");
+  const [username, setUsername] = useState("loki");
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);

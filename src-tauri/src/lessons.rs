@@ -1,6 +1,6 @@
 //! Lessons learned from Claude's audits of the local model. Approved lessons are injected into
 //! the local model's system prompt (`agent::system_prompt`) — the "tailoring" half of the
-//! audit loop. Pending lessons wait for the owner's approval; nothing is injected unapproved.
+//! audit loop. Pending lessons wait for the user's approval; nothing is injected unapproved.
 
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;

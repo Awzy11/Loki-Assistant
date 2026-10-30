@@ -1,4 +1,4 @@
-//! Notes: the owner writes markdown in Loki; the local model files it into the vault, either as its own note or as an
+//! Notes: the user writes markdown in Loki; the local model files it into the vault, either as its own note or as an
 //! addition to existing notes (his choice, or the model's suggestion). The model only PROPOSES; nothing is written
 //! until he approves each item. New notes never overwrite; additions only ever add to the end of a note.
 

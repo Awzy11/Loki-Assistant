@@ -1,5 +1,5 @@
 //! `loki-mcp` — Loki exposed as an MCP server over stdio, for Claude Code, n8n (via
-//! mcp-proxy, matching every other MCP server in the owner's stack), or any other MCP client.
+//! mcp-proxy, matching every other MCP server in the user's stack), or any other MCP client.
 //! Same `Core` as the desktop app and `loki-server` — this is a third front door, not a
 //! separate implementation of chat/query/ingest.
 use loki_lib::core::Core;

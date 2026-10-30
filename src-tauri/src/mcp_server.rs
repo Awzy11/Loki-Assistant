@@ -1,5 +1,5 @@
 //! Wraps `Core`'s chat/query/ingest capability as MCP tools — the highest-leverage
-//! integration path given how much of the owner's stack is already MCP-based (Claude Code,
+//! integration path given how much of the user's stack is already MCP-based (Claude Code,
 //! n8n via mcp-proxy, the whole `~/.docker/mcp/config.yaml` roster). Reuses the exact same
 //! `Core` methods the `/api/v1/*` REST handlers call (`server.rs`), rather than
 //! reimplementing chat/query/ingest a third time — one implementation, three front doors
@@ -69,7 +69,7 @@ impl LokiMcpServer {
 impl LokiMcpServer {
     #[tool(
         name = "loki_chat",
-        description = "Send a message to Loki (the owner's personal agent) and get a reply. Continues a conversation if session_id is given, starts a new one otherwise."
+        description = "Send a message to Loki (the user's personal agent) and get a reply. Continues a conversation if session_id is given, starts a new one otherwise."
     )]
     async fn loki_chat(&self, Parameters(req): Parameters<ChatParams>) -> String {
         let session_id = req.session_id.unwrap_or_else(|| self.core.new_session());

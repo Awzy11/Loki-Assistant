@@ -73,7 +73,7 @@ export default function NotificationSettings() {
     <section className="loki-settings-section">
       <h2>Notifications</h2>
       {!supported && <p className="loki-lessons-hint">This browser can't receive push notifications. On Android, install Loki as an app (Chrome → Install app) and open it from there.</p>}
-      {supported && serverReady === false && <p className="loki-lessons-hint">Push isn't set up on the server yet — run <code>ops/loki-push-setup.sh</code> on loki-host.</p>}
+      {supported && serverReady === false && <p className="loki-lessons-hint">Push isn't set up on the server yet — run <code>ops/loki-push-setup.sh</code> on the server.</p>}
       {supported && serverReady !== false && (
         <>
           <p className="loki-lessons-hint">

@@ -115,7 +115,7 @@ export default function FixPanel({ reportId, initial }: { reportId: string; init
             <>
               {fix.diffstat && <pre className="loki-diffstat">{fix.diffstat}</pre>}
               <ul className="loki-fix-impact">
-                {fix.backend && <li>Server change — applying rebuilds Loki on loki-host and restarts it (~3 min).</li>}
+                {fix.backend && <li>Server change — applying rebuilds Loki on the server and restarts it (~3 min).</li>}
                 {fix.frontend && <li>Web app change — takes effect after you reload.</li>}
                 {fix.sidebar && fix.sidebar.length > 0 && <li>Sidebar change — your laptop's sidebar reloads.</li>}
               </ul>

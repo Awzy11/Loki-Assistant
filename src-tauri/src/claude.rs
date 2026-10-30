@@ -17,17 +17,17 @@ const BRIDGE_SERVER: &str = "loki-bridge";
 /// the server's disk; with the bridge on, Claude uses the `device_*` tools instead.
 const DISALLOWED_BUILTINS: &[&str] = &["Bash", "Read", "Write", "Edit", "MultiEdit", "Glob", "Grep", "NotebookEdit"];
 
-const BRIDGE_SYSTEM_PROMPT: &str = "You are running inside Loki, the owner's personal agent app. You do not have Claude \
-Code's built-in file or shell tools. To act on the owner's computer use the device_* tools: device_read_file, \
+const BRIDGE_SYSTEM_PROMPT: &str = "You are running inside Loki, the user's personal agent app. You do not have Claude \
+Code's built-in file or shell tools. To act on the user's computer use the device_* tools: device_read_file, \
 device_list_dir, device_write_file, device_edit_file, device_run_command. Reads run immediately; writes, edits and \
-commands each ask the owner to approve in the Loki UI, so say briefly what you are about to do. The vault is reached \
+commands each ask the user to approve in the Loki UI, so say briefly what you are about to do. The vault is reached \
 through the Obsidian tools as usual.";
 
-const BRIDGE_SYSTEM_PROMPT_SERVER_TOOLS: &str = "You are running inside Loki, the owner's personal agent app, on the Loki server (a Raspberry \
-Pi). Your built-in Bash, Read, Write, Edit, Glob and Grep act on THAT server, and every call asks the owner to approve in \
-the Loki UI, so say briefly what you are about to do and keep calls few. To act on the owner's own computer use the \
+const BRIDGE_SYSTEM_PROMPT_SERVER_TOOLS: &str = "You are running inside Loki, the user's personal agent app, on the Loki server (a Raspberry \
+Pi). Your built-in Bash, Read, Write, Edit, Glob and Grep act on THAT server, and every call asks the user to approve in \
+the Loki UI, so say briefly what you are about to do and keep calls few. To act on the user's own computer use the \
 device_* tools instead: device_read_file, device_list_dir, device_write_file, device_edit_file, device_run_command \
-(reads run immediately; writes, edits and commands ask him). The vault is reached through the Obsidian tools as usual.";
+(reads run immediately; writes, edits and commands ask the user). The vault is reached through the Obsidian tools as usual.";
 
 /// A temp file readable only by this user, deleted on drop. Used for per-turn MCP configs and
 /// system prompts so secrets and long prompts stay out of argv (`ps`, argument-length limits).
@@ -60,8 +60,8 @@ pub struct BridgeSession<'a> {
     pub token: &'a str,
 }
 
-/// Bridges Loki to the owner's own Claude Code subscription via the CLI, non-interactively.
-/// Authenticates with whatever login session already exists on this machine (the owner's own
+/// Bridges Loki to the user's own Claude Code subscription via the CLI, non-interactively.
+/// Authenticates with whatever login session already exists on this machine (the user's own
 /// Claude Pro/Max account, via `claude /login`) — no API key involved, billed under the
 /// subscription exactly like any other Claude Code session. This is the only practical way
 /// to reach Claude from Loki's Rust core: the Claude Agent SDK that actually carries
@@ -170,7 +170,7 @@ impl ClaudeClient {
 
     /// The set of routine names Loki will recognize as a Routine Mode trigger — the file
     /// stems under `~/.claude/commands/` (e.g. `bod`, `eod`, `bow`). Deliberately reads the
-    /// real directory rather than hardcoding a list, so a new command the owner adds there works
+    /// real directory rather than hardcoding a list, so a new command the user adds there works
     /// immediately with no Loki code change.
     pub fn list_available_commands(&self) -> anyhow::Result<HashSet<String>> {
         let dir = dirs::home_dir()
@@ -276,7 +276,7 @@ impl ClaudeClient {
             args.push(format!("mcp__{BRIDGE_SERVER}__approve"));
             // `device_*` handle their own approval prompts server-side, so they can be
             // pre-allowed here without bypassing the gate. The CLI's own file/shell tools would
-            // act on the server's disk, not the owner's computer, so they are removed outright.
+            // act on the server's disk, not the user's computer, so they are removed outright.
             allowed.extend(crate::bridge::DEVICE_TOOLS.iter().map(|t| format!("mcp__{BRIDGE_SERVER}__{t}")));
             let server_tools = self.config.server_tools_with_approval;
             if !server_tools {

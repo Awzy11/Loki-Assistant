@@ -305,7 +305,7 @@ mod tests {
 
     /// A deterministic fake provider — no network, no real model — so ingest/query can be
     /// exercised end-to-end against the *real* sqlite-vec extension without depending on
-    /// the owner's actual Ollama/Anthropic/OpenAI infra being reachable from this test run.
+    /// the user's actual Ollama/Anthropic/OpenAI infra being reachable from this test run.
     struct FakeProvider;
 
     #[async_trait]

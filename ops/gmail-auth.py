@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
-"""Authorize one Gmail account for Loki's local models (read-only) and install its token on loki-host.
+"""Authorize one Gmail account for Loki's local models (read-only) and install its token on the Loki server.
 
 Run on the LAPTOP (it has a browser):
     ops/gmail-auth.py ~/Downloads/client_secret*.json you@example.com
     ops/gmail-auth.py ~/Downloads/client_secret*.json other@example.com
-    ops/gmail-auth.py reuse you@example.com --modify   # wider scope; "reuse" = use the client already on loki-host: mark read, labels, Trash, drafts
+    ops/gmail-auth.py reuse you@example.com --modify   # wider scope; "reuse" = use the client already on the server: mark read, labels, Trash, drafts
 
 What it does: opens Google's consent page for the read-only scope, waits for the approval on a
 loopback port, checks the approved account is the one you named, then copies the refresh token to
-loki-host (~/.config/loki/gmail_tokens/<email>.json, mode 600) together with the OAuth client it was approved with
+the server (~/.config/loki/gmail_tokens/<email>.json, mode 600) together with the OAuth client it was approved with
 (each account can use a different Google project's client). Tokens are
 never printed or kept on this machine. Standard library only. See docs/MAIL.md.
 """
@@ -18,7 +18,7 @@ MODIFY = "--modify" in sys.argv
 if MODIFY:
     sys.argv.remove("--modify")
 SCOPE = "https://www.googleapis.com/auth/gmail.modify" if MODIFY else "https://www.googleapis.com/auth/gmail.readonly"
-HOST = os.environ.get("LOKI_HOST", "loki-host")
+HOST = os.environ.get("LOKI_HOST", "loki-server")
 
 
 def main():

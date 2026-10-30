@@ -1,4 +1,4 @@
-//! "Needs you": a short, ranked list of what deserves the owner's attention now, built from the
+//! "Needs you": a short, ranked list of what deserves the user's attention now, built from the
 //! vault (today's note, the week's Active items, Upcoming Events, backlog next actions) and Loki's
 //! own queue (fixes waiting for review). Ranking is plain rules, computed on this server, and uses
 //! his own Starting state to show fewer items on harder days (Low-Capacity Protocol). Decisions
@@ -325,7 +325,7 @@ fn item(kind: &str, title: &str, why: String, source: &str, path: &str, score: i
 
 // ---------- learning from past decisions ----------
 
-/// Nudges scores from what the owner did with the same (or a similar) item before: set aside three or
+/// Nudges scores from what the user did with the same (or a similar) item before: set aside three or
 /// more times in three weeks → lower, with a gentle note; a recent 👎 → lower; a recent 👍 → higher.
 pub fn adjust(items: &mut [Item], decisions: &[Decision], today: &str) {
     for it in items.iter_mut() {
@@ -642,7 +642,7 @@ pub fn news_briefing(text: &str, date: &str, path: &str) -> Option<Briefing> {
     }
     let blurb = rows[0].text.clone();
     let n = rows.len();
-    Some(briefing("news", "News digest", &blurb, &format!("{n} categories · {date}"), Some("https://news.lan/"), path, rows))
+    Some(briefing("news", "News digest", &blurb, &format!("{n} categories · {date}"), crate::profile::get().link("news").as_deref(), path, rows))
 }
 
 /// The digest's "Signals" (data-backed watch items), one row each with its source link.
@@ -690,14 +690,14 @@ pub fn leads_briefing(text: &str, path: &str, stats: Option<&Value>) -> Option<B
     if let Some(st) = stats {
         let by = &st["by_status"];
         let g = |k: &str| by[k].as_u64().unwrap_or(0);
-        rows.push(row("Pipeline", &format!("{} interested · {} replied · {} new", g("interested"), g("replied"), g("new")), Some("https://leads.lan/".into())));
+        rows.push(row("Pipeline", &format!("{} interested · {} replied · {} new", g("interested"), g("replied"), g("new")), crate::profile::get().link("leads")));
     }
     if rows.is_empty() && hire == "0" {
         return None;
     }
     let blurb = rows.first().filter(|r| r.head != "Pipeline").map(|r| r.head.clone()).unwrap_or_else(|| format!("{fix} fix-it posts today"));
     let items: Vec<Value> = rows.iter().filter(|r| r.head != "Pipeline").map(|r| json!({ "title": r.head, "detail": r.text, "link": r.link })).collect();
-    let mut b = briefing("leads", &format!("Leads — {hire} hire-me, {fix} fix-it"), &blurb, "Today's scan", Some("https://leads.lan/"), path, rows);
+    let mut b = briefing("leads", &format!("Leads — {hire} hire-me, {fix} fix-it"), &blurb, "Today's scan", crate::profile::get().link("leads").as_deref(), path, rows);
     b.data = Some(json!({ "hire": hire.parse::<u32>().unwrap_or(0), "fix": fix.parse::<u32>().unwrap_or(0), "items": items, "stats": stats.cloned() }));
     Some(b)
 }
@@ -856,7 +856,7 @@ async fn recent_days(obs: &ObsidianClient, today: &str, n: i64) -> Vec<DayProps>
 
 // ---------- mail review page ----------
 
-/// The inbox-review results as a briefing page (rows come from `mail_review::rows`). Sensitive: only served to the owner's own UI.
+/// The inbox-review results as a briefing page (rows come from `mail_review::rows`). Sensitive: only served to the user's own UI.
 pub fn mail_review_briefing(r: &crate::mail_review::Review, now_ms: i64) -> Briefing {
     let rows: Vec<Row> = crate::mail_review::rows(r, now_ms)
         .into_iter()
@@ -1073,12 +1073,12 @@ pub fn n8n_briefing(workflows: &[Workflow], execs: &[Exec], schedules: &HashMap<
             bits.push(format!("{runs} recent runs"));
         }
         let mut r = row_s(&w.name, &bits.join(" · "), status);
-        r.link = Some(format!("https://automate.lan/workflow/{}", w.id));
+        r.link = crate::profile::get().workflow_link(&w.id);
         rows.push(r);
     }
     for w in &inactive {
         let mut r = row_s(&w.name, "inactive", "off");
-        r.link = Some(format!("https://automate.lan/workflow/{}", w.id));
+        r.link = crate::profile::get().workflow_link(&w.id);
         rows.push(r);
     }
     // runs per day, last 7 days (from the recent executions n8n returned)
@@ -1092,7 +1092,7 @@ pub fn n8n_briefing(workflows: &[Workflow], execs: &[Exec], schedules: &HashMap<
     } else {
         format!("{} active of {}", active.len(), workflows.len())
     };
-    let mut b = briefing("workflows", "Workflows", &blurb, if failing > 0 || recent_failed > 0 { "check" } else { "n8n" }, Some("https://automate.lan/"), "n8n", rows);
+    let mut b = briefing("workflows", "Workflows", &blurb, if failing > 0 || recent_failed > 0 { "check" } else { "n8n" }, crate::profile::get().link("workflows").as_deref(), "n8n", rows);
     b.series = vec![Series { name: "Runs a day".into(), unit: "".into(), points }];
     let name_of = |id: &str| workflows.iter().find(|w| w.id == id).map(|w| w.name.clone()).unwrap_or_else(|| id.to_string());
     let wf_json: Vec<Value> = workflows
@@ -1101,7 +1101,7 @@ pub fn n8n_briefing(workflows: &[Workflow], execs: &[Exec], schedules: &HashMap<
             let e = last(&w.id);
             let sch = schedules.get(&w.id);
             json!({
-                "id": w.id, "name": w.name, "active": w.active, "link": format!("https://automate.lan/workflow/{}", w.id),
+                "id": w.id, "name": w.name, "active": w.active, "link": crate::profile::get().workflow_link(&w.id),
                 "schedule": sch.map(|s| s.text.clone()),
                 "last_status": e.map(|e| e.status.clone()), "last_ago": e.map(|e| ago(now - e.at)), "last_at": e.map(|e| e.at),
                 "next": e.and_then(|e| sch.and_then(|s| s.every_secs).map(|ev| until(e.at + ev - now))),
@@ -1163,7 +1163,7 @@ pub fn zotero_briefing(items: &[ZItem], now: i64) -> Option<Briefing> {
         let link = if i.title.starts_with("http") { Some(i.title.clone()) } else if !i.key.is_empty() { Some(format!("zotero://select/library/items/{}", i.key)) } else { None };
         json!({ "title": clip(&i.title, 160), "kind": i.kind, "authors": if i.authors.starts_with("No authors") { String::new() } else { i.authors.clone() }, "added": at.map(|t| ago(now - t)), "added_at": at, "link": link })
     }).collect();
-    let mut b = briefing("zotero", "Zotero", &blurb, &format!("{} recent", shown.len()), Some("https://zotero.lan/"), "zotero", rows);
+    let mut b = briefing("zotero", "Zotero", &blurb, &format!("{} recent", shown.len()), crate::profile::get().link("zotero").as_deref(), "zotero", rows);
     b.data = Some(json!({ "items": zitems, "week": week }));
     Some(b)
 }
@@ -1371,7 +1371,7 @@ pub fn backlog_briefing(counts: &[(String, usize)], week: &str, path: &str) -> O
 }
 
 /// From a vault search, the first note under the project/backlog/knowledge folders whose file name shares a
-/// real word with `text` — so a plain "research project 6100A/B timeline" can link to its project note without guessing wildly.
+/// real word with `text` — so a plain "ATLAS 6100A/B timeline" can link to its project note without guessing wildly.
 pub fn pick_note(results: &[(String, f64)], text: &str) -> Option<String> {
     let want = words(text);
     results
@@ -1793,21 +1793,21 @@ pub fn render(r: &Value) -> String {
 }
 
 /// Findings-file header for the first write.
-pub const FINDINGS_HEADER: &str = "---\ntags: [system, findings]\n---\n\n# Needs-you findings\n\nDecisions and ratings from the Loki \"Needs you\" page, appended by Loki. Read by BOD to learn what the owner defers or skips.\n\n";
+pub const FINDINGS_HEADER: &str = "---\ntags: [system, findings]\n---\n\n# Needs-you findings\n\nDecisions and ratings from the Loki \"Needs you\" page, appended by Loki. Read by BOD to learn what the user defers or skips.\n\n";
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    const DAY: &str = "---\nstarting_state: Partial\n---\n\n# 2026-10-27\n\n## Today's 3\n1. research project ask\n2. \n3. Loki dashboard\n\n---\n\n## Focus Windows\n| Time | Type | Assigned To |\n|---|---|---|\n| ~0900–1015 | School | School lecture |\n| ~1345–1630 | School | research project ask |\n\n---\n\n## Tasks\n\n### School\n- [ ] research project: finish the one-page ask *(MIT 1)*\n- [x] School\n- [ ] Fix the quote\n\n### Projects\n- [ ] Heads-up for tomorrow (not a task today): x\n- [ ] [[Fix Broken Voicemail]] later\n\n## Captures\n- [ ] not a task\n";
+    const DAY: &str = "---\nstarting_state: Partial\n---\n\n# 2026-10-27\n\n## Today's 3\n1. ATLAS ask\n2. \n3. Loki dashboard\n\n---\n\n## Focus Windows\n| Time | Type | Assigned To |\n|---|---|---|\n| ~0900–1015 | School | College lecture |\n| ~1345–1630 | School | ATLAS ask |\n\n---\n\n## Tasks\n\n### School\n- [ ] ATLAS: finish the one-page ask *(MIT 1)*\n- [x] College\n- [ ] Fix the quote\n\n### Projects\n- [ ] Heads-up for tomorrow (not a task today): x\n- [ ] [[Fix Broken Voicemail]] later\n\n## Captures\n- [ ] not a task\n";
 
     #[test]
     fn parses_the_daily_note() {
         assert_eq!(frontmatter(DAY).get("starting_state").map(String::as_str), Some("Partial"));
-        assert_eq!(todays_three(DAY), vec!["research project ask", "Loki dashboard"]);
+        assert_eq!(todays_three(DAY), vec!["ATLAS ask", "Loki dashboard"]);
         let t = open_tasks(DAY);
         assert_eq!(t.len(), 3, "{t:?}");
-        assert!(t[0].mit && t[0].section == "School" && t[0].text == "research project: finish the one-page ask");
+        assert!(t[0].mit && t[0].section == "School" && t[0].text == "ATLAS: finish the one-page ask");
         assert_eq!(t[2].text, "Fix Broken Voicemail later");
         let w = focus_windows(DAY);
         assert_eq!((w[0].0, w[0].1, w[1].0), (540, 615, 825));
@@ -1815,10 +1815,10 @@ mod tests {
 
     #[test]
     fn parses_events_and_active_items() {
-        let ev = "## 2026-10\n### 2026-10-27 — Tuesday\n- research project ask due ~1345–1630\n  - sub\n### 2026-10-29 — Thursday\n- Call with Maj Smith\n";
-        assert_eq!(upcoming_events(ev), vec![("2026-10-27".to_string(), "research project ask due ~1345–1630".to_string()), ("2026-10-29".to_string(), "Call with Maj Smith".to_string())]);
-        let wk = "**Active this sprint:** *(set)*\n1. research project timeline, ~4h\n2. [[Fix Broken Voicemail]], 30m\n5. *(left open on purpose)*\n\n### Standing\n1. no\n";
-        assert_eq!(active_items(wk), vec!["research project timeline, ~4h", "[[Fix Broken Voicemail]], 30m"]);
+        let ev = "## 2026-10\n### 2026-10-27 — Tuesday\n- ATLAS ask due ~1345–1630\n  - sub\n### 2026-10-29 — Thursday\n- Call with Maj Smith\n";
+        assert_eq!(upcoming_events(ev), vec![("2026-10-27".to_string(), "ATLAS ask due ~1345–1630".to_string()), ("2026-10-29".to_string(), "Call with Maj Smith".to_string())]);
+        let wk = "**Active this sprint:** *(set)*\n1. ATLAS timeline, ~4h\n2. [[Fix Broken Voicemail]], 30m\n5. *(left open on purpose)*\n\n### Standing\n1. no\n";
+        assert_eq!(active_items(wk), vec!["ATLAS timeline, ~4h", "[[Fix Broken Voicemail]], 30m"]);
     }
 
     #[test]
@@ -1834,7 +1834,7 @@ mod tests {
 
     #[test]
     fn rank_dedupes_and_limits_by_capacity() {
-        let items = vec![it("research project one-page ask to Col Lee", 90), it("research project ask for Col Lee draft", 50), it("Fix voicemail", 30), it("Call Maj Smith", 75), it("Run", 60), it("Laundry", 45), it("Review fix", 48)];
+        let items = vec![it("ATLAS one-page ask to Col Rivera", 90), it("ATLAS ask for Col Rivera draft", 50), it("Fix voicemail", 30), it("Call Maj Smith", 75), it("Run", 60), it("Laundry", 45), it("Review fix", 48)];
         let (normal, _, mode) = rank(items.clone(), "Fresh");
         assert_eq!(mode, "normal");
         assert_eq!(normal.len(), 6, "duplicate dropped");
@@ -1845,7 +1845,7 @@ mod tests {
         assert_eq!(low.iter().map(|i| i.score).collect::<Vec<_>>(), vec![90, 75]);
     }
 
-    const WEEK: &str = "---\nweek: 2026-W44\ndates: 2026-10-26 / 2026-11-01\n---\n\n# Week\n\n## Sprint Goal\n**Keep a good rhythm coming out of Exercise A, and take care of myself.** A cold is coming on.\n\n**Top 3 priorities (per the owner):**\n1. Keep a good rhythm.\n2. Take care of myself.\n\n---\n## Capacity\n\n| | Hours |\n|---|---|\n| Available (effective) | 10h |\n| Committed (Active + Queue) | 5.5h |\n| Buffer | **4.5h (45%)** |\n\n---\n> **Active: 4/5** | **Done: 0**\n\n**Active this sprint:** *(set)*\n1. research project 6100A/B timeline, ~4h\n2. [[Fix Broken Voicemail]], 30m\n\n### Standing\n";
+    const WEEK: &str = "---\nweek: 2026-W44\ndates: 2026-10-26 / 2026-11-01\n---\n\n# Week\n\n## Sprint Goal\n**Keep a good rhythm this month, and take care of myself.** A cold is coming on.\n\n**Top 3 priorities (per the user):**\n1. Keep a good rhythm.\n2. Take care of myself.\n\n---\n## Capacity\n\n| | Hours |\n|---|---|\n| Available (effective) | 10h |\n| Committed (Active + Queue) | 5.5h |\n| Buffer | **4.5h (45%)** |\n\n---\n> **Active: 4/5** | **Done: 0**\n\n**Active this sprint:** *(set)*\n1. ATLAS 6100A/B timeline, ~4h\n2. [[Fix Broken Voicemail]], 30m\n\n### Standing\n";
 
     #[test]
     fn builds_the_week_and_shape_cards() {
@@ -1856,7 +1856,7 @@ mod tests {
         assert!(b.rows.iter().any(|r| r.head == "Capacity" && r.text.contains("10h available")));
         assert_eq!(b.rows.iter().filter(|r| r.head.starts_with("Active ")).count(), 2);
         let s = shape_briefing(DAY, 600, "p").unwrap();
-        assert_eq!(s.blurb, "Now: School lecture");
+        assert_eq!(s.blurb, "Now: College lecture");
         assert!(s.rows[0].head.ends_with("now"));
         assert_eq!(shape_briefing(DAY, 1200, "p").unwrap().blurb, "Today's blocks are done");
     }
@@ -1884,11 +1884,11 @@ mod tests {
 
     #[test]
     fn builds_countdowns_rhythm_network_and_saved() {
-        let ev = "## 2026-10\n### 2026-10-27 — Tue\n- Today thing\n### 2026-10-31 — Sat\n- race STRONG, Stafford, 0800\n### 2026-11-01 — Sun\n- research project 6100A soft-send\n### 2027-03-01 — Mon\n- far away\n";
+        let ev = "## 2026-10\n### 2026-10-27 — Tue\n- Today thing\n### 2026-10-31 — Sat\n- City 10K, Riverton, 0800\n### 2026-11-01 — Sun\n- ATLAS 6100A soft-send\n### 2027-03-01 — Mon\n- far away\n";
         let c = countdowns_briefing(ev, "2026-10-27", "p").unwrap();
         assert_eq!(c.rows.len(), 2);
         assert_eq!(c.rows[0].head, "in 4 days · 2026-10-31");
-        assert!(c.blurb.starts_with("race STRONG"));
+        assert!(c.blurb.starts_with("City 10K"));
         let mk = |d: &str, sleep: Option<f64>, w: Option<f64>, st: &str| {
             let mut p = DayProps::with(d, &[("masking_cost", "Med"), ("mits_done", "2")]);
             if let Some(v) = sleep { p.values.insert("sleep_h".into(), v.to_string()); }
@@ -1905,14 +1905,14 @@ mod tests {
     #[test]
     fn builds_day_backlog_and_finance() {
         let d = day_briefing("2026-10-27", "Tuesday, October 27", Some(DAY), "### 2026-10-27 — Tue\n- Call with the mentor\n", "p");
-        assert!(d.rows.iter().any(|r| r.head == "Today's 3 · 1" && r.text == "research project ask"));
+        assert!(d.rows.iter().any(|r| r.head == "Today's 3 · 1" && r.text == "ATLAS ask"));
         assert!(d.rows.iter().any(|r| r.head == "0900–1015"));
         assert!(d.rows.iter().any(|r| r.head == "Event" && r.text.contains("mentor")));
         assert!(d.rows.iter().any(|r| r.head == "State" && r.text.contains("start Partial")));
         assert!(d.blurb.contains("2 blocks") && d.blurb.contains("3 open") && d.blurb.contains("1 done"), "{}", d.blurb);
         let none = day_briefing("2026-10-28", "Wed", None, "", "p");
         assert_eq!(none.rows[0].head, "No note yet");
-        let week = "### ⏳ Queue\n- **Paused:** x\n- [ ] [[Riverton House Rental Fallback Research]]: est 1h.\n- [ ] Hard run, 5 mi progression\n\n### ✅ Done\n";
+        let week = "### ⏳ Queue\n- **Paused:** x\n- [ ] [[Harbor House Rental Fallback Research]]: est 1h.\n- [ ] Hard run, 5 mi progression\n\n### ✅ Done\n";
         let b = backlog_briefing(&[("Tech".into(), 49), ("Home".into(), 13)], week, "p").unwrap();
         assert_eq!(b.blurb, "62 items · 2 queued for the sprint");
         assert_eq!(b.rows.iter().filter(|r| r.head == "Queue").count(), 2);
@@ -1920,7 +1920,7 @@ mod tests {
 
     #[test]
     fn builds_the_n8n_workflows_card() {
-        let list = "- [9lrCl62Uj5U4QzoI] Max School Records - Backfill (inactive)\n- [xzXpdec8xfSMk1op] Canonical Docs Refresh (active)\n- [Ab] Broken one (active)\n";
+        let list = "- [9lrCl62Uj5U4QzoI] Sam School Records - Backfill (inactive)\n- [xzXpdec8xfSMk1op] Canonical Docs Refresh (active)\n- [Ab] Broken one (active)\n";
         let wfs = parse_n8n_workflows(list);
         assert_eq!(wfs.len(), 3);
         assert!(wfs[1].active && !wfs[0].active);
@@ -1976,7 +1976,7 @@ mod tests {
 
     #[test]
     fn today_data_has_routines_savers_and_weather_apart_from_the_tasks() {
-        let day = "---\nstarting_state: Fresh\n---\n# D\n\n## SAVERS\n- [x] Silence\n- [ ] Reading\n\n## Weather\n| Time | Conditions | Temp | Humidity | Rain % |\n|---|---|---|---|---|\n| Morning (9am) | Clear sky | ~59°F | 72% | — |\n\n## Focus Windows\n| Time | Type | Assigned To |\n|---|---|---|\n| ~0900–1015 | School | School |\n\n## Tasks\n\n### Routines\n- [ ] /bod — start the day\n- [x] /eod — close the day\n\n### School\n- [ ] School\n\n## Captures\n";
+        let day = "---\nstarting_state: Fresh\n---\n# D\n\n## SAVERS\n- [x] Silence\n- [ ] Reading\n\n## Weather\n| Time | Conditions | Temp | Humidity | Rain % |\n|---|---|---|---|---|\n| Morning (9am) | Clear sky | ~59°F | 72% | — |\n\n## Focus Windows\n| Time | Type | Assigned To |\n|---|---|---|\n| ~0900–1015 | School | College |\n\n## Tasks\n\n### Routines\n- [ ] /bod — start the day\n- [x] /eod — close the day\n\n### School\n- [ ] College\n\n## Captures\n";
         let d = shape_data(day, 600);
         assert_eq!(d["routines"].as_array().unwrap().len(), 2);
         assert_eq!((d["routines"][0]["cmd"].as_str(), d["routines"][1]["done"].as_bool()), (Some("/bod"), Some(true)));
@@ -2026,7 +2026,7 @@ mod tests {
         let w = week_data(WEEK, "2026-10-27", "2026-W44");
         assert_eq!(w["week"], "2026-W44");
         assert!(w["capacity"]["buffer_pct"].as_f64().is_some() || w["capacity"]["buffer"].as_f64().is_some());
-        let c = countdowns_data("## 2026-11\n### 2026-11-02 — Monday\n- race run at the track\n### 2026-10-28 — Wednesday\n- School lecture\n", "2026-10-27");
+        let c = countdowns_data("## 2026-11\n### 2026-11-02 — Monday\n- City run at the track\n### 2026-10-28 — Wednesday\n- College lecture\n", "2026-10-27");
         let e = c["events"].as_array().unwrap();
         assert_eq!((e[0]["days"].as_i64(), e[0]["topic"].as_str()), (Some(1), Some("school")));
         assert_eq!(e[1]["topic"], "fitness");
@@ -2037,7 +2037,7 @@ mod tests {
         let mk = |acct: &str, id: &str, from: &str, subj: &str| crate::mail::MsgMeta { account: acct.into(), id: id.into(), from: from.into(), subject: subj.into(), at_ms: 1_000_000, snippet: String::new(), unread: true, labels: vec![], bulk: false };
         let promo = { let mut m = mk("a@x", "2", "Promo <p@x>", "50% off"); m.bulk = true; m.labels = vec!["CATEGORY_PROMOTIONS".into()]; m };
         let data = vec![
-            ("a@x".to_string(), Some(7u64), vec![mk("a@x", "1", "Lee <s@x>", "Q3 numbers"), promo, mk("a@x", "3", "Bank <b@x>", "Statement ready"), mk("a@x", "4", "Doc <d@x>", "Please review the draft")]),
+            ("a@x".to_string(), Some(7u64), vec![mk("a@x", "1", "Rivera <s@x>", "Q3 numbers"), promo, mk("a@x", "3", "Bank <b@x>", "Statement ready"), mk("a@x", "4", "Doc <d@x>", "Please review the draft")]),
             ("b@x".to_string(), Some(3u64), vec![mk("b@x", "9", "Pat <p@y>", "Dinner Friday?")]),
         ];
         let tri: HashMap<String, String> = [("a@x:1", "action"), ("a@x:3", "fyi"), ("a@x:4", "review")].iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
@@ -2048,7 +2048,7 @@ mod tests {
         let a = col("a@x");
         assert!(a[0].head == "Summary" && a[0].text.contains("1 need action") && a[0].text.contains("1 to review") && a[0].text.contains("1 FYI") && a[0].text.contains("1 receipts and junk hidden"), "{}", a[0].text);
         assert!(a.iter().any(|r| r.heading && r.head == "Needs action (1)"));
-        assert!(a.iter().any(|r| r.head == "Lee" && r.status.as_deref() == Some("warn")));
+        assert!(a.iter().any(|r| r.head == "Rivera" && r.status.as_deref() == Some("warn")));
         assert!(!a.iter().any(|r| r.head == "Promo"), "junk stays hidden");
         assert!(col("b@x").iter().any(|r| r.head == "Pat"), "unsorted mail is listed under 'still being read'");
     }
@@ -2080,9 +2080,9 @@ mod tests {
 
     #[test]
     fn plain_text_finds_its_note_only_when_the_names_overlap() {
-        let res = vec![("98 - Loki Conversations/2026-10-26 - web.md".to_string(), -9.0), ("10 - Daily/2026-10-26.md".to_string(), -8.0), ("30 - Backlog/School/research project Project Setup.md".to_string(), -7.0), ("40 - Projects/Skald/README.md".to_string(), -6.0)];
-        assert_eq!(pick_note(&res, "research project 6100A/B timeline, in the 6100 blocks").as_deref(), Some("30 - Backlog/School/research project Project Setup.md"));
-        assert_eq!(pick_note(&res, "race STRONG race Saturday"), None, "no overlap, no link");
+        let res = vec![("98 - Loki Conversations/2026-10-26 - web.md".to_string(), -9.0), ("10 - Daily/2026-10-26.md".to_string(), -8.0), ("30 - Backlog/School/ATLAS Project Setup.md".to_string(), -7.0), ("40 - Projects/Skald/README.md".to_string(), -6.0)];
+        assert_eq!(pick_note(&res, "ATLAS 6100A/B timeline, in the 6100 blocks").as_deref(), Some("30 - Backlog/School/ATLAS Project Setup.md"));
+        assert_eq!(pick_note(&res, "City 10K race Saturday"), None, "no overlap, no link");
     }
 
     #[test]

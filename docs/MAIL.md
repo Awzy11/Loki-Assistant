@@ -8,7 +8,7 @@ local model as the `mail_inbox` and `mail_read` tools. **Email is Tier 3: it nev
 - They are `Tier::LocalOnly`, and `agent::run_turn` refuses to run them at all when the model answering is a cloud one.
 - A turn that uses them can't be handed to a cloud model afterwards (the existing local-only rule).
 - The dashboard card face shows counts only; sender/subject lines are on the Mail page. "Ask Loki" is hidden on it.
-- Triage (reply / fyi / noise) is done by the local local-model model, in memory only.
+- Triage (reply / fyi / noise) is done by the local model, in memory only.
 - Debug logs redact mail tool arguments and results.
 
 ## One-time Google setup (about 10 minutes)
@@ -24,7 +24,7 @@ local model as the `mail_inbox` and `mail_read` tools. **Email is Tier 3: it nev
    ~/Desktop/Loki/ops/gmail-auth.py ~/Downloads/client_secret*.json you@example.com
    ~/Desktop/Loki/ops/gmail-auth.py ~/Downloads/client_secret*.json other@example.com
    ```
-   Each opens Google's consent page for the **read-only** scope, checks you approved the right account, and installs the token on loki-host
+   Each opens Google's consent page for the **read-only** scope, checks you approved the right account, and installs the token on the Loki server
    (`~/.config/loki/gmail_tokens/<email>.json`, mode 600; each token file also carries the OAuth client it was approved with, so accounts from different Google projects work). Tokens are never printed.
 6. Restart loki-server. Check: `loki-cli mail-status` (counts only).
 

@@ -14,7 +14,7 @@ pub struct ImportSummary {
 /// this safely replaces rather than duplicates, same as any other ingest).
 ///
 /// Includes `99 - Archive/` — an earlier version of this skipped it, matching the
-/// vault-search-mcp reference implementation's own convention, but the owner's own archive is
+/// vault-search-mcp reference implementation's own convention, but the user's own archive is
 /// still real knowledge worth being able to search (closed-out projects, completed backlog
 /// items), not something to silently drop just because the vault's own workflow moved it out
 /// of active status. If a future need arises to exclude it again, that should be a real
@@ -23,7 +23,7 @@ pub struct ImportSummary {
 /// makes the data disappear.
 ///
 /// Deliberately **not called from anywhere in the app yet** — this is a library function for
-/// the owner to invoke deliberately (a CLI flag, a future admin action, or directly), not
+/// the user to invoke deliberately (a CLI flag, a future admin action, or directly), not
 /// something that runs automatically on startup. Importing his entire real vault is a real
 /// action on his actual life-management system; per the migration plan's own verification
 /// step, it should be run against a copy first, not fired off unattended.

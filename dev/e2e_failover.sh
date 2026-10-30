@@ -57,9 +57,9 @@ start_server() { FAKE_AGY_LOG=$T/agy.log LOKI_SSH_BIN=$ROOT/dev/fakebin/ssh HOME
 start_server
 sleep 3; grep -q listening $T/server.log || { echo "server failed to start:"; cat $T/server.log; exit 1; }
 PW=$(grep password: $T/server.log | awk '{print $2}')
-TOKEN=$(curl -s -X POST localhost:8499/api/login -H 'Content-Type: application/json' -d "{\"username\":\"user\",\"password\":\"$PW\"}" | python3 -c 'import sys,json;print(json.load(sys.stdin)["token"])')
+TOKEN=$(curl -s -X POST localhost:8499/api/login -H 'Content-Type: application/json' -d "{\"username\":\"loki\",\"password\":\"$PW\"}" | python3 -c 'import sys,json;print(json.load(sys.stdin)["token"])')
 if [ "${1:-}" = "--client" ]; then shift; node $ROOT/dev/sse_client.mjs http://127.0.0.1:8499 "$TOKEN" "$@"; rc=$?; grep -E "claude failed over|loki-debug\] (blocked|permission)" $T/server.log | cut -c1-600; exit $rc; fi
-if [ "${1:-}" = "--serve" ]; then echo "UI: http://127.0.0.1:8499  user=user password=$PW"; sleep ${2:-1800}; exit 0; fi
+if [ "${1:-}" = "--serve" ]; then echo "UI: http://127.0.0.1:8499  user=loki password=$PW"; sleep ${2:-1800}; exit 0; fi
 SID=${SID:-e2e}
 chat() { curl -s -X POST localhost:8499/api/v1/chat -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' -d "{\"session_id\":\"$SID\",\"message\":\"$1\"}"; echo; }
 if [ "${1:-}" = "--inference" ]; then

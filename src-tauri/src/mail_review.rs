@@ -1,8 +1,8 @@
-//! Local-only inbox review: sample each mailbox's unread mail by age, let the local model (local-model) sort
+//! Local-only inbox review: sample each mailbox's unread mail by age, let the local model (the local model) sort
 //! it into action / stale / junk / keep, scale the sample up to estimates, and draft a cleanup plan.
 //!
 //! Everything here stays on this server (Tier 3): the results (which hold senders and subjects) live in
-//! `~/.local/share/loki/mail_review/review.json` (mode 600) and are shown only on the owner's own screens. A
+//! `~/.local/share/loki/mail_review/review.json` (mode 600) and are shown only on the user's own screens. A
 //! cloud model is never used, and nothing is written to the vault. The status endpoint exposes counts only.
 
 use crate::mail::{self, MsgMeta};
@@ -108,9 +108,9 @@ pub fn heuristic(m: &Reviewed) -> Option<(&'static str, &'static str)> {
 
 pub fn build_prompt(batch: &[&Reviewed], today: &str) -> (String, String) {
     let system = "You are sorting one person's unread email for a cleanup. For EACH numbered message pick exactly one class:\n\
-        - action: someone is waiting on him, or there is a task, decision, appointment, deadline, or an account/security/billing problem that needs his attention.\n\
-        - review: something he should look over or approve but that needs no reply (a document, draft, statement, form, invitation to accept).\n\
-        - fyi: real information from a real person or service he would want to know, nothing to do.\n\
+        - action: someone is waiting on the user, or there is a task, decision, appointment, deadline, or an account/security/billing problem that needs their attention.\n\
+        - review: something they should look over or approve but that needs no reply (a document, draft, statement, form, invitation to accept).\n\
+        - fyi: real information from a real person or service they would want to know, nothing to do.\n\
         - receipt: order, payment, shipping, booking confirmation or statement (keep, no action).\n\
         - junk: marketing, promotions, newsletters, social notifications, automated digests, mass mail.\n\
         - stale: it WAS time-sensitive or needed action, but its date or deadline has clearly passed given how old it is.\n\
@@ -190,8 +190,8 @@ pub fn plan_text(a: &AccountReview, date: &str) -> String {
         "Based on a sample of {} of {} unread messages. Estimated: {} need action, {} to review, {} are stale, {} are junk, {} are worth keeping (information or receipts).\n\n",
         a.items.len(), a.unread_total, g("action"), g("review"), g("stale"), g("junk"), g("fyi") + g("receipt") + g("unsure")
     ));
-    t.push_str("You are Loki's mail-cleanup agent, running on a local model. First read the \"Mail cleanup playbook\" (docs/MAIL_CLEANUP_PLAYBOOK.md) and obey its safety rules. Then do ONLY the steps below, in order. If anything does not match what this plan expects, stop and ask the owner.\n\n");
-    t.push_str("## Step 0 — before touching anything\n- Run each search below as a COUNT first and write the numbers down. Do not change any message until the owner has approved the plan.\n- Create the labels `Loki/Junk`, `Loki/Stale`, `Loki/Action`, `Loki/Keep` if they do not exist.\n\n");
+    t.push_str("You are Loki's mail-cleanup agent, running on a local model. First read the \"Mail cleanup playbook\" (docs/MAIL_CLEANUP_PLAYBOOK.md) and obey its safety rules. Then do ONLY the steps below, in order. If anything does not match what this plan expects, stop and ask the user.\n\n");
+    t.push_str("## Step 0 — before touching anything\n- Run each search below as a COUNT first and write the numbers down. Do not change any message until the user has approved the plan.\n- Create the labels `Loki/Junk`, `Loki/Stale`, `Loki/Action`, `Loki/Keep` if they do not exist.\n\n");
     t.push_str("## Step 1 — mass-mail junk (reversible: label + mark read + archive, never delete)\n");
     if domains.is_empty() {
         t.push_str("No single sender stood out. Skip to Step 2.\n\n");
@@ -203,11 +203,11 @@ pub fn plan_text(a: &AccountReview, date: &str) -> String {
         t.push('\n');
     }
     t.push_str("## Step 2 — old promotions and social mail\nSearch `in:inbox is:unread category:promotions older_than:30d`, then the same for `category:social`. Same action as Step 1 (label `Loki/Junk`, mark read, archive).\n\n");
-    t.push_str(&format!("## Step 3 — stale mail (about {} messages)\nMessages classified \"stale\" were time-sensitive but are past their date. Do not delete them. List them for the owner in groups of 25; for the ones he approves, label `Loki/Stale`, mark read, archive.\n\n", g("stale")));
-    t.push_str(&format!("## Step 4 — things that need action (about {} messages)\nLeave these UNREAD and in the inbox. Add the label `Loki/Action`. Then give the owner a short list: sender, subject, age, and what is being asked. Never reply, never send. If he asks for a reply, write a DRAFT only.\n\n", g("action")));
-    t.push_str(&format!("## Step 4b — things to review (about {} messages)\nThese need the owner's eyes but no reply (documents, drafts, statements, invitations). Leave them UNREAD in the inbox, add the label `Loki/Review`, and list them for him with one line on what to look at.\n\n", g("review")));
-    t.push_str("## Step 5 — keep (information and receipts)\nLeave in place. Label `Loki/Keep` only if the owner asks. Receipts older than a year can be archived after he approves.\n\n");
-    t.push_str("## Step 6 — verify and report\nAfter each batch re-run the count search and compare. If a batch changed more than 20% more messages than expected, stop and tell the owner. At the end, report per step: expected count, actual count, anything skipped. Keep the log of message ids you touched so every change can be undone.\n");
+    t.push_str(&format!("## Step 3 — stale mail (about {} messages)\nMessages classified \"stale\" were time-sensitive but are past their date. Do not delete them. List them for the user in groups of 25; for the ones they approve, label `Loki/Stale`, mark read, archive.\n\n", g("stale")));
+    t.push_str(&format!("## Step 4 — things that need action (about {} messages)\nLeave these UNREAD and in the inbox. Add the label `Loki/Action`. Then give the user a short list: sender, subject, age, and what is being asked. Never reply, never send. If they ask for a reply, write a DRAFT only.\n\n", g("action")));
+    t.push_str(&format!("## Step 4b — things to review (about {} messages)\nThese need the user's eyes but no reply (documents, drafts, statements, invitations). Leave them UNREAD in the inbox, add the label `Loki/Review`, and list them for them with one line on what to look at.\n\n", g("review")));
+    t.push_str("## Step 5 — keep (information and receipts)\nLeave in place. Label `Loki/Keep` only if the user asks. Receipts older than a year can be archived after they approve.\n\n");
+    t.push_str("## Step 6 — verify and report\nAfter each batch re-run the count search and compare. If a batch changed more than 20% more messages than expected, stop and tell the user. At the end, report per step: expected count, actual count, anything skipped. Keep the log of message ids you touched so every change can be undone.\n");
     t
 }
 

@@ -1,7 +1,7 @@
 //! The mail dashboard's data: every message in each inbox (read or not), sorted by the local model into a
 //! function category, an urgency and a class, plus an optional two-matrix pass (Eisenhower, then GAIN).
 //! Results live on this server (`~/.local/share/loki/mail_inbox/inbox.json`, mode 0600), never in the vault, and
-//! only local models read the mail. The dashboard's buttons (mark read, trash, draft) are the owner's own clicks.
+//! only local models read the mail. The dashboard's buttons (mark read, trash, draft) are the user's own clicks.
 
 use crate::providers::{LlmProvider, Message};
 use serde::{Deserialize, Serialize};
@@ -44,7 +44,7 @@ pub struct Item {
     #[serde(default)]
     pub next: String,
     /// Archived in Gmail (out of the inbox, still in All Mail). Scanned like the rest, but kept out of the dashboard's
-    /// counts and filters unless the owner picks the Archived or All view.
+    /// counts and filters unless the user picks the Archived or All view.
     #[serde(default)]
     pub archived: bool,
 }
@@ -151,7 +151,7 @@ pub fn classify_prompt(items: &[&Item], today: &str) -> (String, String) {
         "You sort one person's email inbox. About the person: {who}. Today is {today}.\\n\\
 For each numbered message answer with one JSON object, and output a JSON array of them and nothing else:\\n\\
 {{\\\"n\\\":1,\\\"category\\\":\\\"school\\\",\\\"urgency\\\":\\\"routine\\\",\\\"class\\\":\\\"fyi\\\",\\\"reply\\\":false,\\\"why\\\":\\\"six words\\\"}}\\n\\
-category (function of the message): finance (bills, banking, taxes, pay, insurance), school (School, courses, assignments, Moodle), home (family, house, housing, kids, errands), work (military duties, unit, official business), investments (brokerage, markets, retirement), tech (software, services, accounts, projects), cyber (security alerts, breaches, passwords, 2FA), other.\\n\\
+category (function of the message): finance (bills, banking, taxes, pay, insurance), school (College, courses, assignments, Moodle), home (family, house, housing, kids, errands), work (military duties, unit, official business), investments (brokerage, markets, retirement), tech (software, services, accounts, projects), cyber (security alerts, breaches, passwords, 2FA), other.\\n\\
 urgency: urgent (a deadline within about 3 days or real consequences now), priority (matters, needs doing this week or two), routine (normal, no rush), discard (no value: promotions, expired, noise).\\n\\
 class: action (he must do something), review (look over or approve, no reply), fyi (useful info), receipt (order or payment record), junk (promotions and noise), stale (time-sensitive and now expired).\\n\\
 reply: true only if a person is waiting on a written reply from him. A message already read can still be action: judge the content, not the read flag. why: at most 8 words, no quotes from the message."

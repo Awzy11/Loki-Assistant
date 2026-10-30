@@ -96,7 +96,7 @@ function Card({ item, onDone, onAsk }: { item: NeedsItem; onDone: () => void; on
   );
 }
 
-/** What needs the owner now — a short, ranked list from the vault and Loki's own queue. */
+/** What needs the user now — a short, ranked list from the vault and Loki's own queue. */
 export const KIND_LABELS = KIND_LABEL;
 
 export default function NeedsYouPage({ onCount, onAsk }: { onCount?: (n: number) => void; onAsk?: (prompt: string) => void }) {

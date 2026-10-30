@@ -250,11 +250,22 @@ pub struct Person {
     pub email: String,
 }
 
+/// Web addresses the dashboard cards link to (your own self-hosted tools). Leave one out and its card has no link.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(default)]
+pub struct Links {
+    pub news: String,
+    pub leads: String,
+    pub workflows: String,
+    pub zotero: String,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 #[serde(default)]
 pub struct Profile {
     pub vault: Vault,
     pub person: Person,
+    pub links: Links,
     pub location: Location,
     pub backlog: Backlog,
     pub daily: Daily,
@@ -314,6 +325,11 @@ impl Profile {
         for (i, (a, fa)) in folders.iter().enumerate() {
             if let Some((b, _)) = folders.iter().skip(i + 1).find(|(_, fb)| fb.to_lowercase() == fa.to_lowercase()) {
                 return Err(format!("profile.toml: vault.{a} and vault.{b} point at the same folder ({fa})"));
+            }
+        }
+        for (name, u) in [("news", &self.links.news), ("leads", &self.links.leads), ("workflows", &self.links.workflows), ("zotero", &self.links.zotero)] {
+            if !u.is_empty() && !(u.starts_with("http://") || u.starts_with("https://")) {
+                return Err(format!("profile.toml: links.{name} must start with http:// or https://"));
             }
         }
         for (name, f) in [("events", &v.events), ("priorities", &v.priorities), ("estimation_log", &v.estimation_log), ("daily_template", &v.daily_template), ("week_template", &v.week_template), ("values", &v.values), ("long_term_vision", &v.long_term_vision)] {
@@ -629,6 +645,24 @@ impl Profile {
     pub fn person_intro(&self) -> String {
         let about = self.person.about.trim();
         if about.is_empty() { self.person_name() } else { format!("{}, {}", self.person_name(), about.trim_end_matches('.')) }
+    }
+
+    /// The configured web address for a card ("news", "leads", "workflows", "zotero"), if any.
+    pub fn link(&self, which: &str) -> Option<String> {
+        let l = match which {
+            "news" => &self.links.news,
+            "leads" => &self.links.leads,
+            "workflows" => &self.links.workflows,
+            "zotero" => &self.links.zotero,
+            _ => return None,
+        };
+        let l = l.trim();
+        if l.is_empty() { None } else { Some(l.to_string()) }
+    }
+
+    /// The link to one n8n workflow, from the `workflows` base address.
+    pub fn workflow_link(&self, id: &str) -> Option<String> {
+        self.link("workflows").map(|b| format!("{}/workflow/{id}", b.trim_end_matches('/')))
     }
 
     pub fn push_contact(&self) -> String {
@@ -948,14 +982,15 @@ mod tests {
     #[test]
     fn routine_registry() {
         let s = Profile::starter();
-        assert_eq!(s.routines.len(), 21);
+        assert_eq!(s.routines.len(), 11);
         let shape: Vec<&str> = s.routines_for_tab("shape").iter().map(|r| r.id.as_str()).collect();
-        assert_eq!(shape, vec!["bod", "eod", "depth-block", "depth-pause", "low-cap"]);
+        assert_eq!(shape, vec!["bod", "eod", "low-cap"]);
         let cd: Vec<&str> = s.routines_for_tab("countdowns").iter().map(|r| r.id.as_str()).collect();
-        assert_eq!(cd, vec!["csc-schedule", "bow"]);
+        assert_eq!(cd, vec!["bow"]);
         assert_eq!(s.routine_todos("day"), vec![("/bod".to_string(), "start the day".to_string()), ("/eod".to_string(), "close the day".to_string())]);
         assert_eq!(s.routine_todos("week")[0].0, "/bow");
-        assert!(s.is_runnable_workflow("news-digest") && !s.is_runnable_workflow("bod") && !s.is_runnable_workflow("nope"));
+        let wf = Profile::from_toml("[[routines]]\nid = \"nightly\"\nlabel = \"Nightly\"\nperiod = \"daily\"\nrun = \"workflow\"\n").unwrap();
+        assert!(wf.is_runnable_workflow("nightly") && !s.is_runnable_workflow("bod") && !s.is_runnable_workflow("nope"));
         assert!(Profile::default().routines.is_empty() && Profile::default().routine_todos("day").is_empty());
         let base = "[[routines]]\nid = \"x\"\nlabel = \"X\"\n";
         assert!(Profile::from_toml(base).is_ok());

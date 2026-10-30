@@ -2,7 +2,7 @@
 //! `~/.claude/commands` (the Claude Code folder).
 //! Loki expands them itself, so they work on any engine — Claude, Gemini, or a local model —
 //! instead of only inside Claude Code's own CLI. The model sees the full instructions; the UI
-//! and the vault log keep showing what the owner typed (`/bod`).
+//! and the vault log keep showing what the user typed (`/bod`).
 //!
 //! Format (same as Claude Code): plain markdown; `$ARGUMENTS` is replaced by whatever followed
 //! the command name, and if the file has no placeholder the arguments are appended.

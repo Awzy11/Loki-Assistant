@@ -1,4 +1,4 @@
-//! Speech in and out through the workstation Worker on the GPU box (the same service Odin's Echo and Skald
+//! Speech in and out through the GPU workstation Worker on the model server (the same service Odin's Echo and Skald
 //! use): speech-to-text via `/jobs/transcribe-diarize` (whisper.cpp) and text-to-speech via
 //! `/jobs/tts` (Kokoro). Both are async jobs — submit a file, poll the job, read the result.
 //!
@@ -62,7 +62,7 @@ async fn run_job(cfg: &SpeechConfig, endpoint: &str, filename: &str, content_typ
         .multipart(form)
         .send()
         .await
-        .map_err(|e| format!("couldn't reach the speech worker on the GPU box: {e}"))?;
+        .map_err(|e| format!("couldn't reach the speech worker: {e}"))?;
     if resp.status() == reqwest::StatusCode::UNAUTHORIZED || resp.status() == reqwest::StatusCode::FORBIDDEN {
         return Err("the speech worker rejected Loki's token".to_string());
     }

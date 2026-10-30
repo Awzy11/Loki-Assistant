@@ -3,7 +3,7 @@ import { transcribeAudio } from "./transport";
 
 const MAX_SECONDS = 300;
 
-/** Push to record, push to stop: the recording goes to the speech-to-text model on the GPU box and the
+/** Push to record, push to stop: the recording goes to the speech-to-text model on the model server and the
  * transcript comes back as text for the input box (it is not sent automatically). */
 export default function Mic({ onText, onError, disabled }: { onText: (text: string) => void; onError: (message: string) => void; disabled?: boolean }) {
   const [state, setState] = useState<"idle" | "recording" | "working">("idle");
@@ -76,7 +76,7 @@ export default function Mic({ onText, onError, disabled }: { onText: (text: stri
       className={`loki-mic ${state === "recording" ? "loki-mic-on" : ""}`}
       onClick={state === "recording" ? stop : start}
       disabled={disabled || state === "working"}
-      title={state === "recording" ? "Stop recording and transcribe" : "Record a voice message (transcribed on the GPU box)"}
+      title={state === "recording" ? "Stop recording and transcribe" : "Record a voice message (transcribed on your speech server)"}
       aria-label={state === "recording" ? "Stop recording" : "Record a voice message"}
     >
       {state === "working" ? "…" : state === "recording" ? `■ ${mmss}` : "🎤"}

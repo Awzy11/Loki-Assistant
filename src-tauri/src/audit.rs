@@ -1,7 +1,7 @@
 //! Claude audits of the local model's answers. Claude reads one finished turn (question, the
 //! tool calls and reasoning trace the event log recorded, and the answer) and returns a verdict
 //! plus findings, a better answer when the original was weak, and candidate lessons (which wait
-//! for the owner's approval in `lessons`). Runs tool-less and never sees privacy-flagged turns.
+//! for the user's approval in `lessons`). Runs tool-less and never sees privacy-flagged turns.
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -70,8 +70,8 @@ pub const CLAUDE_ARGS: [&str; 7] = ["--tools", "", "--setting-sources", "", "--n
 
 pub fn build_prompt(question: &str, answer: &str, process: &str, engine_note: &str, lessons: &str) -> String {
     format!(
-        "You are auditing an answer given by a small local language model that acts as the owner's personal assistant \
-(it manages his Obsidian vault and answers everyday questions, using tools). Judge it strictly but fairly.\n\n\
+        "You are auditing an answer given by a small local language model that acts as the user's personal assistant \
+(it manages the user's Obsidian vault and answers everyday questions, using tools). Judge it strictly but fairly.\n\n\
 Check: factual/logical correctness, whether it did what was asked, tool misuse (wrong tool, bad arguments, \
 claiming to have done something it did not), hallucination, missed steps, unnecessary verbosity, and whether \
 its reasoning trace (if shown) went off track. Do not penalise style preferences.\n\n\

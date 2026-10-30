@@ -1,7 +1,7 @@
 {
   "name": "Loki",
   "short_name": "Loki",
-  "description": "the owner's personal agent — vault, tools and models, in one place.",
+  "description": "Your personal agent — vault, tools and models, in one place.",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",

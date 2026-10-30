@@ -53,7 +53,7 @@ pub const TIER01_ALLOWED_TOOLS: &[&str] = &[
     "mcp__loki-mcp__loki_query",
     // --- Widened 2026-09-14: the rest of CLAUDE.md's Tier 0/1 table, previously left off
     // this allowlist entirely (Routine Mode had only ever gotten Obsidian + weather +
-    // loki_query). Every tool name below was confirmed live and reachable on loki-host's
+    // loki_query). Every tool name below was confirmed live and reachable on the Loki server's
     // registered MCP servers before being added — names sometimes differ from what
     // CLAUDE.md's own tables say (e.g. Miniflux/GitHub/Mealie's tables predate tool
     // renames/additions on the actual running servers); the *names here* are ground truth,
@@ -159,7 +159,7 @@ pub const TIER01_ALLOWED_TOOLS: &[&str] = &[
     "mcp__youtube-transcript__get_timed_transcript",
     "mcp__youtube-transcript__get_video_info",
     "mcp__fetch__fetch",
-    // Odin (Exercise A / School country studies) and OSINT (subsea cables, IXPs, ASNs, satellites,
+    // Odin (Phase A / College country studies) and OSINT (subsea cables, IXPs, ASNs, satellites,
     // outages) — keyless, read-only lookups.
     "mcp__odin__*",
     "mcp__osint__*",

@@ -1,5 +1,5 @@
 //! Extract: the local model reads one message (or any text in Loki) and PROPOSES things worth keeping: events,
-//! to-dos, knowledge and reference facts. the owner can change any item's type, edit every field, add items by hand,
+//! to-dos, knowledge and reference facts. the user can change any item's type, edit every field, add items by hand,
 //! and nothing is written until he approves each one. Approved events (and to-dos with a date) go into
 //! `60 - MOCs/Upcoming Events.md`, which is the calendar, in its existing format; undated to-dos, knowledge and
 //! reference items become `00 - Inbox/` notes for `/inbox-triage` (knowledge ones tagged `[knowledge]`). Only the
@@ -291,7 +291,7 @@ pub fn mark_seen(key: &str) {
 mod tests {
     use super::*;
 
-    const EV: &str = "# Upcoming Events\n\n---\n\n## 2026-10\n\n### 2026-10-27 — Tuesday\n- **research project ask**\n  - detail\n\n### 2026-10-29 — Thursday\n- **Call**\n\n## 2026-12\n\n### 2026-12-13 — Sunday\n- **race MILE**\n";
+    const EV: &str = "# Upcoming Events\n\n---\n\n## 2026-10\n\n### 2026-10-27 — Tuesday\n- **ATLAS ask**\n  - detail\n\n### 2026-10-29 — Thursday\n- **Call**\n\n## 2026-12\n\n### 2026-12-13 — Sunday\n- **City MILE**\n";
 
     fn lines(t: &str) -> Vec<String> { vec![format!("- **{t}**")] }
 

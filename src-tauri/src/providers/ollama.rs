@@ -81,7 +81,7 @@ struct ChatRequest<'a> {
     stream: bool,
     /// Keeps the model resident in memory between calls. Ollama's default unload-after-5min
     /// means every message after a short pause pays a ~45s cold-load penalty (measured against
-    /// qwen3.6:35b-a3b on the workstation, 2026-08-06) — 30m keeps it warm for a normal work session.
+    /// qwen3.6:35b-a3b on the GPU workstation, 2026-08-06) — 30m keeps it warm for a normal work session.
     keep_alive: i64,
     /// `None` lets the model use its own default (extended "thinking" reasoning enabled, for
     /// the main conversational path — that reasoning is the point there). `Some(false)` is

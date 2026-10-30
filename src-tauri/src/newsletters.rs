@@ -1,4 +1,4 @@
-//! Newsletter sources for the morning digests. the owner tags a sender `news` or `market` in the mail dashboard; the n8n
+//! Newsletter sources for the morning digests. the user tags a sender `news` or `market` in the mail dashboard; the n8n
 //! workflows then ask for that sender's recent messages. Deterministic on purpose: a message is handed out only if its
 //! sender is tagged AND it carries mass-mail headers (List-Unsubscribe, List-Id, bulk Precedence). No model decides
 //! eligibility, so finance, school, cyber or work mail from anyone else can never reach a digest. Gmail is only read,
