@@ -1464,14 +1464,16 @@ fn weather_cache() -> &'static std::sync::Mutex<Option<(std::time::Instant, Valu
     C.get_or_init(|| std::sync::Mutex::new(None))
 }
 
-/// Open-Meteo (keyless) for Springfield, VA; cached 15 minutes. Only a place's coordinates leave this machine.
+/// Open-Meteo (keyless) for the profile's location; cached 15 minutes. Only the place's coordinates leave this machine. None when no coordinates are set.
 pub async fn fetch_weather() -> Option<Value> {
+    let loc = &crate::profile::get().location;
+    let (lat, lon) = (loc.latitude?, loc.longitude?);
     if let Some((at, v)) = weather_cache().lock().unwrap().as_ref() {
         if at.elapsed() < std::time::Duration::from_secs(900) {
             return Some(v.clone());
         }
     }
-    let url = "https://api.open-meteo.com/v1/forecast?latitude=38.52&longitude=-77.29&current=temperature_2m,apparent_temperature,weather_code,wind_speed_10m&hourly=temperature_2m,precipitation_probability,weather_code&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,sunrise,sunset&temperature_unit=fahrenheit&wind_speed_unit=mph&timezone=America%2FNew_York&forecast_days=4";
+    let url = format!("https://api.open-meteo.com/v1/forecast?latitude={lat}&longitude={lon}&current=temperature_2m,apparent_temperature,weather_code,wind_speed_10m&hourly=temperature_2m,precipitation_probability,weather_code&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,sunrise,sunset&temperature_unit=fahrenheit&wind_speed_unit=mph&timezone=auto&forecast_days=4");
     let c = reqwest::Client::builder().timeout(std::time::Duration::from_secs(6)).build().ok()?;
     let v: Value = c.get(url).send().await.ok()?.json().await.ok()?;
     *weather_cache().lock().unwrap() = Some((std::time::Instant::now(), v.clone()));
@@ -2191,7 +2193,7 @@ mod tests {
         let r = rhythm_briefing(&days).unwrap();
         assert!(r.blurb.contains("sleep 6.5 h") && r.blurb.contains("216.0 → 214.8") && r.blurb.contains("2 of 2 starts Partial"), "{}", r.blurb);
         assert_eq!(r.series[0].points, vec![Some(6.0), Some(7.0), None]);
-        let ts = "100.64.0.12   loki-host  Awzy11@  linux  -\n100.64.0.11    homeserver  tagged-devices  linux  active; exit node; direct 1.2.3.4:41641\n100.64.0.14   hub  Awzy11@  linux  idle, tx 1 rx 2\n100.64.0.15  austinphone  Awzy11@  android  offline\n";
+        let ts = "100.64.0.12   loki-host  user@  linux  -\n100.64.0.11    homeserver  tagged-devices  linux  active; exit node; direct 1.2.3.4:41641\n100.64.0.14   hub  user@  linux  idle, tx 1 rx 2\n100.64.0.15  austinphone  Awzy11@  android  offline\n";
         let dev = parse_tailscale(ts);
         assert_eq!(dev.len(), 4);
         assert!(dev[1].1.starts_with("active"));
@@ -2277,7 +2279,7 @@ mod tests {
                       "precipitation_probability_max": [10, 20, 60, 0], "weather_code": [2, 3, 63, 0], "sunrise": ["2026-10-27T07:21"], "sunset": ["2026-10-27T18:08"]},
             "hourly": {"time": ["2026-10-27T09:00", "2026-10-27T12:00", "2026-10-27T17:00", "2026-10-27T20:00"], "temperature_2m": [55.0, 64.0, 66.0, 58.0], "precipitation_probability": [0, 5, 10, 10], "weather_code": [1, 2, 2, 0]}
         });
-        let wb = weather_briefing(&w, "Springfield").unwrap();
+        let wb = weather_briefing(&w, "Home").unwrap();
         assert_eq!(wb.blurb, "61° Partly cloudy · high 68° low 49°");
         assert!(wb.rows.iter().any(|r| r.head == "12 pm" && r.text.starts_with("64° · Partly cloudy")));
         assert!(wb.rows.iter().any(|r| r.head == "Sun" && r.text.contains("sets 18:08")));

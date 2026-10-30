@@ -146,8 +146,9 @@ pub struct Verdict {
 }
 
 pub fn classify_prompt(items: &[&Item], today: &str) -> (String, String) {
+    let who = crate::profile::get().person_intro();
     let system = format!(
-        "You sort one person's email inbox. He is the owner, a service member officer attending Command and Staff College at Springfield, with a family, a house sale pending, investments, and personal tech/security projects. Today is {today}.\\n\\
+        "You sort one person's email inbox. About the person: {who}. Today is {today}.\\n\\
 For each numbered message answer with one JSON object, and output a JSON array of them and nothing else:\\n\\
 {{\\\"n\\\":1,\\\"category\\\":\\\"school\\\",\\\"urgency\\\":\\\"routine\\\",\\\"class\\\":\\\"fyi\\\",\\\"reply\\\":false,\\\"why\\\":\\\"six words\\\"}}\\n\\
 category (function of the message): finance (bills, banking, taxes, pay, insurance), school (School, courses, assignments, Moodle), home (family, house, housing, kids, errands), work (military duties, unit, official business), investments (brokerage, markets, retirement), tech (software, services, accounts, projects), cyber (security alerts, breaches, passwords, 2FA), other.\\n\\
@@ -189,8 +190,9 @@ pub fn parse_verdicts(reply: &str) -> Vec<Verdict> {
 }
 
 pub fn matrix_prompt(items: &[&Item], today: &str) -> (String, String) {
+    let who = crate::profile::get().person_intro();
     let system = format!(
-        "You run a two-matrix filter on one person's email: first Eisenhower, then GAIN. He is the owner, a student at Command and Staff College, Springfield (no company-execution duties now); most school and personal items are his own to do. Today is {today}.\\n\\
+        "You run a two-matrix filter on one person's email: first Eisenhower, then GAIN. About the person: {who}. Most of what reaches this inbox is theirs to do. Today is {today}.\\n\\
 Output a JSON array and nothing else, one object per message: {{\\\"n\\\":1,\\\"quadrant\\\":\\\"q2\\\",\\\"gain\\\":\\\"i\\\",\\\"next\\\":\\\"open the form and sign\\\"}}\\n\\
 quadrant: q1 = urgent and important (hard deadline within 2 weeks, real consequences, blocks other work); q2 = important, not urgent (moves toward his goals, belongs in a sprint); q3 = urgent, not important (time-sensitive but not his to own, could be delegated or automated); q4 = neither (stale, superseded, not worth a slot; leans q4 if nothing has happened for six weeks).\\n\\
 gain, only for q1 and q2 (empty string otherwise): g = Give to AI (repetitive, rules-based; AI does it, he reviews); a = Accelerate (research or synthesis; he directs, AI does the heavy lifting); i = Integrate (needs his judgment, relationships or presence; AI assists); n = No AI (physical presence or personal relationships).\\n\\
@@ -353,7 +355,10 @@ pub async fn act(account: &str, ids: &[String], action: &str) -> Result<String, 
 /// Has the local model write a reply to one message, saves it as a Gmail draft (never sent), and returns the text.
 pub async fn draft(provider: Arc<dyn LlmProvider>, account: &str, id: &str) -> Result<Value, String> {
     let body = crate::mail::tool_read(&json!({ "account": account, "id": id })).await?;
-    let system = "You write email replies for the owner, a service member officer and student at Command and Staff College. Write a short, courteous, direct reply in plain text, in his voice, ending with just 'the owner'. Do not invent facts, dates or commitments: where he must decide something, put it in [square brackets]. Output only the reply text, no subject line, no commentary.".to_string();
+    let prof = crate::profile::get();
+    let (name, about) = (prof.person_name(), prof.person.about.trim());
+    let context = if about.is_empty() { String::new() } else { format!(" ({about})") };
+    let system = format!("You write email replies for {name}{context}. Write a short, courteous, direct reply in plain text, in their voice, ending with just '{name}'. Do not invent facts, dates or commitments: where they must decide something, put it in [square brackets]. Output only the reply text, no subject line, no commentary.");
     let msgs = vec![Message::system(system), Message::user(body.chars().take(8000).collect::<String>())];
     let reply = tokio::time::timeout(std::time::Duration::from_secs(150), provider.chat_low_effort(&msgs)).await.map_err(|_| "the local model took too long".to_string())?.map_err(|e| e.to_string())?.content;
     let text = reply.trim().to_string();

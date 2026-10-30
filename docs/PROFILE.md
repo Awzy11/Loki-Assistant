@@ -77,3 +77,18 @@ The starter pack's generic BOD, EOD, BOW and EOW are in `packs/scrum-zettelkaste
 The vault layout, the daily-note properties, the note headings and labels, and the routine registry all come from the profile now.
 Still fixed in code: the events file's layout (`## YYYY-MM` / `### YYYY-MM-DD — Day`), the backlog frontmatter fields (`estimate`, `actual`,
 `next_action`, `unlock`, `Linked:`), and the weather source. Those become configurable next.
+
+## `[person]` and `[location]`
+
+```toml
+[person]
+name = "Sam"                      # used when a reply is drafted in your voice
+about = "a nurse with two kids"   # one sentence of context for the mail-sorting and date-finding prompts
+email = "sam@example.org"         # optional contact for web-push; falls back to the project page
+
+[location]
+name = "Springfield"
+latitude = 39.80
+longitude = -89.64                # weather appears only when both coordinates are set
+```
+Leave them out and Loki says "the user", shows no weather and sends nothing personal to any prompt.

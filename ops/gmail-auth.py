@@ -2,9 +2,9 @@
 """Authorize one Gmail account for Loki's local models (read-only) and install its token on loki-host.
 
 Run on the LAPTOP (it has a browser):
-    ops/gmail-auth.py ~/Downloads/client_secret*.json someone@example.com
-    ops/gmail-auth.py ~/Downloads/client_secret*.json someone@example.com
-    ops/gmail-auth.py reuse someone@example.com --modify   # wider scope; "reuse" = use the client already on loki-host: mark read, labels, Trash, drafts
+    ops/gmail-auth.py ~/Downloads/client_secret*.json you@example.com
+    ops/gmail-auth.py ~/Downloads/client_secret*.json other@example.com
+    ops/gmail-auth.py reuse you@example.com --modify   # wider scope; "reuse" = use the client already on loki-host: mark read, labels, Trash, drafts
 
 What it does: opens Google's consent page for the read-only scope, waits for the approval on a
 loopback port, checks the approved account is the one you named, then copies the refresh token to

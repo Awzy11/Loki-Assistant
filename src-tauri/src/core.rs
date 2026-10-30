@@ -1508,7 +1508,7 @@ impl Core {
         // Cards that need this server's own state or tools; hidden on a Depleted day like the other briefings.
         if v["state"]["mode"] != "low" {
             let (workflows, zotero, weather) = tokio::join!(self.n8n_briefing(), self.zotero_briefing(), crate::needs_you::fetch_weather());
-            let weather = weather.and_then(|w| crate::needs_you::weather_briefing(&w, "Springfield"));
+            let weather = weather.and_then(|w| crate::needs_you::weather_briefing(&w, &crate::profile::get().location.name));
             let status = self.loki_status_briefing().await;
             let mail = self.mail_briefing().await;
             if let Some(list) = v["briefings"].as_array_mut() {

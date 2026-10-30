@@ -229,10 +229,23 @@ pub struct Location {
     pub longitude: Option<f64>,
 }
 
+/// Who the assistant is working for. Used in the prompts that sort mail and find dates in text. All optional.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(default)]
+pub struct Person {
+    /// First name or nickname, for replies drafted in your voice.
+    pub name: String,
+    /// One or two sentences of context ("a nurse with two kids, a rental property and a marathon in spring").
+    pub about: String,
+    /// Contact address sent to push services (web push requires one). Falls back to the project page.
+    pub email: String,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 #[serde(default)]
 pub struct Profile {
     pub vault: Vault,
+    pub person: Person,
     pub location: Location,
     pub backlog: Backlog,
     pub daily: Daily,
@@ -595,6 +608,22 @@ impl Profile {
         )
     }
 
+    /// How prompts refer to the user: the profile name, or "the user".
+    pub fn person_name(&self) -> String {
+        if self.person.name.trim().is_empty() { "the user".into() } else { self.person.name.trim().to_string() }
+    }
+
+    /// "<name>" or "<name>, <about>" for a prompt that introduces the user.
+    pub fn person_intro(&self) -> String {
+        let about = self.person.about.trim();
+        if about.is_empty() { self.person_name() } else { format!("{}, {}", self.person_name(), about.trim_end_matches('.')) }
+    }
+
+    pub fn push_contact(&self) -> String {
+        let e = self.person.email.trim();
+        if e.is_empty() { "https://github.com/Awzy11/Loki-Assistant".into() } else { format!("mailto:{e}") }
+    }
+
     /// Fills the `{{...}}` placeholders in a routine prompt from this profile.
     pub fn render(&self, text: &str) -> String {
         static RE: OnceLock<regex::Regex> = OnceLock::new();
@@ -923,6 +952,16 @@ mod tests {
         ] {
             assert!(Profile::from_toml(&bad).is_err(), "should refuse:\n{bad}");
         }
+    }
+
+    #[test]
+    fn person_defaults_and_intro() {
+        let d = Profile::default();
+        assert_eq!(d.person_intro(), "the user");
+        assert!(d.push_contact().starts_with("https://"));
+        let p = Profile::from_toml("[person]\nname = \"Sam\"\nabout = \"a nurse with two kids.\"\nemail = \"s@x.org\"\n").unwrap();
+        assert_eq!(p.person_intro(), "Sam, a nurse with two kids");
+        assert_eq!(p.push_contact(), "mailto:s@x.org");
     }
 
     #[test]

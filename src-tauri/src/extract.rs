@@ -29,7 +29,7 @@ pub struct Proposal {
     pub end: String,
     #[serde(default)]
     pub place: String,
-    /// Who is involved, as written ("Maj Morgan, Alex").
+    /// Who is involved, as written ("Maj Smith, Alex").
     #[serde(default)]
     pub people: String,
     /// Why it matters, one line.
@@ -51,8 +51,9 @@ pub struct Proposal {
 }
 
 pub fn prompt(text: &str, today: &str, weekday: &str) -> (String, String) {
+    let who = crate::profile::get().person_intro();
     let system = format!(
-        "You find what is worth keeping in a piece of text, for one person: the owner, a student, Springfield. Today is {weekday} {today}. Resolve relative dates (Friday, next week) to YYYY-MM-DD from today.\n\
+        "You find what is worth keeping in a piece of text, for one person: {who}. Today is {weekday} {today}. Resolve relative dates (Friday, next week) to YYYY-MM-DD from today.\n\
 Output a JSON array and nothing else; [] if there is nothing. One object per item. Leave a field \"\" when the text does not give it.\n\
 event: {{\"kind\":\"event\",\"title\":\"what it is\",\"date\":\"YYYY-MM-DD\",\"start\":\"HH:MM 24h\",\"end\":\"HH:MM\",\"place\":\"\",\"people\":\"names\",\"purpose\":\"why it matters, one line\",\"note\":\"\"}}\n\
 todo: {{\"kind\":\"todo\",\"title\":\"short imperative\",\"date\":\"due date YYYY-MM-DD\",\"next_action\":\"first step, under 12 words\",\"area\":\"Home|School|Self|Tech\",\"estimate\":\"30m or 1h\",\"people\":\"\",\"note\":\"\"}}\n\
@@ -293,9 +294,9 @@ mod tests {
 
     #[test]
     fn parses_all_four_kinds_and_cleans() {
-        let p = parse("sure: [{\"kind\":\"event\",\"title\":\"Inspection\",\"date\":\"2026-11-03\",\"start\":\"10:00\",\"end\":\"25:99\",\"people\":\"Maj Morgan\",\"purpose\":\"annual check\"},{\"kind\":\"event\",\"title\":\"No date\"},{\"kind\":\"action\",\"title\":\"Reply\",\"date\":\"someday\",\"area\":\"school\",\"estimate\":\"30m\"},{\"kind\":\"knowledge\",\"title\":\"Defaults beat rules\",\"topic\":\"self\",\"note\":\"Line one.\\nLine two.\"},{\"kind\":\"reference\",\"title\":\"Gate code\",\"note\":\"4821\"},{\"kind\":\"junk\",\"title\":\"x\"}]");
+        let p = parse("sure: [{\"kind\":\"event\",\"title\":\"Inspection\",\"date\":\"2026-11-03\",\"start\":\"10:00\",\"end\":\"25:99\",\"people\":\"Maj Smith\",\"purpose\":\"annual check\"},{\"kind\":\"event\",\"title\":\"No date\"},{\"kind\":\"action\",\"title\":\"Reply\",\"date\":\"someday\",\"area\":\"school\",\"estimate\":\"30m\"},{\"kind\":\"knowledge\",\"title\":\"Defaults beat rules\",\"topic\":\"self\",\"note\":\"Line one.\\nLine two.\"},{\"kind\":\"reference\",\"title\":\"Gate code\",\"note\":\"4821\"},{\"kind\":\"junk\",\"title\":\"x\"}]");
         assert_eq!(p.len(), 5 - 1 + 0); // event w/o date and the junk kind are dropped
-        assert_eq!((p[0].start.as_str(), p[0].end.as_str(), p[0].people.as_str()), ("10:00", "", "Maj Morgan"));
+        assert_eq!((p[0].start.as_str(), p[0].end.as_str(), p[0].people.as_str()), ("10:00", "", "Maj Smith"));
         assert_eq!((p[1].kind.as_str(), p[1].date.as_str(), p[1].area.as_str(), p[1].estimate.as_str()), ("todo", "", "School", "30m"));
         assert_eq!((p[2].kind.as_str(), p[2].topic.as_str()), ("knowledge", "Self"));
         assert!(p[2].note.contains('\n'));
@@ -332,10 +333,10 @@ mod tests {
 
     #[test]
     fn events_carry_people_purpose_and_notes_as_sub_bullets() {
-        let p = Proposal { kind: "event".into(), title: "Call with Maj Morgan".into(), date: "2026-10-29".into(), start: "14:00".into(), end: "15:00".into(), place: "Teams".into(), people: "Maj Morgan".into(), purpose: "service member Corps Software Factory".into(), note: "time may change".into(), ..Default::default() };
+        let p = Proposal { kind: "event".into(), title: "Call with Maj Smith".into(), date: "2026-10-29".into(), start: "14:00".into(), end: "15:00".into(), place: "Teams".into(), people: "Maj Smith".into(), purpose: "Acme Software Factory".into(), note: "time may change".into(), ..Default::default() };
         let l = event_lines(&p, "an email", "2026-10-27");
-        assert_eq!(l[0], "- **Call with Maj Morgan** — 14:00–15:00, Teams *(extracted from an email, 2026-10-27)*");
-        assert_eq!(&l[1..], ["  - With: Maj Morgan", "  - Purpose: service member Corps Software Factory", "  - Notes: time may change"]);
+        assert_eq!(l[0], "- **Call with Maj Smith** — 14:00–15:00, Teams *(extracted from an email, 2026-10-27)*");
+        assert_eq!(&l[1..], ["  - With: Maj Smith", "  - Purpose: Acme Software Factory", "  - Notes: time may change"]);
         let t = Proposal { kind: "todo".into(), title: "Renew policy".into(), date: "2026-11-05".into(), next_action: "compare quotes".into(), ..Default::default() };
         assert_eq!(event_lines(&t, "an email", "2026-10-27")[1], "  - First step: compare quotes");
         assert!(is_dated(&t) && !is_dated(&Proposal { kind: "knowledge".into(), date: "2026-11-05".into(), ..Default::default() }));

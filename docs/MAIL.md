@@ -21,8 +21,8 @@ local model as the `mail_inbox` and `mail_read` tools. **Email is Tier 3: it nev
 4. APIs & Services → Credentials → Create credentials → **OAuth client ID** → type **Desktop app** → create → **Download JSON**. It lands in ~/Downloads as `client_secret_<numbers>.apps.googleusercontent.com.json` (the `*` in the commands below matches that name).
 5. On the laptop, once per account:
    ```
-   ~/Desktop/Loki/ops/gmail-auth.py ~/Downloads/client_secret*.json someone@example.com
-   ~/Desktop/Loki/ops/gmail-auth.py ~/Downloads/client_secret*.json someone@example.com
+   ~/Desktop/Loki/ops/gmail-auth.py ~/Downloads/client_secret*.json you@example.com
+   ~/Desktop/Loki/ops/gmail-auth.py ~/Downloads/client_secret*.json other@example.com
    ```
    Each opens Google's consent page for the **read-only** scope, checks you approved the right account, and installs the token on loki-host
    (`~/.config/loki/gmail_tokens/<email>.json`, mode 600; each token file also carries the OAuth client it was approved with, so accounts from different Google projects work). Tokens are never printed.

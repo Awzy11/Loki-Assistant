@@ -30,7 +30,14 @@ daily_template = "90 - Templates/Daily Note.md"
 week_template  = "90 - Templates/Weekly Note.md"
 
 # Where you are (optional): used by routines that mention the weather. Add latitude and longitude too if you want the forecast cards.
+[person]
+# Who Loki works for. Used when it sorts mail, finds dates in text and drafts replies in your voice.
+name = ""     # e.g. "Sam"
+about = ""    # a sentence of context, e.g. "a nurse with two kids and a marathon in spring"
+email = ""    # contact address for web-push (optional)
+
 [location]
+# Weather needs a name and both coordinates; leave them out and the weather card is simply not shown.
 name = ""
 
 [backlog]

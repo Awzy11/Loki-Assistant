@@ -116,7 +116,7 @@ pub fn send_in_background(payload: serde_json::Value) {
             "subs": subs,
             "payload": payload,
             "vapid_private": conf.join("vapid_private.pem"),
-            "contact": "mailto:someone@example.com",
+            "contact": crate::profile::get().push_contact(),
         });
         use std::io::Write;
         let child = std::process::Command::new(py).arg(helper).stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped()).spawn();

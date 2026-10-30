@@ -114,7 +114,7 @@ export default function NewsDashboard({ data, onAsk }: { data: NeedsYou | null; 
     setFocus({ lon: e.lon, lat: e.lat, nonce: Date.now() });
   };
   const digest = data?.briefings?.find((b) => b.kind === "news");
-  const ask = (e: Ev) => onAsk(`Give me the background on this news event and what it could mean for a service member officer studying at Command and Staff College. Use only this text; do not search anything.\n\n${e.title}\n${e.bluf}\n(${e.place}; ${e.source})`);
+  const ask = (e: Ev) => onAsk(`Give me the background on this news event and what it could mean for me. Use only this text; do not search anything.\n\n${e.title}\n${e.bluf}\n(${e.place}; ${e.source})`);
 
   if (!dates && !error) return <div className="loki-page"><p className="loki-home-note">Loading the news globe…</p></div>;
   return (

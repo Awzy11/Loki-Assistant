@@ -38,7 +38,7 @@ const sample: NeedsYou = {
   state: { starting_state: "Partial", mode: "gentle", note: "Starting state Partial — a shorter list today." },
   items: [
     { id: "a1", kind: "task", title: "research project: finish the one-page ask to Col Lee", why: "One of today's 3, still open (today's note, School)", source: "Today's note", source_path: "", score: 90, when: null, next_action: "Open the draft in 6100 Research and close claim 3", blurb: "It is the one thing today that someone else is waiting on." },
-    { id: "b2", kind: "event", title: "Call with Maj Morgan, service member Corps Software Factory", why: "In 2 days, from Upcoming Events", source: "Upcoming Events", source_path: "", score: 45, when: "2026-10-29", next_action: null, blurb: null },
+    { id: "b2", kind: "event", title: "Call with Maj Smith, Acme Software Factory", why: "In 2 days, from Upcoming Events", source: "Upcoming Events", source_path: "", score: 45, when: "2026-10-29", next_action: null, blurb: null },
     { id: "c3", kind: "sprint", title: "Loki write-logging hook deploy, test it live", why: "Active in this week's sprint", source: "Week note", source_path: "", score: 50, when: null, next_action: null, blurb: null },
     { id: "d4", kind: "task", title: "Run, afternoon, easy and short given the cold", why: "One of today's 3", source: "Today's note", source_path: "", score: 80, when: "1630–1800", next_action: null, blurb: null },
   ],
