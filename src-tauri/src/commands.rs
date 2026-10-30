@@ -1,10 +1,13 @@
-//! Slash commands (`/bod`, `/eod`, `/news`, …): the markdown files in `~/.claude/commands`.
+//! Slash commands (`/bod`, `/eod`, `/news`, …): markdown files in `~/.config/loki/commands` (Loki's own folder, searched first) or
+//! `~/.claude/commands` (the Claude Code folder).
 //! Loki expands them itself, so they work on any engine — Claude, Gemini, or a local model —
 //! instead of only inside Claude Code's own CLI. The model sees the full instructions; the UI
 //! and the vault log keep showing what the owner typed (`/bod`).
 //!
 //! Format (same as Claude Code): plain markdown; `$ARGUMENTS` is replaced by whatever followed
 //! the command name, and if the file has no placeholder the arguments are appended.
+//! Profile placeholders such as `{{vault.daily}}`, `{{section.tasks}}` and `{{properties:bod}}` are filled in from the user's profile
+//! (see `profile.rs`), so one prompt works with any vault layout; anything that isn't ours (`{{result:...}}`) is left alone.
 
 use std::path::PathBuf;
 
@@ -13,15 +16,23 @@ pub struct Expanded {
     pub text: String,
 }
 
-fn commands_dir() -> Option<PathBuf> {
-    dirs::home_dir().map(|h| h.join(".claude").join("commands"))
+/// Where commands live, in the order they are searched: a name in Loki's own folder wins over the same name in Claude Code's.
+fn commands_dirs() -> Vec<PathBuf> {
+    let mut v = Vec::new();
+    if let Some(c) = dirs::config_dir() {
+        v.push(c.join("loki").join("commands"));
+    }
+    if let Some(h) = dirs::home_dir() {
+        v.push(h.join(".claude").join("commands"));
+    }
+    v
 }
 
 /// Names reserved for Loki's own handling.
 const RESERVED: &[&str] = &["exit", "clear", "compact", "context", "needsyou", "trust", "untrust", "trusted", "cloud", "mcp", "steps"];
 
 pub fn expand(message: &str) -> Option<Expanded> {
-    expand_in(message, &commands_dir()?)
+    commands_dirs().iter().find_map(|d| expand_in(message, d))
 }
 
 pub fn expand_in(message: &str, dir: &std::path::Path) -> Option<Expanded> {
@@ -38,7 +49,7 @@ pub fn expand_in(message: &str, dir: &std::path::Path) -> Option<Expanded> {
     if !valid || RESERVED.contains(&name) {
         return None;
     }
-    let body = std::fs::read_to_string(dir.join(format!("{name}.md"))).ok()?;
+    let body = crate::profile::get().render(&std::fs::read_to_string(dir.join(format!("{name}.md"))).ok()?);
     let text = if body.contains("$ARGUMENTS") {
         body.replace("$ARGUMENTS", args)
     } else if args.is_empty() {
@@ -68,8 +79,9 @@ pub fn list() -> Vec<CommandInfo> {
         CommandInfo { name: "cloud".into(), description: "Send this one message to a cloud model even if the privacy check held it back: /cloud <message>".into() },
         CommandInfo { name: "exit".into(), description: "Keep this conversation local-only (nothing goes to Claude)".into() },
     ];
-    if let Some(dir) = commands_dir() {
-        out.extend(list_in(&dir));
+    let mut seen = std::collections::HashSet::new();
+    for dir in commands_dirs() {
+        out.extend(list_in(&dir).into_iter().filter(|c| seen.insert(c.name.clone())));
     }
     out
 }
@@ -153,6 +165,34 @@ mod tests {
         // No placeholder: arguments are appended.
         assert_eq!(expand_in("/lc 1101", &d).unwrap().text, "Lesson card walkthrough.\n\nARGUMENTS: 1101");
         assert_eq!(expand_in("/bod", &d).unwrap().name, "bod");
+    }
+
+    #[test]
+    fn fills_profile_placeholders_and_leaves_other_braces_alone() {
+        let d = dir_with(&[("daily-check", "Read {{vault.daily}}/ under {{section.tasks}}. Then use {{result:get_transcript.transcript}} as is.")]);
+        assert_eq!(expand_in("/daily-check", &d).unwrap().text, "Read 10 - Daily/ under Tasks. Then use {{result:get_transcript.transcript}} as is.");
+    }
+
+    #[test]
+    fn shipped_routine_prompts_have_no_unfilled_placeholders() {
+        // every prompt in every starter pack must render completely under the pack's own profile and under the blank-vault defaults
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("packs");
+        let ph = regex::Regex::new(r"\{\{\s*([A-Za-z0-9_.:\-]+)\s*\}\}").unwrap();
+        let mut seen = 0;
+        for pack in std::fs::read_dir(&root).unwrap().flatten() {
+            let Ok(rd) = std::fs::read_dir(pack.path().join("routines")) else { continue };
+            for f in rd.flatten().filter(|f| f.path().extension().and_then(|x| x.to_str()) == Some("md")) {
+                let text = std::fs::read_to_string(f.path()).unwrap();
+                for (label, p) in [("starter profile", crate::profile::Profile::starter()), ("blank defaults", crate::profile::Profile::default())] {
+                    let out = p.render(&text);
+                    let left: Vec<String> = ph.captures_iter(&out).map(|c| c[0].to_string()).collect();
+                    assert!(left.is_empty(), "{} under {label} still has {left:?}", f.path().display());
+                    assert!(!out.contains("Springfield") && !out.contains("MEMORY.md") && !out.to_lowercase().contains("marine"), "{} contains personal text", f.path().display());
+                }
+                seen += 1;
+            }
+        }
+        assert!(seen >= 4, "expected the starter pack's BOD, EOD, BOW and EOW prompts, found {seen}");
     }
 
     #[test]

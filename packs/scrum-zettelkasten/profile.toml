@@ -24,6 +24,14 @@ agent     = "AI Infrastructure"
 events    = "60 - MOCs/Upcoming Events.md"
 news      = "10 - Daily/News"
 leads     = "30 - Backlog/Tech/Scout Leads"
+priorities     = "60 - MOCs/Current Priorities.md"
+estimation_log = "80 - Reference/System/Estimation Log.md"
+daily_template = "90 - Templates/Daily Note.md"
+week_template  = "90 - Templates/Weekly Note.md"
+
+# Where you are (optional): used by routines that mention the weather. Add latitude and longitude too if you want the forecast cards.
+[location]
+name = ""
 
 [backlog]
 # Backlog items live in one subfolder per area: <backlog>/<area>/<Title>.md. Leave the list empty for a flat backlog.
@@ -37,6 +45,9 @@ tasks         = "Tasks"
 routines      = "Routines"
 savers        = "SAVERS"
 weather       = "Weather"
+captures      = "Captures"
+end_of_day    = "End of Day"
+reflection    = "Reflection"
 
 [week.sections]
 goal     = "Sprint Goal"
@@ -63,6 +74,7 @@ wip_done    = "Done"
 
 [[daily.properties]]
 key = "sleep_h"
+asked_by = "bod"
 label = "Sleep"
 type = "number"
 unit = "h"
@@ -72,6 +84,7 @@ compact = true
 
 [[daily.properties]]
 key = "weight_lbs"
+asked_by = "bod"
 label = "Weight"
 type = "number"
 unit = "lbs"
@@ -79,6 +92,7 @@ summary = "trend"
 
 [[daily.properties]]
 key = "waist_in"
+asked_by = "bod"
 label = "Waist"
 type = "number"
 unit = "in"
@@ -86,6 +100,7 @@ summary = "none"
 
 [[daily.properties]]
 key = "starting_state"
+asked_by = "bod"
 label = "Starting state"
 type = "choice"
 options = ["Fresh", "Partial", "Depleted"]
@@ -97,6 +112,7 @@ compact = true
 
 [[daily.properties]]
 key = "depletion_state"
+asked_by = "eod"
 label = "Depletion"
 type = "choice"
 options = ["Fresh", "Partial", "Depleted"]
@@ -105,6 +121,7 @@ compact = true
 
 [[daily.properties]]
 key = "masking_cost"
+asked_by = "eod"
 label = "Masking cost"
 type = "choice"
 options = ["Low", "Med", "High"]

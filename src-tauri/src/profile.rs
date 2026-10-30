@@ -33,6 +33,13 @@ pub struct Vault {
     pub news: Option<String>,
     /// Where the lead scans are written. Default: `<backlog>/Leads`.
     pub leads: Option<String>,
+    /// Your note of current priorities by life area. Default: `<mocs>/Current Priorities.md`.
+    pub priorities: Option<String>,
+    /// The log of estimates against actuals. Default: `<reference>/Estimation Log.md`.
+    pub estimation_log: Option<String>,
+    /// The templates new daily and weekly notes are made from. Default: `<templates>/Daily Note.md` and `<templates>/Weekly Note.md`.
+    pub daily_template: Option<String>,
+    pub week_template: Option<String>,
 }
 
 impl Default for Vault {
@@ -57,6 +64,10 @@ impl Default for Vault {
             events: None,
             news: None,
             leads: None,
+            priorities: None,
+            estimation_log: None,
+            daily_template: None,
+            week_template: None,
         }
     }
 }
@@ -96,6 +107,8 @@ pub struct Property {
     /// A short word for one-line summaries on the day card (`slept`). Only properties with `compact = true` appear there.
     pub short: String,
     pub compact: bool,
+    /// The routine that asks you for this value (`bod`, `eod`); `{{properties:<id>}}` in that routine's prompt lists it.
+    pub asked_by: String,
 }
 
 /// The headings Loki looks for in a daily note: `## <name>` for each, and `### <routines>` inside the tasks section.
@@ -113,12 +126,17 @@ pub struct DailySections {
     /// A checkbox list of daily habits.
     pub savers: String,
     pub weather: String,
+    /// Quick captures made during the day, processed at the end of it.
+    pub captures: String,
+    /// The closing section the end-of-day routine fills in, and the `###` reflection inside it.
+    pub end_of_day: String,
+    pub reflection: String,
 }
 
 impl Default for DailySections {
     fn default() -> Self {
         let s = |x: &str| x.to_string();
-        DailySections { mits: s("Top 3"), focus_windows: s("Schedule"), tasks: s("Tasks"), routines: s("Routines"), savers: s("Habits"), weather: s("Weather") }
+        DailySections { mits: s("Top 3"), focus_windows: s("Schedule"), tasks: s("Tasks"), routines: s("Routines"), savers: s("Habits"), weather: s("Weather"), captures: s("Captures"), end_of_day: s("End of Day"), reflection: s("Reflection") }
     }
 }
 
@@ -202,10 +220,20 @@ pub struct Routine {
     pub todo: String,
 }
 
+/// Where you are, for the weather and for routines that mention it. All optional.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(default)]
+pub struct Location {
+    pub name: String,
+    pub latitude: Option<f64>,
+    pub longitude: Option<f64>,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 #[serde(default)]
 pub struct Profile {
     pub vault: Vault,
+    pub location: Location,
     pub backlog: Backlog,
     pub daily: Daily,
     pub week: Week,
@@ -266,10 +294,16 @@ impl Profile {
                 return Err(format!("profile.toml: vault.{a} and vault.{b} point at the same folder ({fa})"));
             }
         }
-        if let Some(e) = &v.events {
-            if !valid_rel_path(e, true) {
-                return Err(format!("profile.toml: vault.events = {e:?} must be a vault-relative path ending in .md"));
+        for (name, f) in [("events", &v.events), ("priorities", &v.priorities), ("estimation_log", &v.estimation_log), ("daily_template", &v.daily_template), ("week_template", &v.week_template)] {
+            if let Some(f) = f {
+                if !valid_rel_path(f, true) {
+                    return Err(format!("profile.toml: vault.{name} = {f:?} must be a vault-relative path ending in .md"));
+                }
             }
+        }
+        let loc = &self.location;
+        if loc.name.chars().count() > 60 || loc.name.chars().any(|c| c.is_control()) || loc.latitude.is_some() != loc.longitude.is_some() || loc.latitude.is_some_and(|x| !(-90.0..=90.0).contains(&x)) || loc.longitude.is_some_and(|x| !(-180.0..=180.0).contains(&x)) {
+            return Err("profile.toml: location needs a short name and, if given, both latitude (-90..90) and longitude (-180..180)".into());
         }
         for (name, f) in [("news", &v.news), ("leads", &v.leads)] {
             if let Some(f) = f {
@@ -347,7 +381,7 @@ impl Profile {
         let d = &self.daily.sections;
         let w = &self.week.sections;
         let groups: [(&str, Vec<(&str, &String)>); 2] = [
-            ("daily.sections", vec![("mits", &d.mits), ("focus_windows", &d.focus_windows), ("tasks", &d.tasks), ("routines", &d.routines), ("savers", &d.savers), ("weather", &d.weather)]),
+            ("daily.sections", vec![("mits", &d.mits), ("focus_windows", &d.focus_windows), ("tasks", &d.tasks), ("routines", &d.routines), ("savers", &d.savers), ("weather", &d.weather), ("captures", &d.captures), ("end_of_day", &d.end_of_day), ("reflection", &d.reflection)]),
             ("week.sections", vec![("goal", &w.goal), ("backlog", &w.backlog), ("routines", &w.routines), ("queue", &w.queue), ("done", &w.done), ("events", &w.events)]),
         ];
         for (table, items) in groups {
@@ -358,7 +392,7 @@ impl Profile {
             }
             // `routines` is a ### group inside another section, so it may share a name with a ## heading; the ## headings may not share names
             let mut seen = std::collections::HashSet::new();
-            for (name, h) in items.iter().filter(|(n, _)| *n != "routines" && *n != "queue" && *n != "done" && *n != "events") {
+            for (name, h) in items.iter().filter(|(n, _)| *n != "routines" && *n != "queue" && *n != "done" && *n != "events" && *n != "reflection") {
                 if !seen.insert(h.to_lowercase()) {
                     return Err(format!("profile.toml: {table}.{name} = {h:?} is used for two different sections"));
                 }
@@ -396,6 +430,9 @@ impl Profile {
             }
             if !valid_text(&p.label, 40) {
                 return Err(format!("{at}: label is required (40 characters at most)"));
+            }
+            if !p.asked_by.is_empty() && !(p.asked_by.len() <= 40 && p.asked_by.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || c == '_')) {
+                return Err(format!("{at}: asked_by must be a routine id such as bod"));
             }
             if p.unit.chars().count() > 12 || p.unit.chars().any(|c| c.is_control()) || p.short.chars().count() > 20 || p.short.chars().any(|c| c.is_control()) {
                 return Err(format!("{at}: unit and short are limited to a few characters"));
@@ -460,6 +497,111 @@ impl Profile {
         }
     }
 
+    // ---- routine prompts: placeholders ----
+
+    /// The text for one `{{key}}` in a routine prompt, or None if the key isn't one of ours (it is then left exactly as written, which keeps
+    /// other `{{...}}` uses such as `{{result:tool.field}}` intact).
+    pub fn placeholder(&self, key: &str) -> Option<String> {
+        let v = &self.vault;
+        let d = &self.daily.sections;
+        let w = &self.week.sections;
+        let l = &self.week.labels;
+        let s = |x: &str| Some(x.to_string());
+        match key {
+            "vault.inbox" => s(&v.inbox),
+            "vault.daily" => s(&v.daily),
+            "vault.weeks" => s(&v.weeks),
+            "vault.months" => s(&v.months),
+            "vault.quarters" => s(&v.quarters),
+            "vault.backlog" => s(&v.backlog),
+            "vault.projects" => s(&v.projects),
+            "vault.notes" => s(&v.notes),
+            "vault.mocs" => s(&v.mocs),
+            "vault.sources" => s(&v.sources),
+            "vault.reference" => s(&v.reference),
+            "vault.templates" => s(&v.templates),
+            "vault.archive" => s(&v.archive),
+            "vault.agent" => s(&v.agent),
+            "events" => Some(self.events_path()),
+            "priorities" => Some(self.priorities_path()),
+            "estimation_log" => Some(self.estimation_log_path()),
+            "daily_template" => Some(self.daily_template_path()),
+            "week_template" => Some(self.week_template_path()),
+            "section.mits" => s(&d.mits),
+            "section.focus_windows" => s(&d.focus_windows),
+            "section.tasks" => s(&d.tasks),
+            "section.routines" => s(&d.routines),
+            "section.savers" => s(&d.savers),
+            "section.weather" => s(&d.weather),
+            "section.captures" => s(&d.captures),
+            "section.end_of_day" => s(&d.end_of_day),
+            "section.reflection" => s(&d.reflection),
+            "week.goal" => s(&w.goal),
+            "week.backlog" => s(&w.backlog),
+            "week.routines" => s(&w.routines),
+            "week.queue" => s(&w.queue),
+            "week.done" => s(&w.done),
+            "week.events" => s(&w.events),
+            "label.active_list" => s(&l.active_list),
+            "label.available" => s(&l.available),
+            "label.committed" => s(&l.committed),
+            "label.buffer" => s(&l.buffer),
+            "label.wip_active" => s(&l.wip_active),
+            "label.wip_done" => s(&l.wip_done),
+            "backlog.item" => Some(if self.backlog.areas.is_empty() { format!("{}/<Title>.md", v.backlog) } else { format!("{}/<area>/<Title>.md", v.backlog) }),
+            "archive.item" => Some(if self.backlog.areas.is_empty() { format!("{}/<Title>.md", v.archive) } else { format!("{}/<area>/<Title>.md", v.archive) }),
+            "areas_note" => Some(if self.backlog.areas.is_empty() { String::new() } else { format!(" Pick the area from: {}.", self.backlog.areas.join(", ")) }),
+            "areas" => Some(if self.backlog.areas.is_empty() { "(none: the backlog is a single folder)".to_string() } else { self.backlog.areas.join(", ") }),
+            "location.name" => Some(if self.location.name.is_empty() { "(not set)".to_string() } else { self.location.name.clone() }),
+            "energy_note" => Some(self.energy_note()),
+            k if k.starts_with("properties:") => Some(self.properties_block(&k["properties:".len()..])),
+            _ => None,
+        }
+    }
+
+    /// What to ask for and where to save it, for the properties a routine is responsible for.
+    pub fn properties_block(&self, routine: &str) -> String {
+        let lines: Vec<String> = self
+            .daily
+            .properties
+            .iter()
+            .filter(|p| p.asked_by == routine)
+            .map(|p| {
+                let how = match p.kind.as_str() {
+                    "number" => format!("a number{}", if p.unit.is_empty() { String::new() } else { format!(" ({})", p.unit) }),
+                    "choice" => format!("one of {}", p.options.join(" / ")),
+                    _ => "a short answer".to_string(),
+                };
+                format!("- **{}** — {how}. Save it as `{}` in the note's frontmatter ({}).", p.label, p.key, if p.kind == "number" { "the number only, no unit" } else { "the exact word" })
+            })
+            .collect();
+        if lines.is_empty() {
+            "(No properties are set up for this routine, so there is nothing to ask here. Skip this check-in.)".to_string()
+        } else {
+            lines.join("\n")
+        }
+    }
+
+    /// The "lighter day" behaviour for the energy property, or an empty string when none is tracked.
+    pub fn energy_note(&self) -> String {
+        let Some(p) = self.energy() else { return String::new() };
+        let join = |v: &Vec<String>| v.join(" or ");
+        let gentle = if p.gentle.is_empty() { String::new() } else { format!(" **{}** means a lighter day: a shorter list and gentler framing.", join(&p.gentle)) };
+        format!(
+            "Today's **{label}** (`{key}`) sets how much to plan. **{low}** means a very low day: plan only what matters most (three items at most), keep the schedule light, and leave out tallies, streaks and stalled-item language.{gentle} Any other value is a normal day. Present the lighter plan as a default that is already in place, which the user can decline with no explanation. Never frame it as a rule.",
+            label = p.label,
+            key = p.key,
+            low = join(&p.low),
+        )
+    }
+
+    /// Fills the `{{...}}` placeholders in a routine prompt from this profile.
+    pub fn render(&self, text: &str) -> String {
+        static RE: OnceLock<regex::Regex> = OnceLock::new();
+        let re = RE.get_or_init(|| regex::Regex::new(r"\{\{\s*([A-Za-z0-9_.:\-]+)\s*\}\}").unwrap());
+        re.replace_all(text, |c: &regex::Captures| self.placeholder(&c[1]).unwrap_or_else(|| c[0].to_string())).into_owned()
+    }
+
     /// The Zettelkasten + Personal Scrum starter pack, as shipped in `packs/`.
     pub fn starter() -> Profile {
         Profile::from_toml(include_str!("../../packs/scrum-zettelkasten/profile.toml")).expect("the shipped starter pack is valid")
@@ -494,6 +636,22 @@ impl Profile {
 
     pub fn leads_dir(&self) -> String {
         self.vault.leads.clone().unwrap_or_else(|| format!("{}/Leads", self.vault.backlog))
+    }
+
+    pub fn priorities_path(&self) -> String {
+        self.vault.priorities.clone().unwrap_or_else(|| format!("{}/Current Priorities.md", self.vault.mocs))
+    }
+
+    pub fn estimation_log_path(&self) -> String {
+        self.vault.estimation_log.clone().unwrap_or_else(|| format!("{}/Estimation Log.md", self.vault.reference))
+    }
+
+    pub fn daily_template_path(&self) -> String {
+        self.vault.daily_template.clone().unwrap_or_else(|| format!("{}/Daily Note.md", self.vault.templates))
+    }
+
+    pub fn week_template_path(&self) -> String {
+        self.vault.week_template.clone().unwrap_or_else(|| format!("{}/Weekly Note.md", self.vault.templates))
     }
 
     pub fn daily_path(&self, date: &str) -> String {
@@ -765,6 +923,41 @@ mod tests {
         ] {
             assert!(Profile::from_toml(&bad).is_err(), "should refuse:\n{bad}");
         }
+    }
+
+    #[test]
+    fn extra_paths_and_location() {
+        let s = Profile::starter();
+        assert_eq!(s.priorities_path(), "60 - MOCs/Current Priorities.md");
+        assert_eq!(s.estimation_log_path(), "80 - Reference/System/Estimation Log.md");
+        assert_eq!(s.daily_template_path(), "90 - Templates/Daily Note.md");
+        let d = Profile::default();
+        assert_eq!((d.priorities_path().as_str(), d.estimation_log_path().as_str(), d.week_template_path().as_str()), ("MOCs/Current Priorities.md", "Reference/Estimation Log.md", "Templates/Weekly Note.md"));
+        assert!(Profile::from_toml("[location]\nname = \"Home\"\nlatitude = 38.5\nlongitude = -77.3\n").is_ok());
+        for bad in ["[location]\nlatitude = 38.5\n", "[location]\nlatitude = 95.0\nlongitude = 0.0\n", "[location]\nlongitude = -190.0\nlatitude = 0.0\n", "[vault]\npriorities = \"Maps/Prio\"\n", "[vault]\nestimation_log = \"../x.md\"\n"] {
+            assert!(Profile::from_toml(bad).is_err(), "should refuse: {bad:?}");
+        }
+    }
+
+    #[test]
+    fn placeholders_fill_from_the_profile_and_leave_everything_else_alone() {
+        let s = Profile::starter();
+        assert_eq!(s.render("Read {{vault.daily}}/ and `{{ section.tasks }}`, then {{events}}."), "Read 10 - Daily/ and `Tasks`, then 60 - MOCs/Upcoming Events.md.");
+        assert_eq!(s.render("{{week.queue}} / {{label.buffer}} / {{areas}}"), "⏳ Queue / Buffer / Tech, Home, School, Self");
+        assert_eq!(s.render("{{backlog.item}}|{{archive.item}}|{{areas_note}}"), "30 - Backlog/<area>/<Title>.md|99 - Archive/<area>/<Title>.md| Pick the area from: Tech, Home, School, Self.");
+        assert_eq!(Profile::default().render("{{backlog.item}}|{{archive.item}}|{{areas_note}}"), "Backlog/<Title>.md|Archive/<Title>.md|");
+        // not ours: unknown keys and the tool-pipe syntax stay exactly as written
+        assert_eq!(s.render("{{result:get_transcript.transcript}} {{nope}} {{ vault.nope }}"), "{{result:get_transcript.transcript}} {{nope}} {{ vault.nope }}");
+        let bod = s.render("{{properties:bod}}");
+        assert!(bod.contains("**Sleep**") && bod.contains("`sleep_h`") && bod.contains("one of Fresh / Partial / Depleted") && bod.contains("the number only"), "{bod}");
+        assert!(!bod.contains("Depletion"), "depletion is asked at EOD");
+        assert!(s.render("{{properties:eod}}").contains("`depletion_state`"));
+        assert!(s.render("{{properties:ghost}}").starts_with("(No properties"));
+        let e = s.render("{{energy_note}}");
+        assert!(e.contains("Starting state") && e.contains("**Depleted**") && e.contains("**Partial**") && e.contains("decline"), "{e}");
+        let d = Profile::default();
+        assert_eq!(d.render("{{energy_note}}"), "");
+        assert_eq!(d.render("{{section.tasks}} {{vault.inbox}} {{location.name}}"), "Tasks Inbox (not set)");
     }
 
     #[test]
