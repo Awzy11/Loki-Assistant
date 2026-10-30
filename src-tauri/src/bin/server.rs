@@ -36,7 +36,7 @@ async fn main() -> anyhow::Result<()> {
     core.spawn_mcp_connect();
     loki_lib::homelab::finance_sync_spawn_loop();
 
-    let bind = std::env::var("LOKI_BIND").unwrap_or_else(|_| "0.0.0.0".to_string());
+    let bind = std::env::var("LOKI_BIND").unwrap_or_else(|_| "127.0.0.1".to_string());
     let port: u16 = std::env::var("LOKI_PORT").ok().and_then(|p| p.parse().ok()).unwrap_or(8420);
     let static_dir: PathBuf = std::env::var("LOKI_STATIC_DIR").unwrap_or_else(|_| "dist".to_string()).into();
 
