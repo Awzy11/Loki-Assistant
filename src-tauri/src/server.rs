@@ -746,7 +746,7 @@ async fn v1_mail_review(State(core): State<Arc<Core>>) -> Json<crate::needs_you:
 /// `GET /api/v1/mail/plan` — the drafted cleanup plan as plain text.
 /// `POST /api/v1/finance/sync` — asks the Ledger to sync now, then re-reads it.
 async fn v1_finance_sync() -> Result<Json<serde_json::Value>, (StatusCode, String)> {
-    crate::finance_sync::sync_now().await.map(|m| Json(serde_json::json!({ "message": m }))).map_err(|e| (StatusCode::BAD_GATEWAY, e))
+    crate::homelab::finance_sync_now().await.map(|m| Json(serde_json::json!({ "message": m }))).map_err(|e| (StatusCode::BAD_GATEWAY, e))
 }
 
 #[derive(Deserialize)]
@@ -914,10 +914,10 @@ async fn v1_leads_proxy(method: Method, Path(rest): Path<String>, RawQuery(query
     Ok((status, headers, bytes).into_response())
 }
 
-/// `GET /api/v1/news/geo?date=index|YYYY-MM-DD` — the news globe's geocoded events (public news, read from homeserver).
+/// `GET /api/v1/news/geo?date=index|YYYY-MM-DD` — the news globe's geocoded events (public news, read from the home server).
 async fn v1_news_geo(Query(params): Query<HashMap<String, String>>) -> Result<axum::response::Response, StatusCode> {
     let name = params.get("date").map(String::as_str).unwrap_or("index");
-    let text = crate::needs_you::news_geo(name).await.ok_or(StatusCode::NOT_FOUND)?;
+    let text = crate::homelab::news_geo(name).await.ok_or(StatusCode::NOT_FOUND)?;
     Ok(([(axum::http::header::CONTENT_TYPE, "application/json")], text).into_response())
 }
 

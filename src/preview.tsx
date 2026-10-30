@@ -59,7 +59,7 @@ const sample: NeedsYou = {
     b("backlog", "Backlog", "62 items · 8 queued for the sprint", "62 items", [["Tech", "49 items"], ["Home", "13 items"], ["Queue", "Hard run, 5 mi progression"]]),
     b("finance", "Finance", "60% of budget used · 3 bills in 7 days", "Ledger", [["This month", "$1,200 spent · $4,000 income"], ["Net worth", "$50,000"]], { link: "https://finance.lan/" }),
     b("saved", "Recently saved", "Eric Michaud - Build an Obsidian Backend Not a Second Brain!", "2 new", [["Eric Michaud - Build an Obsidian Backend", "Technology · Oct 25"], ["Inbox", "5 items waiting, 3 older than 48 hours"]]),
-    b("network", "Home network", "All quiet", "quiet", [["homeserver containers", "26 running"], ["Backup (restic)", "last run Mon 2026-10-26 03:41:32 — ok"], ["Tailnet devices", "5 of 6 reachable"]], { link: "https://monitor.lan/" }),
+    b("network", "Home network", "All quiet", "quiet", [["Server containers", "26 running"], ["Backup (restic)", "last run Mon 2026-10-26 03:41:32 — ok"], ["Tailnet devices", "5 of 6 reachable"]], { link: "https://monitor.lan/" }),
     b("loki", "Loki", "model loaded", "status", [["Engine", "ollama:big-model:35b (default)"], ["Local model", "local-model-1.5:35b-a3b loaded, 28 GB on the GPU, 256k context"], ["Tools (MCP)", "13 of 14 servers connected, 240 tools"]]),
   ],
   hidden_by_capacity: 2,

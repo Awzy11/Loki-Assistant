@@ -17,7 +17,7 @@ pub mod engines;
 pub mod audit;
 pub mod event_log;
 pub mod events;
-pub mod finance_sync;
+pub mod homelab;
 pub mod extract;
 pub mod improve;
 pub mod lessons;
