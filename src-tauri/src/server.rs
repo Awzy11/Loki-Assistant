@@ -971,7 +971,7 @@ async fn v1_workflow_run(Json(req): Json<WorkflowRun>) -> Result<Json<serde_json
 }
 
 /// One local-model call with a Fabric pattern's prompt as the system message: thinking off, capped output, hard timeout.
-async fn local_with_pattern(client: &reqwest::Client, input: &str, pattern: &str, model: &str, json: bool) -> Result<String, String> {
+async fn local_with_pattern(client: &reqwest::Client, input: &str, pattern: &str, model: &str, format: Option<serde_json::Value>) -> Result<String, String> {
     let mut messages = Vec::new();
     if pattern != "raw_query" {
         if pattern.is_empty() || !pattern.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
@@ -985,18 +985,19 @@ async fn local_with_pattern(client: &reqwest::Client, input: &str, pattern: &str
         if text.contains("{{input}}") {
             // Fabric fills this placeholder with the input and sends the result as the whole prompt.
             messages.push(serde_json::json!({ "role": "user", "content": text.replace("{{input}}", input) }));
-            return local_chat(client, model, messages, json).await;
+            return local_chat(client, model, messages, format).await;
         }
         messages.push(serde_json::json!({ "role": "system", "content": text }));
     }
     messages.push(serde_json::json!({ "role": "user", "content": input }));
-    local_chat(client, model, messages, json).await
+    local_chat(client, model, messages, format).await
 }
 
-async fn local_chat(client: &reqwest::Client, model: &str, messages: Vec<serde_json::Value>, json: bool) -> Result<String, String> {
+async fn local_chat(client: &reqwest::Client, model: &str, messages: Vec<serde_json::Value>, format: Option<serde_json::Value>) -> Result<String, String> {
     let mut body = serde_json::json!({ "model": model, "stream": false, "think": false, "options": { "temperature": 0.2, "num_ctx": 16384, "num_predict": 4096 }, "messages": messages });
-    if json {
-        body["format"] = "json".into();
+    let wants_json = format.is_some();
+    if let Some(f) = format {
+        body["format"] = f;
     }
     let res = client.post("http://100.64.0.13:11434/api/chat").timeout(std::time::Duration::from_secs(280)).json(&body).send().await.map_err(|e| format!("the local model did not answer: {e}"))?;
     if !res.status().is_success() {
@@ -1004,7 +1005,13 @@ async fn local_chat(client: &reqwest::Client, model: &str, messages: Vec<serde_j
     }
     let v: serde_json::Value = res.json().await.map_err(|e| e.to_string())?;
     let text = v["message"]["content"].as_str().unwrap_or("").trim().to_string();
-    if text.is_empty() { Err("the local model returned nothing".into()) } else { Ok(text) }
+    if text.is_empty() {
+        return Err("the local model returned nothing".into());
+    }
+    if wants_json && serde_json::from_str::<serde_json::Value>(&text).is_err() {
+        return Err("the local model did not return valid JSON".into());
+    }
+    Ok(text)
 }
 
 #[derive(Deserialize)]
@@ -1020,9 +1027,22 @@ struct AiFabricRequest {
     /// Mail or other private text: always the local model, whatever vendor, model or Fabric default says.
     #[serde(default)]
     private: bool,
-    /// Ask a local model for strict JSON.
+    /// Ask a local model for JSON (any object).
     #[serde(default)]
     json: bool,
+    /// Ask a local model for JSON that follows this JSON Schema. Overrides `json`. Unlike Ollama's plain `format: "json"` (which this
+    /// model ignores: it still answers in code fences and with unescaped quotes), a schema is enforced while the text is generated.
+    #[serde(default)]
+    schema: Option<serde_json::Value>,
+}
+
+/// The `format` to send Ollama: the caller's schema, or a bare "any object" schema when only `json` was asked for.
+fn json_format(json: bool, schema: Option<&serde_json::Value>) -> Option<serde_json::Value> {
+    match schema {
+        Some(s) if s.is_object() => Some(s.clone()),
+        _ if json => Some(serde_json::json!({ "type": "object" })),
+        _ => None,
+    }
 }
 
 /// `POST /api/v1/ai/fabric` — one Fabric call for the n8n workflows (local-model on the local model by default; Gemini only when asked for). Fabric streams its answer and, after a
@@ -1045,7 +1065,7 @@ async fn v1_ai_fabric(Json(req): Json<AiFabricRequest>) -> Json<serde_json::Valu
         // Fabric stays the pattern library, but the model call is ours: Fabric cannot switch thinking off or cap the output, and it keeps
         // its upstream call running after a caller gives up, which is what left local-model busy for half an hour.
         let model = req.model.clone().filter(|m| m.starts_with("local-model") || m.starts_with("gemma")).unwrap_or_else(|| "local-model-1.5:35b-a3b".into());
-        return match local_with_pattern(&client, &req.input, &pattern_name, &model, req.json).await {
+        return match local_with_pattern(&client, &req.input, &pattern_name, &model, json_format(req.json, req.schema.as_ref())).await {
             Ok(text) => Json(serde_json::json!({ "ok": true, "text": text, "limit": false, "engine": format!("Ollama {model} (Fabric pattern {pattern_name}, thinking off)"), "error": "" })),
             Err(e) => fail(e, false),
         };
@@ -1595,5 +1615,22 @@ mod leads_proxy_tests {
         for bad in ["", "health", "items/abc", "items/12/delete", "../etc/passwd", "items/12/../x", "families/3", "items//steps", "items/99999999999"] {
             assert!(!leads_path_ok(bad), "{bad}");
         }
+    }
+}
+
+
+#[cfg(test)]
+mod ai_format_tests {
+    use super::json_format;
+
+    #[test]
+    fn json_format_prefers_the_schema() {
+        let schema = serde_json::json!({ "type": "object", "properties": { "a": { "type": "integer" } } });
+        assert_eq!(json_format(false, None), None);
+        assert_eq!(json_format(true, None), Some(serde_json::json!({ "type": "object" })));
+        assert_eq!(json_format(true, Some(&schema)), Some(schema.clone()));
+        assert_eq!(json_format(false, Some(&schema)), Some(schema));
+        // a schema that is not an object is ignored rather than sent
+        assert_eq!(json_format(false, Some(&serde_json::json!("json"))), None);
     }
 }
