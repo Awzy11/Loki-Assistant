@@ -21,6 +21,7 @@ archive   = "99 - Archive"
 # Where your AI routines and findings live (BOD/EOD/BOW/EOW instructions, run notes). Loki edits here only with your confirmation.
 agent     = "AI Infrastructure"
 journal   = "95 - Journal"
+conversations = "98 - Loki Conversations"
 # Optional: where specific things go. Leave these out to get "<mocs>/Upcoming Events.md", "<daily>/News" and "<backlog>/Leads".
 events    = "60 - MOCs/Upcoming Events.md"
 news      = "10 - Daily/News"

@@ -10,7 +10,10 @@ use std::time::{SystemTime, UNIX_EPOCH};
 /// SQLite knowledge store remains the *derived search index* over it, populated the same
 /// incremental-reingest way `agent::tools`'s `ReadFile`/`AppendContent` already populate it
 /// for ordinary vault notes — not a second, hidden record of what was said.
-pub const CONVERSATION_LOG_DIR: &str = "98 - Loki Conversations";
+/// The folder conversation logs go in (`[vault] conversations` in the profile).
+pub fn conversation_log_dir() -> String {
+    crate::profile::get().vault.conversations.clone()
+}
 
 /// Local-time formatting, pulled from the machine's own configured timezone via the system
 /// `date` command — DST-aware for free (confirmed: this machine is `America/New_York`, so a
@@ -108,7 +111,7 @@ fn format_utc_datetime(unix_secs: u64) -> String {
 /// The Claude Code session UUID (Routine Mode's `--resume` handle) is a different id for a
 /// different thing and never appears here.
 pub fn path_for_session(session_id: &str) -> String {
-    format!("{CONVERSATION_LOG_DIR}/{} - {session_id}.md", local_date_today())
+    format!("{}/{} - {session_id}.md", conversation_log_dir(), local_date_today())
 }
 
 fn frontmatter(session_id: &str, routine: Option<&str>) -> String {
@@ -212,9 +215,9 @@ pub fn log_conversation_turn(
 /// can't be reused for lookup — only for the first-ever write). Lists `98 - Loki
 /// Conversations/` and matches the file whose name ends with `- {session_id}.md`.
 pub async fn find_log_path_for_session(obsidian: &ObsidianClient, session_id: &str) -> Option<String> {
-    let entries = obsidian.list_files(Some(CONVERSATION_LOG_DIR)).await.ok()?;
+    let entries = obsidian.list_files(Some(&conversation_log_dir())).await.ok()?;
     let suffix = format!("- {session_id}.md");
-    entries.into_iter().find(|e| e.ends_with(&suffix)).map(|e| format!("{CONVERSATION_LOG_DIR}/{e}"))
+    entries.into_iter().find(|e| e.ends_with(&suffix)).map(|e| format!("{}/{e}", conversation_log_dir()))
 }
 
 /// Reads a session's conversation log back into the `Vec<Message>` shape `SessionState.history`
@@ -363,6 +366,6 @@ mod tests {
         let b = path_for_session("other-1");
         assert_ne!(a, b, "different session_ids must never produce the same path");
         assert!(a.ends_with("my-test-1.md"), "path was: {a}");
-        assert!(a.starts_with(CONVERSATION_LOG_DIR), "path was: {a}");
+        assert!(a.starts_with(&conversation_log_dir()), "path was: {a}");
     }
 }

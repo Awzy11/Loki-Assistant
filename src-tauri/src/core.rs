@@ -1379,7 +1379,7 @@ impl Core {
     pub async fn list_sessions(&self) -> Vec<session_store::SessionSummary> {
         let mut out = session_store::list();
         let known: std::collections::HashSet<String> = out.iter().map(|s| s.session_id.clone()).collect();
-        if let Ok(mut files) = self.obsidian.list_files(Some(conversation_log::CONVERSATION_LOG_DIR)).await {
+        if let Ok(mut files) = self.obsidian.list_files(Some(&conversation_log::conversation_log_dir())).await {
             files.sort();
             files.reverse();
             for f in files {

@@ -29,6 +29,8 @@ pub struct Vault {
     pub agent: String,
     /// Raw journal entries, one file each. Default `Journal`.
     pub journal: String,
+    /// Where Loki writes a readable log of each conversation. Default `Loki Conversations`.
+    pub conversations: String,
     /// Your dated-events file (vault-relative, ends in .md). Default: `<mocs>/Upcoming Events.md`.
     pub events: Option<String>,
     /// Where the morning news digests are written. Default: `<daily>/News`.
@@ -68,6 +70,7 @@ impl Default for Vault {
             archive: s("Archive"),
             agent: s("Loki"),
             journal: s("Journal"),
+            conversations: s("Loki Conversations"),
             events: None,
             news: None,
             leads: None,
@@ -316,7 +319,7 @@ impl Profile {
 
     pub fn validate(&self) -> Result<(), String> {
         let v = &self.vault;
-        let folders = [("inbox", &v.inbox), ("daily", &v.daily), ("weeks", &v.weeks), ("months", &v.months), ("quarters", &v.quarters), ("backlog", &v.backlog), ("projects", &v.projects), ("notes", &v.notes), ("mocs", &v.mocs), ("sources", &v.sources), ("reference", &v.reference), ("templates", &v.templates), ("archive", &v.archive), ("agent", &v.agent), ("journal", &v.journal)];
+        let folders = [("inbox", &v.inbox), ("daily", &v.daily), ("weeks", &v.weeks), ("months", &v.months), ("quarters", &v.quarters), ("backlog", &v.backlog), ("projects", &v.projects), ("notes", &v.notes), ("mocs", &v.mocs), ("sources", &v.sources), ("reference", &v.reference), ("templates", &v.templates), ("archive", &v.archive), ("agent", &v.agent), ("journal", &v.journal), ("conversations", &v.conversations)];
         for (name, f) in folders {
             if !valid_folder(f) {
                 return Err(format!("profile.toml: vault.{name} = {f:?} must be a plain folder name relative to the vault (no leading or trailing slash, no \"..\")"));
@@ -561,6 +564,7 @@ impl Profile {
             "vault.archive" => s(&v.archive),
             "vault.agent" => s(&v.agent),
             "vault.journal" => s(&v.journal),
+            "vault.conversations" => s(&v.conversations),
             "events" => Some(self.events_path()),
             "priorities" => Some(self.priorities_path()),
             "values" => Some(self.values_path()),
