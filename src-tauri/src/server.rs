@@ -397,6 +397,11 @@ pub fn router(core: Arc<Core>, static_dir: Option<PathBuf>) -> Router {
                 .on_response(DefaultOnResponse::new().level(Level::INFO)),
         );
 
+    with_app_shell(combined, static_dir)
+}
+
+/// Adds the built web app (and its caching rules) behind `routes`. Unknown `/api/` paths stay a real 404; every other path gets the app shell.
+pub fn with_app_shell(combined: Router, static_dir: Option<PathBuf>) -> Router {
     match static_dir {
         Some(dir) => {
             let index = dir.join("index.html");

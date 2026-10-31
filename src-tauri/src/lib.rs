@@ -18,6 +18,7 @@ pub mod audit;
 pub mod event_log;
 pub mod events;
 pub mod homelab;
+pub mod setup;
 pub mod extract;
 pub mod improve;
 pub mod lessons;

@@ -146,6 +146,19 @@ fn create_credentials() -> anyhow::Result<(Credentials, String)> {
     Ok((creds, password))
 }
 
+/// Setup mode: stores the login the person chose (username and an Argon2 hash of the password) in `credentials.toml` (0600).
+pub fn set_credentials(username: &str, password: &str) -> anyhow::Result<()> {
+    let creds = Credentials { username: username.to_string(), password_hash: hash_password(password)? };
+    let path = credentials_path()?;
+    fs::write(&path, toml::to_string(&creds)?)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o600))?;
+    }
+    Ok(())
+}
+
 /// Called once at `loki-server` startup (see `bin/server.rs`). If `credentials.toml` doesn't
 /// exist yet, generates it and returns the plaintext password to print — `None` on every
 /// subsequent startup, once credentials already exist.

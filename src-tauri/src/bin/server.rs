@@ -11,6 +11,30 @@ async fn main() -> anyhow::Result<()> {
         .with_env_filter(tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into()))
         .init();
 
+    let bind = std::env::var("LOKI_BIND").unwrap_or_else(|_| "127.0.0.1".to_string());
+    let port: u16 = std::env::var("LOKI_PORT").ok().and_then(|p| p.parse().ok()).unwrap_or(8420);
+    let static_dir: PathBuf = std::env::var("LOKI_STATIC_DIR").unwrap_or_else(|_| "dist".to_string()).into();
+    let static_dir = if static_dir.exists() {
+        Some(static_dir)
+    } else {
+        eprintln!(
+            "warning: static dir '{}' not found — serving API only, no frontend. \
+             Run `npm run build` and either set LOKI_STATIC_DIR or run this from the project root.",
+            static_dir.display()
+        );
+        None
+    };
+
+    // No config.toml yet: serve the first-run setup in the browser instead of failing. It writes the config and a login, then restarts this
+    // process into normal mode.
+    if loki_lib::setup::needs_setup() {
+        let addr = format!("{bind}:{port}");
+        println!("Loki is not set up yet. Open http://{addr} in a browser on this machine to finish setup.");
+        let listener = tokio::net::TcpListener::bind(&addr).await?;
+        axum::serve(listener, loki_lib::setup::router(static_dir).into_make_service_with_connect_info::<std::net::SocketAddr>()).await?;
+        return Ok(());
+    }
+
     // First run only — every startup after this finds credentials.toml already there and
     // returns None. The plaintext password is never written to a log file or persisted
     // anywhere; this stdout line is genuinely the only place it's ever visible.
@@ -35,21 +59,6 @@ async fn main() -> anyhow::Result<()> {
     core.spawn_title_backfill();
     core.spawn_mcp_connect();
     loki_lib::homelab::finance_sync_spawn_loop();
-
-    let bind = std::env::var("LOKI_BIND").unwrap_or_else(|_| "127.0.0.1".to_string());
-    let port: u16 = std::env::var("LOKI_PORT").ok().and_then(|p| p.parse().ok()).unwrap_or(8420);
-    let static_dir: PathBuf = std::env::var("LOKI_STATIC_DIR").unwrap_or_else(|_| "dist".to_string()).into();
-
-    let static_dir = if static_dir.exists() {
-        Some(static_dir)
-    } else {
-        eprintln!(
-            "warning: static dir '{}' not found — serving API only, no frontend. \
-             Run `npm run build` and either set LOKI_STATIC_DIR or run this from the project root.",
-            static_dir.display()
-        );
-        None
-    };
 
     let app = server::router(core, static_dir);
     let addr = format!("{bind}:{port}");
