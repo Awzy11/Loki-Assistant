@@ -1432,3 +1432,43 @@ option { background-color: #0d1f2b; color: #f3e6d4; }
 
 .loki-login-hint { margin: 14px 0 0; font-size: 0.8rem; line-height: 1.4; color: var(--muted, #8a9099); }
 .loki-login-hint code { font-size: 0.78rem; }
+
+/* ---- first-run setup ---- */
+.ob-wrap { min-height: 100vh; min-height: 100dvh; display: flex; align-items: flex-start; justify-content: center; padding: 6vh 16px 40px; background: radial-gradient(1200px 700px at 50% -10%, var(--bg2, #1d4b45), var(--bg0, #0a1420) 70%); color: var(--text, #f3e6d4); overflow-y: auto; }
+.ob-card { width: 100%; max-width: 640px; padding: 26px 28px 22px; border: 1px solid var(--line, rgba(255,255,255,.1)); border-radius: 14px; background: rgba(15, 25, 35, 0.82); backdrop-filter: blur(6px); }
+.ob-center { text-align: center; }
+.ob-card h1 { margin: 6px 0 4px; font-size: 1.5rem; }
+.ob-sub { margin: 0 0 18px; color: var(--text-dim, #b9c2c8); line-height: 1.5; }
+.ob-steps { display: flex; flex-wrap: wrap; gap: 6px 14px; list-style: none; margin: 0 0 16px; padding: 0; font-size: 0.78rem; color: var(--text-faint, #7f8d96); }
+.ob-steps li.now { color: var(--accent, #f0b98a); font-weight: 600; }
+.ob-steps li.done { color: var(--text-dim, #b9c2c8); }
+.ob-bullets { padding-left: 1.1rem; line-height: 1.6; color: var(--text-dim, #b9c2c8); }
+.ob-group { margin: 14px 0; padding: 14px; border: 1px solid var(--line, rgba(255,255,255,.1)); border-radius: 10px; background: rgba(255,255,255,.03); display: flex; flex-direction: column; gap: 10px; }
+.ob-grid { display: grid; grid-template-columns: 1fr; gap: 10px 12px; }
+.ob-grid2 { grid-template-columns: 1fr 120px; }
+.ob-field { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.ob-grid2 .ob-field:nth-child(n+3) { grid-column: 1 / -1; }
+.ob-label { font-size: 0.82rem; color: var(--text-dim, #b9c2c8); }
+.ob-hint { font-size: 0.76rem; color: var(--text-faint, #7f8d96); line-height: 1.4; }
+.ob-card input[type="text"], .ob-card input:not([type]), .ob-card input[type="password"], .ob-card select { background: var(--field, rgba(8,16,26,.55)); border: 1px solid var(--line-2, rgba(255,255,255,.18)); border-radius: 8px; padding: 9px 10px; color: var(--text, #f3e6d4); font-size: 0.95rem; width: 100%; box-sizing: border-box; }
+.ob-card input:focus, .ob-card select:focus { outline: 2px solid var(--accent, #f0b98a); outline-offset: 1px; }
+.ob-check { display: flex; gap: 8px; align-items: flex-start; font-size: 0.92rem; line-height: 1.45; cursor: pointer; }
+.ob-check input { margin-top: 4px; }
+.ob-radios { display: flex; flex-wrap: wrap; gap: 6px 18px; }
+.ob-row, .ob-grid2 > .ob-ok, .ob-grid2 > .ob-warn, .ob-grid2 > .ob-row { grid-column: 1 / -1; }
+.ob-ok, .ob-warn, .ob-notice { grid-column: 1 / -1; padding: 9px 11px; border-radius: 8px; font-size: 0.86rem; line-height: 1.45; }
+.ob-ok { background: rgba(70, 160, 110, .15); border: 1px solid rgba(70, 160, 110, .45); }
+.ob-warn { background: rgba(220, 150, 60, .13); border: 1px solid rgba(220, 150, 60, .5); margin-top: 8px; }
+.ob-notice { background: rgba(220, 120, 80, .12); border: 1px solid rgba(220, 120, 80, .55); display: flex; flex-direction: column; gap: 10px; margin-top: 12px; }
+.ob-choice { display: flex; gap: 10px; align-items: flex-start; padding: 12px; margin: 10px 0; border: 1px solid var(--line, rgba(255,255,255,.1)); border-radius: 10px; cursor: pointer; line-height: 1.45; font-size: 0.92rem; }
+.ob-choice.sel { border-color: var(--accent, #f0b98a); background: rgba(240, 185, 138, .08); }
+.ob-choice input { margin-top: 4px; }
+.ob-summary { list-style: none; padding: 0; margin: 12px 0; display: flex; flex-direction: column; gap: 8px; line-height: 1.45; }
+.ob-nav { display: flex; justify-content: space-between; align-items: center; margin-top: 22px; }
+.ob-btn, .ob-btn2 { border-radius: 8px; padding: 9px 18px; font-size: 0.95rem; cursor: pointer; border: 1px solid transparent; }
+.ob-btn { background: var(--accent, #f0b98a); color: var(--accent-ink, #2a1a0c); font-weight: 600; }
+.ob-btn2 { background: transparent; color: var(--text, #f3e6d4); border-color: var(--line-2, rgba(255,255,255,.18)); }
+.ob-btn:disabled, .ob-btn2:disabled { opacity: 0.45; cursor: default; }
+.ob-card a { color: var(--accent, #f0b98a); }
+.ob-card code { font-size: 0.82rem; }
+@media (max-width: 520px) { .ob-card { padding: 18px 16px; } .ob-grid2 { grid-template-columns: 1fr; } }

@@ -25,21 +25,26 @@ Loki is early software (v0.1). It is in daily use by its author, but expect roug
 ```bash
 git clone https://github.com/Awzy11/Loki-Assistant.git
 cd Loki-Assistant
-ops/setup.sh --build      # asks for your Ollama and Obsidian details, writes ~/.config/loki/config.toml, builds everything
+npm install && npm run build
+cd src-tauri && cargo build --release --bin loki-server && cd ..
 ./src-tauri/target/release/loki-server
 ```
 
-Open <http://127.0.0.1:8420>. On first run the server prints a one-time username and password; log in once per device.
+Open <http://127.0.0.1:8420> in a browser on that machine. The first time, Loki walks you through setup right there in the browser:
+
+1. **Models.** A local model (Ollama), a cloud provider (Anthropic or any OpenAI-compatible service), or both. Each can be tested on the spot. If you give only a cloud provider, Loki tells you plainly that everything you ask will be sent to it and asks you to confirm.
+2. **Notes.** Your Obsidian vault, through the Local REST API plugin.
+3. **Layout.** A blank vault (the default) or the ready-made starter pack with its routines.
+4. **About you.** Optional: your name, a line about you and your location.
+5. **Login.** The username and password you will use on each device.
+
+When you press *Finish*, Loki saves your settings, restarts itself and signs you in. Until setup is finished the server only answers this machine; to set up a server you reach over the network, open an SSH tunnel to it (`ssh -L 8420:127.0.0.1:8420 yourserver`) and use <http://127.0.0.1:8420>.
 
 By default the server listens on `127.0.0.1` only. To reach it from your phone, put it on a private network such as [Tailscale](https://tailscale.com) and set `LOKI_BIND` to that address (or `0.0.0.0` on a trusted network). Do not expose it to the open internet.
 
 ## Your vault, your layout
 
-A blank vault is the default: plain folder names (`Inbox`, `Daily`, `Weeks`, `Backlog`, `Notes`...), no routines, nothing assumed about how you work. If you want a ready-made system, install the starter pack:
-
-```bash
-ops/install-pack.sh scrum-zettelkasten
-```
+A blank vault is the default: plain folder names (`Inbox`, `Daily`, `Weeks`, `Backlog`, `Notes`...), no routines, nothing assumed about how you work. If you want a ready-made system, pick the starter pack during setup (or later with `ops/install-pack.sh scrum-zettelkasten`).
 
 It adds a `profile.toml` for a numbered-folder vault (inbox → backlog → weekly sprint → daily note, with permanent notes and an archive) and eleven routines you can edit freely. Preview any routine with your folder names filled in:
 
