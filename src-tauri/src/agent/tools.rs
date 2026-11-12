@@ -1007,7 +1007,9 @@ async fn check_public_url(raw: &str) -> Result<reqwest::Url, String> {
         return Err("only plain http or https addresses are allowed".into());
     }
     let host = url.host_str().ok_or("the address has no host")?.to_lowercase();
-    if host == "localhost" || host.ends_with(".localhost") || host.ends_with(".local") || host.ends_with(".lan") || host.ends_with(".internal") || host.ends_with(".lan") || !host.contains('.') && host.parse::<std::net::IpAddr>().is_err() && !host.starts_with('[') {
+    // Names that only mean something inside a network. Anything else is settled by where the name resolves, below.
+    let internal_name = host == "localhost" || [".localhost", ".local", ".internal", ".lan", ".localdomain"].iter().any(|suffix| host.ends_with(suffix));
+    if internal_name || !host.contains('.') && host.parse::<std::net::IpAddr>().is_err() && !host.starts_with('[') {
         return Err("that address is on this network, not the public web".into());
     }
     let port = url.port_or_known_default().unwrap_or(80);
@@ -1036,23 +1038,21 @@ impl Tool for WebFetch {
     }
     async fn execute(&self, args: &Value, _ctx: &ToolCtx<'_>) -> anyhow::Result<String> {
         let raw = args.get("url").and_then(|v| v.as_str()).unwrap_or_default();
-        let url = check_public_url(raw).await.map_err(|e| anyhow::anyhow!(e))?;
-        let client = reqwest::Client::builder()
-            .timeout(std::time::Duration::from_secs(20))
-            .user_agent("Mozilla/5.0 (compatible; Loki)")
-            .redirect(reqwest::redirect::Policy::custom(|attempt| {
-                let internal = attempt.url().host_str().map(|h| {
-                    let h = h.to_lowercase();
-                    h == "localhost" || h.ends_with(".local") || h.ends_with(".lan") || h.ends_with(".internal") || h.parse::<std::net::IpAddr>().map(is_internal_ip).unwrap_or(false)
-                });
-                if attempt.previous().len() >= 3 || internal == Some(true) {
-                    attempt.stop()
-                } else {
-                    attempt.follow()
-                }
-            }))
-            .build()?;
-        let res = client.get(url).send().await.map_err(|e| anyhow::anyhow!("couldn't fetch the page: {e}"))?;
+        let mut url = check_public_url(raw).await.map_err(|e| anyhow::anyhow!(e))?;
+        // Redirects are followed by hand, up to three, and every hop goes through the same public-address check as the first.
+        let client = reqwest::Client::builder().timeout(std::time::Duration::from_secs(20)).user_agent("Mozilla/5.0 (compatible; Loki)").redirect(reqwest::redirect::Policy::none()).build()?;
+        let mut hops = 0;
+        let res = loop {
+            let res = client.get(url.clone()).send().await.map_err(|e| anyhow::anyhow!("couldn't fetch the page: {e}"))?;
+            if res.status().is_redirection() {
+                hops += 1;
+                let next = res.headers().get("location").and_then(|v| v.to_str().ok()).and_then(|l| url.join(l).ok());
+                let Some(next) = next.filter(|_| hops <= 3) else { anyhow::bail!("the page redirected somewhere that can't be followed") };
+                url = check_public_url(next.as_str()).await.map_err(|e| anyhow::anyhow!("a redirect was refused: {e}"))?;
+                continue;
+            }
+            break res;
+        };
         if !res.status().is_success() {
             anyhow::bail!("the page answered {}", res.status());
         }
@@ -1157,7 +1157,7 @@ mod delegate_tests {
 
     #[test]
     fn internal_addresses_are_recognised() {
-        for a in ["127.0.0.1", "10.1.2.3", "192.168.50.5", "172.16.0.9", "169.254.1.1", "100.64.0.12", "0.0.0.0", "::1", "fd00::1", "fe80::1", "::ffff:192.168.0.1"] {
+        for a in ["127.0.0.1", "10.1.2.3", "192.168.7.5", "172.16.0.9", "169.254.1.1", "100.100.100.100", "0.0.0.0", "::1", "fd00::1", "fe80::1", "::ffff:192.168.0.1"] {
             assert!(is_internal_ip(a.parse().unwrap()), "{a}");
         }
         for a in ["8.8.8.8", "93.184.216.34", "2606:4700:4700::1111", "100.63.0.1", "100.128.0.1"] {
@@ -1167,7 +1167,7 @@ mod delegate_tests {
 
     #[tokio::test]
     async fn only_public_web_addresses_pass() {
-        for bad in ["ftp://example.com/x", "http://localhost:8420", "http://loki-host/x", "http://loki.lan/", "http://192.168.50.59/", "http://user:pw@example.com/", "http://[::1]/", "file:///etc/passwd", "nonsense"] {
+        for bad in ["ftp://example.com/x", "http://localhost:8420", "http://intranet/x", "http://printer.lan/", "http://192.168.7.5/", "http://user:pw@example.com/", "http://[::1]/", "file:///etc/passwd", "nonsense"] {
             assert!(check_public_url(bad).await.is_err(), "{bad}");
         }
         assert!(check_public_url("http://8.8.8.8/").await.is_ok());
