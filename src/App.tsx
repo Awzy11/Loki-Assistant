@@ -893,7 +893,7 @@ function App() {
             >
               {engineList.engines.map((en) => (
                 <option key={en.id} value={en.id}>
-                  {en.cloud ? "☁ " : "🔒 "}
+                  {en.cloud ? "☁ " : engineList.warning ? "⚠ 🔒 " : "🔒 "}
                   {en.label}
                 </option>
               ))}
@@ -908,6 +908,11 @@ function App() {
             <button type="button" onClick={() => chooseEngine("auto", "session")} disabled={sending}>
               Back to default
             </button>
+          )}
+          {engineList.warning && engineList.engines.some((en) => en.id === (engineList.session ?? engineList.default) && !en.cloud) && (
+            <div className="loki-engine-warn" role="alert">
+              ⚠ {engineList.warning} Pick a ☁ model to avoid the local one, or wait.
+            </div>
           )}
         </div>
       )}

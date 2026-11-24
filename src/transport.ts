@@ -583,7 +583,7 @@ export async function revokeHost(host: string): Promise<void> {
 // ---- engine picker ----
 
 export type Engine = { id: string; label: string; kind: string; cloud: boolean };
-export type EngineList = { engines: Engine[]; default: string; session: string | null; claude_mode: string; summary?: string };
+export type EngineList = { engines: Engine[]; default: string; session: string | null; claude_mode: string; summary?: string; warning?: string | null };
 
 export async function listEngines(): Promise<EngineList> {
   const q = sessionId ? `?session_id=${encodeURIComponent(sessionId)}` : "";

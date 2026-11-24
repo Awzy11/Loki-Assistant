@@ -653,6 +653,7 @@ impl Core {
             session,
             claude_mode: self.claude_cfg.mode,
             summary: self.auto_summary(),
+            warning: engines::busy_warning(),
         }
     }
 

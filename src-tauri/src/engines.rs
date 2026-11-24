@@ -31,6 +31,10 @@ pub struct EngineList {
     pub claude_mode: ClaudeMode,
     /// What `Auto` does here, in one sentence (shown in the chat header).
     pub summary: String,
+    /// Set while the machine behind the local model is busy (a training run, say): clients warn
+    /// before a local engine is used. Written by an outside watcher, see [`busy_warning`].
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub warning: Option<String>,
 }
 
 #[derive(Debug, Default, Serialize, Deserialize)]
@@ -64,6 +68,36 @@ impl EngineSettings {
             eprintln!("[loki-debug] couldn't save engine settings (non-fatal): {e}");
         }
     }
+}
+
+/// A "the local model's machine is busy" notice. An outside watcher (for example a timer that checks
+/// whether the GPU box is training) rewrites `<data>/loki/engine_warning.json` every few seconds:
+/// `{"active": true, "message": "...", "updated": <unix seconds>}`. A notice older than
+/// [`BUSY_NOTICE_MAX_AGE_SECS`] is ignored, so a stopped watcher can never leave a stale warning up.
+#[derive(Debug, Deserialize)]
+struct BusyNotice {
+    #[serde(default)]
+    active: bool,
+    #[serde(default)]
+    message: String,
+    #[serde(default)]
+    updated: u64,
+}
+
+const BUSY_NOTICE_MAX_AGE_SECS: u64 = 180;
+
+fn busy_from_json(raw: &str, now: u64) -> Option<String> {
+    let n: BusyNotice = serde_json::from_str(raw).ok()?;
+    let fresh = now.saturating_sub(n.updated) <= BUSY_NOTICE_MAX_AGE_SECS;
+    (n.active && fresh && !n.message.trim().is_empty()).then(|| n.message.trim().to_string())
+}
+
+/// The current busy notice, if there is a fresh one.
+pub fn busy_warning() -> Option<String> {
+    let path = crate::paths::data_dir()?.join("loki").join("engine_warning.json");
+    let raw = std::fs::read_to_string(path).ok()?;
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).ok()?.as_secs();
+    busy_from_json(&raw, now)
 }
 
 /// "ollama/llama3.1:8b", "gemini/gemini-2.5-pro", …
@@ -115,5 +149,15 @@ mod tests {
         let g = LlmBackend::Gemini { api_key: None, model: "g".into() };
         assert_eq!(backend_label(&g), "gemini/g");
         assert!(backend_is_cloud(&g));
+    }
+
+    #[test]
+    fn busy_notice_needs_to_be_active_fresh_and_worded() {
+        let on = r#"{"active": true, "message": " the GPU box is training ", "updated": 1000}"#;
+        assert_eq!(busy_from_json(on, 1100).as_deref(), Some("the GPU box is training"));
+        assert_eq!(busy_from_json(on, 1000 + BUSY_NOTICE_MAX_AGE_SECS + 1), None, "stale notices are ignored");
+        assert_eq!(busy_from_json(r#"{"active": false, "message": "x", "updated": 1000}"#, 1001), None);
+        assert_eq!(busy_from_json(r#"{"active": true, "message": "  ", "updated": 1000}"#, 1001), None);
+        assert_eq!(busy_from_json("not json", 1001), None);
     }
 }
