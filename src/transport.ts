@@ -887,7 +887,7 @@ export type NeedsYou = {
   briefings?: Briefing[];
   hidden_by_capacity: number;
   snoozed: number;
-  blurbs_pending?: boolean;
+  refreshing?: boolean; blurbs_pending?: boolean;
   focus: { current: { start: string; end: string; type: string; what: string } | null; next: { start: string; end: string; type: string; what: string } | null };
 };
 

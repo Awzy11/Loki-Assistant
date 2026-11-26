@@ -65,6 +65,7 @@ async fn main() -> anyhow::Result<()> {
     core.spawn_title_backfill();
     core.spawn_mcp_connect();
     loki_lib::homelab::finance_sync_spawn_loop();
+    core.keep_home_warm();
 
     let app = server::router(core, static_dir);
     let addr = format!("{bind}:{port}");

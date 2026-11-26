@@ -130,6 +130,8 @@ pub struct Core {
     obsidian: Arc<ObsidianClient>,
     needs_blurbs: Arc<std::sync::Mutex<std::collections::HashMap<String, String>>>,
     needs_blurbing: Arc<std::sync::atomic::AtomicBool>,
+    /// The saved copy of the home screen's data.
+    home: crate::home_cache::HomeCache,
     titling: Arc<std::sync::Mutex<std::collections::HashSet<String>>>,
     mail_triage: Arc<std::sync::Mutex<std::collections::HashMap<String, String>>>,
     mail_triaging: Arc<std::sync::atomic::AtomicBool>,
@@ -365,6 +367,7 @@ impl Core {
             obsidian,
             needs_blurbs: Arc::new(std::sync::Mutex::new(std::collections::HashMap::new())),
             needs_blurbing: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            home: Default::default(),
             titling: Arc::new(std::sync::Mutex::new(std::collections::HashSet::new())),
             mail_triage: Arc::new(std::sync::Mutex::new(std::collections::HashMap::new())),
             mail_triaging: Arc::new(std::sync::atomic::AtomicBool::new(false)),
@@ -1599,16 +1602,65 @@ impl Core {
         })
     }
 
-    /// The "Needs you" list (see `needs_you.rs`).
-    pub async fn needs_you(&self) -> serde_json::Value {
-        let mut v = crate::needs_you::build(&self.obsidian).await;
+    /// The "Needs you" list (see `needs_you.rs`), from the saved copy when there is a usable one (see `home_cache`).
+    pub async fn needs_you(self: &Arc<Self>) -> serde_json::Value {
+        let today = crate::needs_you::clock().date;
+        let mut v = match self.home.get(&today) {
+            crate::home_cache::Cached::Fresh(v) => v,
+            crate::home_cache::Cached::Stale(mut v) => {
+                let core = self.clone();
+                tokio::spawn(async move { core.refresh_home(true).await });
+                v["refreshing"] = serde_json::json!(true);
+                v
+            }
+            crate::home_cache::Cached::Missing => {
+                let _one = self.home.building.lock().await;
+                match self.home.get(&today) {
+                    // someone else gathered it while this request waited
+                    crate::home_cache::Cached::Fresh(v) | crate::home_cache::Cached::Stale(v) => v,
+                    crate::home_cache::Cached::Missing => self.gather_home(true).await,
+                }
+            }
+        };
+        // The one-line "why now" notes are added on the way out, so the model writes them only when someone is looking.
         self.attach_blurbs(&mut v);
-        // Cards that need this server's own state or tools; hidden on a Depleted day like the other briefings.
+        v
+    }
+
+    /// Regathers the saved home data unless that is already happening.
+    async fn refresh_home(&self, asked_for: bool) {
+        if let Ok(_one) = self.home.building.try_lock() {
+            self.gather_home(asked_for).await;
+        }
+    }
+
+    /// Keeps the saved home data warm, so opening Loki does not wait for it. These rounds start no model work.
+    pub fn keep_home_warm(self: &Arc<Self>) {
+        let core = self.clone();
+        tokio::spawn(async move {
+            // give the MCP servers a moment to connect, so their cards are in the first copy
+            tokio::time::sleep(std::time::Duration::from_secs(20)).await;
+            loop {
+                core.refresh_home(false).await;
+                tokio::time::sleep(crate::home_cache::WARM_EVERY).await;
+            }
+        });
+    }
+
+    async fn gather_home(&self, asked_for: bool) -> serde_json::Value {
+        let mark = crate::home_cache::HomeCache::mark();
+        // Cards that need this server's own state or tools.
+        let weather = async { crate::needs_you::fetch_weather().await.and_then(|w| crate::needs_you::weather_briefing(&w, &crate::profile::get().location.name)) };
+        let (mut v, workflows, zotero, weather, status, mail) = tokio::join!(
+            crate::needs_you::build(&self.obsidian),
+            self.n8n_briefing(),
+            self.zotero_briefing(),
+            weather,
+            self.loki_status_briefing(),
+            self.mail_briefing(asked_for)
+        );
+        // hidden on a Depleted day like the other briefings
         if v["state"]["mode"] != "low" {
-            let (workflows, zotero, weather) = tokio::join!(self.n8n_briefing(), self.zotero_briefing(), crate::needs_you::fetch_weather());
-            let weather = weather.and_then(|w| crate::needs_you::weather_briefing(&w, &crate::profile::get().location.name));
-            let status = self.loki_status_briefing().await;
-            let mail = self.mail_briefing().await;
             if let Some(list) = v["briefings"].as_array_mut() {
                 if let Some(m) = mail.and_then(|b| serde_json::to_value(b).ok()) {
                     let at = list.iter().position(|b| b["kind"] == "leads").map(|i| i + 1).unwrap_or(list.len());
@@ -1636,6 +1688,7 @@ impl Core {
                 list.insert(0, start);
             }
         }
+        self.home.store(v.clone(), mark);
         v
     }
 
@@ -1647,13 +1700,14 @@ impl Core {
             async move { tokio::time::timeout(std::time::Duration::from_secs(8), self.mcp.call(&name, &args)).await.ok()?.ok().map(|t| ny::unwrap_result(&t)) }
         };
         let workflows = ny::parse_n8n_workflows(&call("mcp__n8n__list_workflows", serde_json::json!({})).await?);
-        let execs = ny::parse_n8n_executions(&call("mcp__n8n__list_executions", serde_json::json!({ "limit": 100 })).await.unwrap_or_default());
-        let mut schedules = std::collections::HashMap::new();
-        for w in workflows.iter().filter(|w| w.active) {
-            if let Some(sc) = call("mcp__n8n__get_workflow", serde_json::json!({ "workflow_id": w.id })).await.and_then(|t| ny::parse_schedule(&t)) {
-                schedules.insert(w.id.clone(), sc);
-            }
-        }
+        let call = &call;
+        let details = futures_util::future::join_all(workflows.iter().filter(|w| w.active).map(|w| async move {
+            let sc = call("mcp__n8n__get_workflow", serde_json::json!({ "workflow_id": w.id })).await.and_then(|t| ny::parse_schedule(&t))?;
+            Some((w.id.clone(), sc))
+        }));
+        let (execs, details) = tokio::join!(call("mcp__n8n__list_executions", serde_json::json!({ "limit": 100 })), details);
+        let execs = ny::parse_n8n_executions(&execs.unwrap_or_default());
+        let schedules: std::collections::HashMap<_, _> = details.into_iter().flatten().collect();
         ny::n8n_briefing(&workflows, &execs, &schedules, ny::now_unix())
     }
 
@@ -2065,14 +2119,15 @@ impl Core {
 
     /// The Mail card: unread counts and the newest unread primary messages from every authorized account, each
     /// tagged by the LOCAL model (reply / fyi / noise) in the background. Email text never leaves this machine.
-    async fn mail_briefing(&self) -> Option<crate::needs_you::Briefing> {
+    /// `sort`: start sorting unseen mail with the local model (only when someone is looking).
+    async fn mail_briefing(&self, sort: bool) -> Option<crate::needs_you::Briefing> {
         let data = crate::mail::dashboard_data().await?;
         // sort anything not yet sorted, in the background, with a local model only (batches of 18, JSON out)
         let todo: Vec<crate::mail::MsgMeta> = {
             let cache = self.mail_triage.lock().unwrap();
             data.iter().flat_map(|(_, _, ms)| ms.iter()).filter(|m| !cache.contains_key(&format!("{}:{}", m.account, m.id))).cloned().collect()
         };
-        if !todo.is_empty() && !self.mail_triaging.swap(true, std::sync::atomic::Ordering::SeqCst) {
+        if sort && !todo.is_empty() && !self.mail_triaging.swap(true, std::sync::atomic::Ordering::SeqCst) {
             match std::iter::once(&self.llm).chain(self.fallbacks.iter()).find(|p| !p.is_cloud()).cloned() {
                 Some(provider) => {
                     let cache = self.mail_triage.clone();

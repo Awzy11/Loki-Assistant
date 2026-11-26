@@ -836,22 +836,23 @@ pub fn rhythm_briefing(days: &[DayProps]) -> Option<Briefing> {
 
 /// Reads the last `n` days' notes (today's folder, then the weekly archive) and returns their properties.
 async fn recent_days(obs: &ObsidianClient, today: &str, n: i64) -> Vec<DayProps> {
-    let mut out = Vec::new();
-    for back in (0..n).rev() {
-        let date = add_days(today, -back);
-        let mut note = obs.read_file(&crate::profile::get().daily_path(&date)).await.ok();
-        if note.is_none() {
-            if let Some(week) = crate::conversation_log::date_format_for(&date, "%G-W%V") {
-                note = obs.read_file(&crate::profile::get().archived_daily_path(&week, &date)).await.ok();
+    use futures_util::StreamExt;
+    futures_util::stream::iter((0..n).rev().map(|back| add_days(today, -back)))
+        .map(|date| async move {
+            let mut note = obs.read_file(&crate::profile::get().daily_path(&date)).await.ok();
+            if note.is_none() {
+                if let Some(week) = crate::conversation_log::date_format_for(&date, "%G-W%V") {
+                    note = obs.read_file(&crate::profile::get().archived_daily_path(&week, &date)).await.ok();
+                }
             }
-        }
-        if let Some(text) = note {
-            out.push(day_props(&date, &text));
-        } else {
-            out.push(DayProps { date, values: Default::default() });
-        }
-    }
-    out
+            match note {
+                Some(text) => day_props(&date, &text),
+                None => DayProps { date, values: Default::default() },
+            }
+        })
+        .buffered(6)
+        .collect()
+        .await
 }
 
 // ---------- mail review page ----------
@@ -1498,54 +1499,70 @@ pub async fn backlog_data(obs: &ObsidianClient, week: &str) -> Value {
     v
 }
 
-/// All briefing cards that have data today, in display order.
+/// All briefing cards that have data today, in display order. Each is gathered side by side.
 pub async fn build_briefings(obs: &ObsidianClient, now: &Clock, day: &str, week: &str, day_path: &str, week_path: &str) -> Vec<Briefing> {
-    let mut out = Vec::new();
-    let mut shape_card = shape_briefing(day, now.minutes, day_path);
-    if let Some(b) = shape_card.as_mut() {
-        b.data = Some(shape_data(day, now.minutes));
-    }
-    out.extend(shape_card);
-    let mut week_card = week_briefing(week, &now.date, &now.iso_week, week_path);
-    if let Some(b) = week_card.as_mut() {
-        b.data = Some(week_data(week, &now.date, &now.iso_week));
-        link_rows_by_search(obs, &mut b.rows, &["Active", "Priority"]).await;
-    }
-    out.extend(week_card);
-    let events_file = crate::profile::get().events_path();
-    let events_text = obs.read_file(&events_file).await.unwrap_or_default();
-    let mut count_card = countdowns_briefing(&events_text, &now.date, &events_file);
-    if let Some(b) = count_card.as_mut() {
-        b.data = Some(countdowns_data(&events_text, &now.date));
-        link_rows_by_search(obs, &mut b.rows, &["in ", "tomorrow"]).await;
-    }
-    out.extend(count_card);
-    let mut counts = Vec::new();
-    for (area, dir) in crate::profile::get().backlog_dirs() {
-        if let Ok(files) = obs.list_files(Some(&dir)).await {
-            counts.push((area, files.iter().filter(|f| f.ends_with(".md")).count()));
+    let shape = async {
+        let mut card = shape_briefing(day, now.minutes, day_path);
+        if let Some(b) = card.as_mut() {
+            b.data = Some(shape_data(day, now.minutes));
         }
-    }
-    let mut backlog_card = backlog_briefing(&counts, week, week_path);
-    if let Some(b) = backlog_card.as_mut() {
-        b.data = Some(backlog_data(obs, week).await);
-        link_rows_by_search(obs, &mut b.rows, &["Queue"]).await;
-    }
-    out.extend(backlog_card);
-    out.extend(rhythm_briefing(&recent_days(obs, &now.date, 14).await));
-    if let Some(path) = latest_dated(obs, &crate::profile::get().news_dir(), "").await {
-        if let Ok(text) = obs.read_file(&path).await {
-            let date = path.rsplit('/').next().unwrap_or("").trim_end_matches(".md").to_string();
-            out.extend(news_briefing(&text, &date, &path));
-            out.extend(signals_briefing(&text, &path));
+        card
+    };
+    let sprint = async {
+        let mut card = week_briefing(week, &now.date, &now.iso_week, week_path);
+        if let Some(b) = card.as_mut() {
+            b.data = Some(week_data(week, &now.date, &now.iso_week));
+            link_rows_by_search(obs, &mut b.rows, &["Active", "Priority"]).await;
         }
-    }
-    if let Some(path) = latest_dated(obs, &crate::profile::get().leads_dir(), " Leads").await {
-        if let Ok(text) = obs.read_file(&path).await {
-            out.extend(leads_briefing(&text, &path, leads_stats().await.as_ref()));
+        card
+    };
+    let countdowns = async {
+        let events_file = crate::profile::get().events_path();
+        let events_text = obs.read_file(&events_file).await.unwrap_or_default();
+        let mut card = countdowns_briefing(&events_text, &now.date, &events_file);
+        if let Some(b) = card.as_mut() {
+            b.data = Some(countdowns_data(&events_text, &now.date));
+            link_rows_by_search(obs, &mut b.rows, &["in ", "tomorrow"]).await;
         }
+        card
+    };
+    let backlog = async {
+        let counts: Vec<_> = futures_util::future::join_all(crate::profile::get().backlog_dirs().into_iter().map(|(area, dir)| async move {
+            let files = obs.list_files(Some(&dir)).await.ok()?;
+            Some((area, files.iter().filter(|f| f.ends_with(".md")).count()))
+        }))
+        .await
+        .into_iter()
+        .flatten()
+        .collect();
+        let mut card = backlog_briefing(&counts, week, week_path);
+        if let Some(b) = card.as_mut() {
+            b.data = Some(backlog_data(obs, week).await);
+            link_rows_by_search(obs, &mut b.rows, &["Queue"]).await;
+        }
+        card
+    };
+    let rhythm = async { rhythm_briefing(&recent_days(obs, &now.date, 14).await) };
+    let news = async {
+        let path = latest_dated(obs, &crate::profile::get().news_dir(), "").await?;
+        let text = obs.read_file(&path).await.ok()?;
+        let date = path.rsplit('/').next().unwrap_or("").trim_end_matches(".md").to_string();
+        Some((news_briefing(&text, &date, &path), signals_briefing(&text, &path)))
+    };
+    let leads = async {
+        let path = latest_dated(obs, &crate::profile::get().leads_dir(), " Leads").await?;
+        let text = obs.read_file(&path).await.ok()?;
+        leads_briefing(&text, &path, leads_stats().await.as_ref())
+    };
+    let (shape, sprint, countdowns, backlog, rhythm, news, leads, home) = tokio::join!(shape, sprint, countdowns, backlog, rhythm, news, leads, crate::homelab::briefings());
+    let mut out: Vec<Briefing> = [shape, sprint, countdowns, backlog].into_iter().flatten().collect();
+    out.extend(rhythm);
+    if let Some((digest, signals)) = news {
+        out.extend(digest);
+        out.extend(signals);
     }
-    out.extend(crate::homelab::briefings().await);
+    out.extend(leads);
+    out.extend(home);
     out
 }
 
@@ -1637,6 +1654,7 @@ pub fn record(id: &str, title: &str, action: &str, days: Option<i64>, reason: &s
     if !reason.trim().is_empty() {
         line.push_str(&format!(" — reason: {}", reason.trim()));
     }
+    crate::home_cache::changed();
     Ok(line)
 }
 
@@ -1667,9 +1685,8 @@ pub async fn build(obs: &ObsidianClient) -> Value {
     let week_path = crate::profile::get().week_path(&now.iso_week);
     let events_path = crate::profile::get().events_path();
     let events_path = events_path.as_str();
-    let day = obs.read_file(&day_path).await.unwrap_or_default();
-    let week = obs.read_file(&week_path).await.unwrap_or_default();
-    let events = obs.read_file(events_path).await.unwrap_or_default();
+    let (day, week, events) = tokio::join!(obs.read_file(&day_path), obs.read_file(&week_path), obs.read_file(events_path));
+    let (day, week, events) = (day.unwrap_or_default(), week.unwrap_or_default(), events.unwrap_or_default());
 
     let fm = frontmatter(&day);
     let starting = energy_value(&fm);

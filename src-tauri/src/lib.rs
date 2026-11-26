@@ -21,6 +21,7 @@ pub mod engines;
 pub mod audit;
 pub mod event_log;
 pub mod events;
+pub mod home_cache;
 pub mod homelab;
 pub mod setup;
 pub mod extract;

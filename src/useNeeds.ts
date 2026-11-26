@@ -13,7 +13,8 @@ export function useNeeds(enabled: boolean) {
         setData(d);
         setError(null);
         // the local model writes the "why now" lines in the background: look again shortly
-        if (d.blurbs_pending && polls.current > 0) {
+        // `refreshing`: this was the saved copy and a newer one is being gathered
+        if ((d.blurbs_pending || d.refreshing) && polls.current > 0) {
           polls.current -= 1;
           window.setTimeout(refresh, 7000);
         }

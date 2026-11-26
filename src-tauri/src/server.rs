@@ -14,6 +14,7 @@ use serde::Deserialize;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
+use tower_http::compression::CompressionLayer;
 use tower_http::cors::{Any, CorsLayer};
 use tower_http::services::{ServeDir, ServeFile};
 use tower_http::trace::{DefaultMakeSpan, DefaultOnResponse, TraceLayer};
@@ -401,7 +402,8 @@ pub fn router(core: Arc<Core>, static_dir: Option<PathBuf>) -> Router {
                 .on_response(DefaultOnResponse::new().level(Level::INFO)),
         );
 
-    with_app_shell(combined, static_dir)
+    // gzip for pages, app files and large replies. Its defaults leave event streams (chat) and images alone.
+    with_app_shell(combined, static_dir).layer(CompressionLayer::new())
 }
 
 /// Adds the built web app (and its caching rules) behind `routes`. Unknown `/api/` paths stay a real 404; every other path gets the app shell.

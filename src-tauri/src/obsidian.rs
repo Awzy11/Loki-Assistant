@@ -75,6 +75,7 @@ impl ObsidianClient {
         if !resp.status().is_success() {
             anyhow::bail!("append_content({path}) failed: {}", resp.status());
         }
+        vault_changed(path);
         Ok(())
     }
 
@@ -85,6 +86,7 @@ impl ObsidianClient {
         if !resp.status().is_success() {
             anyhow::bail!("put_content({path}) failed: {}", resp.status());
         }
+        vault_changed(path);
         Ok(())
     }
 
@@ -97,6 +99,7 @@ impl ObsidianClient {
         if !resp.status().is_success() {
             anyhow::bail!("delete_file({path}) failed: {}", resp.status());
         }
+        vault_changed(path);
         Ok(())
     }
 
@@ -114,6 +117,12 @@ impl ObsidianClient {
         }
         let results: Vec<SearchResult> = resp.json().await?;
         Ok(results.into_iter().map(|r| (r.filename, r.score)).collect())
+    }
+}
+
+fn vault_changed(path: &str) {
+    if !path.contains(&crate::profile::get().vault.conversations) {
+        crate::home_cache::changed();
     }
 }
 
