@@ -107,3 +107,11 @@ api_key = "REPLACE_ME"
 #   history_budget_chars = 120000
 #
 # What it saved is in the usage ledger: GET /api/v1/usage?days=14 (tokens per day for Claude calls, plus characters kept from the cloud).
+
+# Guards against instructions planted in web pages, email, news and other outside content. These defaults apply without this section.
+# [safety]
+# after_outside_content = true   # once a conversation holds outside content, writes, commands and address lookups ask again
+# cloud_commands_ask = true       # a cloud model asks before every command, read-only ones included
+# fetch_allow_hosts = []         # exact host names that may be fetched without asking, including ones on your own network
+# trusted_servers = ["obsidian", "loki-mcp", "sequentialthinking", "openweather", "spotify"]   # results are not "outside content"
+# outside_folders = ["10 - Daily/News/", "30 - Backlog/Tech/Scout Leads/", "70 - Sources/", "71 - Transcripts/"]

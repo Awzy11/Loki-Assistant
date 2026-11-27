@@ -1002,7 +1002,7 @@ fn is_internal_ip(ip: std::net::IpAddr) -> bool {
 
 /// Only plain public web pages: http(s), no credentials in the address, no internal host names, and no address that resolves inside this
 /// network. (A page that redirects somewhere internal is stopped by the redirect policy of the client that fetches it.)
-async fn check_public_url(raw: &str) -> Result<reqwest::Url, String> {
+pub(crate) async fn check_public_url(raw: &str) -> Result<reqwest::Url, String> {
     let url = reqwest::Url::parse(raw.trim()).map_err(|_| "that is not a valid web address".to_string())?;
     if !matches!(url.scheme(), "http" | "https") || !url.username().is_empty() || url.password().is_some() {
         return Err("only plain http or https addresses are allowed".into());

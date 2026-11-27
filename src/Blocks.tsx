@@ -121,10 +121,19 @@ export function PermissionCard({
   );
 }
 
+/** Loading a remote image tells its server whatever is in the address, so a reply could carry data out just by being shown.
+ * Only images from Loki itself or embedded in the text are displayed; others are named, with the full address visible. */
+function SafeImage({ src, alt }: { src?: string | Blob; alt?: string }) {
+  const url = typeof src === "string" ? src : "";
+  const local = /^data:image\//i.test(url) || (url.startsWith("/") && !url.startsWith("//") && !url.startsWith("/\\"));
+  if (local) return <img src={url} alt={alt ?? ""} />;
+  return <span className="loki-blocked-image">[image not loaded{alt ? `: ${alt}` : ""}] {url}</span>;
+}
+
 export function Markdown({ text }: { text: string }) {
   return (
     <div className="loki-turn-content">
-      <ReactMarkdown remarkPlugins={[remarkGfm]}>{text}</ReactMarkdown>
+      <ReactMarkdown remarkPlugins={[remarkGfm]} components={{ img: SafeImage }}>{text}</ReactMarkdown>
     </div>
   );
 }

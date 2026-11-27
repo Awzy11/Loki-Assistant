@@ -297,6 +297,7 @@ const ROUTINE_EXIT_COMMAND: &str = "/exit";
 impl Core {
     pub fn new(config: Config) -> Self {
         crate::hierarchy::set(config.hierarchy.clone());
+        crate::safety::set(config.safety.clone());
         if let Some(n) = config.claude.history_budget_chars {
             crate::providers::claude_cli::set_history_budget_chars(n);
         }

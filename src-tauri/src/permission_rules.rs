@@ -36,6 +36,8 @@ pub fn rule_key(tool: &str, input: &Value) -> String {
             str_field(input, &["file_path", "notebook_path", "path"]).map(str::to_string)
         }
         "Glob" | "Grep" => Some(str_field(input, &["path"]).unwrap_or("").to_string()),
+        // A rule for a page fetch covers that exact address: a rule for a whole host could carry data out in the address.
+        "fetch" | "web_fetch" => str_field(input, &["url"]).map(str::to_string),
         "WebFetch" => str_field(input, &["url"]).and_then(|u| {
             u.split("://").nth(1).and_then(|rest| rest.split(['/', '?', '#']).next()).map(str::to_string)
         }),

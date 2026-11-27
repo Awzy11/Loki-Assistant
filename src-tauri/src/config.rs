@@ -191,6 +191,40 @@ impl Default for HierarchyConfig {
     }
 }
 
+/// Guards against instructions planted in outside content (`[safety]` in config.toml). See `safety`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SafetyConfig {
+    /// Once a conversation holds outside content, writes, commands and address lookups ask again.
+    #[serde(default = "default_true")]
+    pub after_outside_content: bool,
+    /// While a cloud model is answering, every remote or desktop command asks, read-only ones included: their output goes to that model.
+    #[serde(default = "default_true")]
+    pub cloud_commands_ask: bool,
+    /// Hosts that may be fetched without asking, including ones on this network (exact host names).
+    #[serde(default)]
+    pub fetch_allow_hosts: Vec<String>,
+    /// MCP servers whose results are the user's own or plain structured data, so they do not count as outside content.
+    #[serde(default = "default_trusted_servers")]
+    pub trusted_servers: Vec<String>,
+    /// Vault folders that hold material captured from outside; reading them counts as outside content.
+    #[serde(default = "default_outside_folders")]
+    pub outside_folders: Vec<String>,
+}
+
+fn default_trusted_servers() -> Vec<String> {
+    ["obsidian", "loki-mcp", "sequentialthinking", "openweather", "spotify"].iter().map(|s| s.to_string()).collect()
+}
+
+fn default_outside_folders() -> Vec<String> {
+    ["10 - Daily/News/", "30 - Backlog/Tech/Scout Leads/", "70 - Sources/", "71 - Transcripts/"].iter().map(|s| s.to_string()).collect()
+}
+
+impl Default for SafetyConfig {
+    fn default() -> Self {
+        Self { after_outside_content: true, cloud_commands_ask: true, fetch_allow_hosts: Vec::new(), trusted_servers: default_trusted_servers(), outside_folders: default_outside_folders() }
+    }
+}
+
 /// How much of the standing instructions rides in every system prompt (`[context]` in
 /// config.toml). See `local_context`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -410,6 +444,8 @@ pub struct Config {
     pub agy: AgyConfig,
     #[serde(default)]
     pub hierarchy: HierarchyConfig,
+    #[serde(default)]
+    pub safety: SafetyConfig,
     #[serde(default)]
     pub agent: AgentConfig,
     #[serde(default)]

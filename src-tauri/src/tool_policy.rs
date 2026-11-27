@@ -89,12 +89,11 @@ pub const TIER01_ALLOWED_TOOLS: &[&str] = &[
     "mcp__n8n__get_execution",
     "mcp__n8n__activate_workflow",
     "mcp__n8n__deactivate_workflow",
-    // Gumroad — Tier 0 reads + Tier 1 (update_product; CLAUDE.md scopes this to draft-state
-    // edits only, which this allowlist can't itself enforce — never create_product, Tier 2).
+    // Gumroad — Tier 0 reads only. update_product is Tier 1 in CLAUDE.md for drafts alone, which this allowlist can't enforce, so
+    // it asks; create_product is Tier 2.
     "mcp__gumroad__list_products",
     "mcp__gumroad__get_product",
     "mcp__gumroad__list_sales",
-    "mcp__gumroad__update_product",
     // GitHub — Tier 0 reads only. Every write tool (create/update/delete/merge/push/comment/
     // review/assign) is Tier 2 and deliberately excluded.
     "mcp__github__get_file_contents",

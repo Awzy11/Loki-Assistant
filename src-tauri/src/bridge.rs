@@ -189,6 +189,11 @@ impl Bridge {
             self.bus.publish(session_id, ChatEvent::PermissionAuto { tool: tool.to_string(), input: input.clone() });
             return true;
         }
+        self.request_permission_fresh(session_id, tool, input).await
+    }
+
+    /// Asks the user now: saved "always allow" rules and trusted folders do not answer (see `safety`). Any failure is a denial.
+    pub async fn request_permission_fresh(&self, session_id: &str, tool: &str, input: &Value) -> bool {
         let tool_owned = tool.to_string();
         let input_owned = input.clone();
         let push = serde_json::json!({

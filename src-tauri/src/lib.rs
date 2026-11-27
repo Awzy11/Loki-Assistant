@@ -49,6 +49,7 @@ pub mod permissions;
 pub mod providers;
 pub mod push;
 pub mod router;
+pub mod safety;
 pub mod secrets;
 pub mod server;
 pub mod skills;

@@ -235,7 +235,8 @@ impl ClaudeClient {
         }
         args.push(claude_session_id.to_string());
         args.push("--permission-mode".to_string());
-        args.push("acceptEdits".to_string());
+        // "default", never "acceptEdits": that mode lets Claude change files in its working folder without asking Loki.
+        args.push("default".to_string());
         let mut allowed: Vec<String> = TIER01_ALLOWED_TOOLS.iter().map(|t| t.to_string()).collect();
         allowed.extend(self.config.extra_allowed_tools.iter().cloned());
         // Loki owns this process's permissions: load NO settings files. Any of user, project

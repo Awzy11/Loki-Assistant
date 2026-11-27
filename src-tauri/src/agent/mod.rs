@@ -80,7 +80,7 @@ pub(crate) fn clean_reply_flagged(raw: &str) -> (String, bool) {
 const SYSTEM_PROMPT_BASE_HEAD: &str = "You are Loki, the user's personal agent.";
 
 fn system_prompt(local_context: &str) -> String {
-    format!("{SYSTEM_PROMPT_BASE}{}{KNOWLEDGE_STORE_NOTE}{local_context}{}", person_block(), crate::lessons::prompt_block())
+    format!("{SYSTEM_PROMPT_BASE}{}{}{KNOWLEDGE_STORE_NOTE}{local_context}{}", crate::safety::UNTRUSTED_NOTE, person_block(), crate::lessons::prompt_block())
 }
 
 
@@ -232,7 +232,9 @@ pub async fn run_turn(
         // A long-lived conversation picks up newly approved lessons on its next turn.
         const MARK: &str = "\n\nLessons learned from past reviews";
         let base = history[0].content.split(MARK).next().unwrap_or("").to_string();
-        history[0].content = format!("{base}{}", crate::lessons::prompt_block());
+        // Conversations started before the untrusted-content line get it too.
+        let note = if base.contains(crate::safety::UNTRUSTED_NOTE) { "" } else { crate::safety::UNTRUSTED_NOTE };
+        history[0].content = format!("{base}{note}{}", crate::lessons::prompt_block());
     }
 
     // A routine's first message on a cloud model gets a briefing packet from the local model (see `tools::prep_packet`). It goes into the
@@ -279,6 +281,10 @@ pub async fn run_turn(
     let mut piped: Vec<(String, String)> = Vec::new();
     // Tools that changed something this turn (see `FailedAfterWrites`).
     let mut changed: Vec<String> = Vec::new();
+
+    // Whether anything in this conversation came from outside (see `safety`): from then on writes and commands ask again.
+    let safety = crate::safety::settings();
+    let mut tainted = crate::safety::history_tainted(&safety, registry, &history);
 
     for round in 0..max_rounds {
         let is_last_round = round == max_rounds - 1;
@@ -448,12 +454,23 @@ pub async fn run_turn(
                 continue;
             }
 
-            // Tier 2 gate: ask the user before anything that needs confirmation runs. Enforced
-            // here, in code — a denied (or unanswerable) request means the tool never executes.
-            if registry.tier_of(&name) == Tier::ConfirmRequired
-                && !ctx.bridge.request_permission(ctx.session_id, &name, &effective_args).await
-            {
-                let msg = format!("error: '{name}' was not approved by the user, so it was not run.");
+            // Gate: ask the user before anything that needs confirmation runs, and apply the outside-content checks in `safety`.
+            // Enforced here, in code: a refused, denied or unanswerable request means the tool never executes.
+            let tier = registry.tier_of(&name);
+            let decision = crate::safety::check(&safety, &name, tier, &effective_args, &history, tainted, llm.is_cloud()).await;
+            let blocked = match decision {
+                crate::safety::Decision::Refuse(why) => Some(format!("error: '{name}' was refused: {why}.")),
+                other => {
+                    let approved = match other {
+                        crate::safety::Decision::AskAgain => ctx.bridge.request_permission_fresh(ctx.session_id, &name, &effective_args).await,
+                        crate::safety::Decision::Ask => ctx.bridge.request_permission(ctx.session_id, &name, &effective_args).await,
+                        _ if tier == Tier::ConfirmRequired => ctx.bridge.request_permission(ctx.session_id, &name, &effective_args).await,
+                        _ => true,
+                    };
+                    (!approved).then(|| format!("error: '{name}' was not approved by the user, so it was not run."))
+                }
+            };
+            if let Some(msg) = blocked {
                 emit(sink, ChatEvent::ToolResult { id: call_id, content: msg.clone(), is_error: true });
                 let result_msg = Message::tool_result(model_tool_name.clone(), msg);
                 history.push(result_msg.clone());
@@ -479,6 +496,7 @@ pub async fn run_turn(
                 eprintln!("[loki-debug] tool result: {}", &result[..result.floor_char_boundary(result.len().min(300))]);
             }
             if !result.starts_with("error:") {
+                tainted |= crate::safety::from_outside(&safety, &name, &effective_args);
                 piped.push((name.clone(), result.clone()));
             }
             // A paid cloud model gets a short version of long web pages, weather and search output from the free local model. The full
