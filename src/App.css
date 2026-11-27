@@ -1481,3 +1481,6 @@ option { background-color: #0d1f2b; color: #f3e6d4; }
 .loki-home-all { background: none; border: 1px solid var(--line); border-radius: 999px; color: var(--text-dim); font: inherit; font-size: 0.8rem; padding: 0.3rem 0.8rem; cursor: pointer; }
 .loki-home-all:hover { color: var(--text); border-color: var(--line-2); }
 .loki-topnav-row { flex-wrap: wrap; }
+.td-loose { list-style: none; margin: 0 0 0.8rem; padding: 0; display: flex; flex-direction: column; gap: 0.4rem; }
+.td-loose li { display: flex; flex-direction: column; padding: 0.4rem 0.7rem; border-left: 3px solid var(--c); border-radius: 8px; background: var(--surface); font-size: 0.85rem; }
+.td-loose em { font-style: normal; font-weight: 400; color: var(--text-dim); margin-left: 0.4rem; }

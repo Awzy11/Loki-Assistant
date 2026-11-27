@@ -39,7 +39,7 @@ const Progress = ({ done, total, color }: { done: number; total: number; color?:
 );
 
 // ---------- Today ----------
-type TWin = { start: number; end: number; type: string; what: string; link?: string | null; current: boolean };
+type TWin = { start: number | null; end: number | null; when: string; type: string; what: string; link?: string | null; current: boolean };
 type TItem = { text: string; done: boolean; mit?: number | null; link?: string | null };
 type TRoutine = { cmd: string; text: string; done: boolean };
 type TData = {
@@ -75,20 +75,23 @@ function RoutineList({ path, routines, want, section }: { path: string; routines
 function Today({ b, onAsk }: { b: Briefing; onAsk: (p: string) => void }) {
   const d = b.data as TData;
   const HOUR = 46;
-  const lo = Math.floor(Math.min(7 * 60, ...d.windows.map((w) => w.start)) / 60) * 60;
-  const hi = Math.ceil(Math.max(21 * 60, ...d.windows.map((w) => w.end)) / 60) * 60;
+  // Rows with clock times go on the timeline; the rest are listed as written.
+  const timed = d.windows.filter((w): w is TWin & { start: number; end: number } => w.start != null && w.end != null);
+  const loose = d.windows.filter((w) => w.start == null || w.end == null);
+  const lo = Math.floor(Math.min(7 * 60, ...timed.map((w) => w.start)) / 60) * 60;
+  const hi = Math.ceil(Math.max(21 * 60, ...timed.map((w) => w.end)) / 60) * 60;
   const y = (m: number) => ((m - lo) / 60) * HOUR;
   const hours = [...Array((hi - lo) / 60 + 1)].map((_, i) => lo + i * 60);
-  const cur = d.windows.find((w) => w.current);
-  const next = d.windows.find((w) => w.start > d.now_min);
+  const cur = timed.find((w) => w.current);
+  const next = timed.find((w) => w.start > d.now_min);
   const mitsDone = d.mits.filter((m) => m.state === "done").length;
   const pct = d.total ? d.done / d.total : 0;
   const C = 2 * Math.PI * 34;
   return (
     <Shell b={b} onAsk={onAsk}>
       <Kpis items={[
-        { n: cur ? cur.what.slice(0, 22) : next ? `${fmt(next.start)}` : "Done", label: cur ? "Now" : next ? `Next: ${next.what.slice(0, 26)}` : "Blocks finished" },
-        { n: `${d.windows.filter((w) => w.end <= d.now_min).length}/${d.windows.length}`, label: "Blocks done" },
+        { n: cur ? cur.what.slice(0, 22) : next ? `${fmt(next.start)}` : loose.length ? "Open" : "Done", label: cur ? "Now" : next ? `Next: ${next.what.slice(0, 26)}` : loose.length ? "No set times" : "Blocks finished" },
+        timed.length ? { n: `${timed.filter((w) => w.end <= d.now_min).length}/${timed.length}`, label: "Blocks done" } : { n: `${d.windows.length}`, label: "Planned" },
         { n: `${mitsDone}/${d.mits.length}`, label: "MITs done" },
         { n: `${d.done}/${d.total}`, label: "Tasks done" },
         { n: d.state || "—", label: "Starting state" },
@@ -96,16 +99,23 @@ function Today({ b, onAsk }: { b: Briefing; onAsk: (p: string) => void }) {
       <div className="td-grid">
         <section className="mx-card td-sched">
           <h3>Today's schedule</h3>
-          <div className="td-day" style={{ height: y(hi) }} role="img" aria-label="Today's schedule">
+          {loose.length > 0 && (
+            <ul className="td-loose">
+              {loose.map((w, i) => (
+                <li key={i} style={{ ["--c" as string]: typeColor(w.type) }}><b>{w.when} <em>{w.type}</em></b><span><Link url={w.link}>{w.what}</Link></span></li>
+              ))}
+            </ul>
+          )}
+          {timed.length > 0 && <div className="td-day" style={{ height: y(hi) }} role="img" aria-label="Today's schedule">
             {hours.map((h) => <div key={h} className="td-hour" style={{ top: y(h) }}><span>{fmt(h)}</span></div>)}
-            {d.windows.map((w, i) => (
+            {timed.map((w, i) => (
               <div key={i} className={`td-block ${w.current ? "now" : ""} ${w.end <= d.now_min ? "past" : ""}`} style={{ top: y(w.start), height: Math.max(24, y(w.end) - y(w.start) - 2), ["--c" as string]: typeColor(w.type) }} title={`${fmt(w.start)}–${fmt(w.end)} ${w.type}: ${w.what}`}>
                 <b>{fmt(w.start)}–{fmt(w.end)} <em>{w.type}</em></b>
                 <span><Link url={w.link}>{w.what}</Link></span>
               </div>
             ))}
             {d.now_min >= lo && d.now_min <= hi && <div className="td-nowline" style={{ top: y(d.now_min) }}><i /></div>}
-          </div>
+          </div>}
         </section>
         <div className="td-side">
           <section className="mx-card td-progress">

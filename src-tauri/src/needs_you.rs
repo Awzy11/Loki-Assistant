@@ -217,19 +217,45 @@ pub fn focus_windows(text: &str) -> Vec<(u32, u32, String, String)> {
     focus_windows_raw(text).into_iter().map(|(a, b, t, who)| (a, b, t, clean_md(&who))).collect()
 }
 
-/// Same, with the assignment as written (links intact).
-pub fn focus_windows_raw(text: &str) -> Vec<(u32, u32, String, String)> {
+/// One row of the day's schedule table. `times` is set when the Time cell holds a clock range; `when` is the cell as written.
+pub struct Window {
+    pub times: Option<(u32, u32)>,
+    pub when: String,
+    pub kind: String,
+    pub who: String,
+}
+
+impl Window {
+    fn label(&self) -> String {
+        self.times.map(|(a, b)| format!("{}–{}", fmt_min(a), fmt_min(b))).unwrap_or_else(|| self.when.clone())
+    }
+}
+
+/// Every row of today's schedule table, in table order, including ones planned without clock times ("Evening", "Before dark").
+pub fn schedule_rows(text: &str) -> Vec<Window> {
     let range = Regex::new(r"(\d{4})\s*[–-]\s*(\d{4})").unwrap();
-    section(text, &h2(&dsec().focus_windows))
-        .lines()
-        .filter(|l| l.starts_with('|'))
-        .filter_map(|l| {
+    let body = section(text, &h2(&dsec().focus_windows));
+    let lines: Vec<&str> = body.lines().filter(|l| l.starts_with('|')).collect();
+    let divider = |l: &str| l.contains('-') && l.chars().all(|c| matches!(c, '|' | '-' | ':' | ' '));
+    lines
+        .iter()
+        .enumerate()
+        // the heading row (the one above the divider) and the divider are not plans
+        .filter(|(i, l)| !divider(l) && !lines.get(i + 1).is_some_and(|n| divider(n)))
+        .filter_map(|(_, l)| {
             let cells: Vec<&str> = l.split('|').map(str::trim).collect();
-            let c = range.captures(cells.get(1)?)?;
+            let (when, kind, who) = (clean_md(cells.get(1)?), clean_md(cells.get(2)?), cells.get(3)?.to_string());
             let m = |s: &str| s.parse::<u32>().ok().map(|v| v / 100 * 60 + v % 100);
-            Some((m(&c[1])?, m(&c[2])?, clean_md(cells.get(2)?), cells.get(3)?.to_string()))
+            let times = range.captures(cells.get(1)?).and_then(|c| Some((m(&c[1])?, m(&c[2])?)));
+            // a row without times counts only when it says what to do
+            (times.is_some() || !clean_md(&who).is_empty()).then_some(Window { times, when, kind, who })
         })
         .collect()
+}
+
+/// `(start_min, end_min, type, assigned)` for the rows that have clock times.
+pub fn focus_windows_raw(text: &str) -> Vec<(u32, u32, String, String)> {
+    schedule_rows(text).into_iter().filter_map(|w| w.times.map(|(a, b)| (a, b, w.kind, w.who))).collect()
 }
 
 /// Wikilinks, bold/italic marks and extra spaces removed; the text a person reads.
@@ -420,22 +446,23 @@ pub fn first_sentence(text: &str, max: usize) -> String {
 
 /// Today's Focus Windows as a timeline, with the current block marked.
 pub fn shape_briefing(day: &str, now_min: u32, path: &str) -> Option<Briefing> {
-    let raw = focus_windows_raw(day);
-    let w: Vec<(u32, u32, String, String)> = raw.iter().map(|(a, b, t, who)| (*a, *b, t.clone(), clean_md(who))).collect();
+    let w = schedule_rows(day);
     if w.is_empty() {
         return None;
     }
-    let cur = w.iter().position(|(a, b, ..)| now_min >= *a && now_min < *b);
-    let nxt = w.iter().position(|(a, ..)| *a > now_min);
+    let cur = w.iter().position(|x| x.times.is_some_and(|(a, b)| now_min >= a && now_min < b));
+    let nxt = w.iter().position(|x| x.times.is_some_and(|(a, _)| a > now_min));
+    let untimed = w.iter().filter(|x| x.times.is_none()).count();
     let blurb = match (cur, nxt) {
-        (Some(i), _) => format!("Now: {}", w[i].3),
-        (None, Some(i)) => format!("Next at {}: {}", fmt_min(w[i].0), w[i].3),
+        (Some(i), _) => format!("Now: {}", clean_md(&w[i].who)),
+        (None, Some(i)) => format!("Next at {}: {}", w[i].times.map(|t| fmt_min(t.0)).unwrap_or_default(), clean_md(&w[i].who)),
+        _ if untimed > 0 => format!("{untimed} planned without set times"),
         _ => "Today's blocks are done".to_string(),
     };
     let rows = w
         .iter()
         .enumerate()
-        .map(|(i, (a, b, t, who))| row_l(&format!("{}–{}{}", fmt_min(*a), fmt_min(*b), if Some(i) == cur { "  ◀ now" } else { "" }), &format!("{t}: {who}"), first_link(&raw[i].3)))
+        .map(|(i, x)| row_l(&format!("{}{}", x.label(), if Some(i) == cur { "  ◀ now" } else { "" }), &format!("{}: {}", x.kind, clean_md(&x.who)), first_link(&x.who)))
         .collect();
     Some(briefing("shape", "Today's shape", &blurb, &format!("{} blocks", w.len()), None, path, rows))
 }
@@ -471,9 +498,9 @@ pub fn all_tasks(text: &str) -> Vec<TaskFull> {
 
 /// Today's dashboard: the day's blocks with the current one marked, the three MITs with their state, and the tasks by section.
 pub fn shape_data(day: &str, now_min: u32) -> Value {
-    let windows: Vec<Value> = focus_windows_raw(day)
+    let windows: Vec<Value> = schedule_rows(day)
         .iter()
-        .map(|(a, b, t, who)| json!({ "start": a, "end": b, "type": t, "what": clean_md(who), "link": first_link(who), "current": now_min >= *a && now_min < *b }))
+        .map(|w| json!({ "start": w.times.map(|t| t.0), "end": w.times.map(|t| t.1), "when": w.when, "type": w.kind, "what": clean_md(&w.who), "link": first_link(&w.who), "current": w.times.is_some_and(|(a, b)| now_min >= a && now_min < b) }))
         .collect();
     let all = all_tasks(day);
     // the /bod and /eod to-dos are shown on their own, not counted among the day's tasks
@@ -1297,9 +1324,9 @@ pub fn day_briefing(date: &str, label: &str, note: Option<&str>, events: &str, p
     for (i, t) in note.map(todays_three_raw).unwrap_or_default().iter().enumerate() {
         rows.push(row_l(&format!("Today's 3 · {}", i + 1), &clean_md(t), first_link(t)));
     }
-    let wins = note.map(focus_windows_raw).unwrap_or_default();
-    for (a, b, t, who) in &wins {
-        rows.push(row_l(&format!("{}–{}", fmt_min(*a), fmt_min(*b)), &format!("{t}: {}", clean_md(who)), first_link(who)));
+    let wins = note.map(schedule_rows).unwrap_or_default();
+    for w in &wins {
+        rows.push(row_l(&w.label(), &format!("{}: {}", w.kind, clean_md(&w.who)), first_link(&w.who)));
     }
     if !wins.is_empty() {
         bits.push(format!("{} blocks", wins.len()));
@@ -2024,6 +2051,20 @@ mod tests {
         let w = week_data(week, "2026-10-27", "2026-W44");
         assert_eq!(w["routines"].as_array().unwrap().len(), 2);
         assert!(w["domains"].as_array().unwrap().iter().all(|x| x["name"] != "Routines"));
+    }
+
+    #[test]
+    fn a_schedule_without_clock_times_still_shows() {
+        let day = "## Focus Windows *(plan)*\n| Time | Type | Assigned To |\n|---|---|---|\n| Done | Home | Family |\n| When it's quiet | Home | Talk |\n| 1400–1500 | School | Paper |\n| Evening | Home | |\n";
+        let rows = schedule_rows(day);
+        assert_eq!(rows.iter().map(|w| w.label()).collect::<Vec<_>>(), ["Done", "When it's quiet", "1400–1500"]);
+        assert_eq!(focus_windows_raw(day).len(), 1);
+        let untimed = day.replace("| 1400–1500 | School | Paper |\n", "");
+        let card = shape_briefing(&untimed, 600, "p").expect("card");
+        assert_eq!((card.rows.len(), card.blurb.as_str()), (2, "2 planned without set times"));
+        let d = shape_data(&untimed, 600);
+        assert!(d["windows"][0]["start"].is_null());
+        assert_eq!(d["windows"][1]["when"], "When it's quiet");
     }
 
     #[test]
