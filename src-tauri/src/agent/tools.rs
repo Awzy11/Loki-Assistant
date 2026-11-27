@@ -80,7 +80,25 @@ const DEFAULT_PINNED: &[&str] = &[
     // basics; only the vault tools it lacks are pinned.
     "mcp__obsidian__obsidian_patch_content",
     "mcp__obsidian__obsidian_get_periodic_note",
+    // Pinned because models otherwise invent weather tool names.
+    WEATHER_TOOL,
 ];
+
+const WEATHER_TOOL: &str = "mcp__openweather__weather";
+
+/// The weather server accepts only "c", "f" or "k" and models send words. Fahrenheit when unsaid.
+fn weather_args(mut args: Value) -> Value {
+    if let Some(m) = args.as_object_mut() {
+        let given = m.remove("units").into_iter().chain(m.remove("unit")).find_map(|v| v.as_str().map(|s| s.trim().to_lowercase()));
+        let unit = match given.as_deref().map(|s| s.trim_start_matches('°')) {
+            Some("c" | "celsius" | "centigrade" | "metric") => "c",
+            Some("k" | "kelvin" | "standard") => "k",
+            _ => "f",
+        };
+        m.insert("units".into(), json!(unit));
+    }
+    args
+}
 
 pub struct ToolRegistry {
     tools: HashMap<String, Box<dyn Tool>>,
@@ -153,6 +171,14 @@ impl ToolRegistry {
     /// Unwraps the `call_tool` meta-tool into the tool it actually invokes, so gating, the
     /// content classifier, approval prompts and rules all see the real tool name and arguments.
     pub fn resolve(&self, name: &str, args: &Value) -> (String, Value) {
+        let (name, args) = self.unwrap_call(name, args);
+        if name == WEATHER_TOOL {
+            return (name, weather_args(args));
+        }
+        (name, args)
+    }
+
+    fn unwrap_call(&self, name: &str, args: &Value) -> (String, Value) {
         if name == "call_tool" {
             if let Some(target) = args.get("name").and_then(|v| v.as_str()) {
                 let inner = args.get("arguments").cloned().unwrap_or_else(|| json!({}));
@@ -172,7 +198,11 @@ impl ToolRegistry {
         if let Some(hub) = &self.mcp {
             for name in &self.pinned {
                 if let Some(t) = hub.tool(name) {
-                    let desc: String = t.description.chars().take(400).collect();
+                    let desc: String = if t.full_name == WEATHER_TOOL {
+                        "Current weather and forecast for a city. units: \"f\" (Fahrenheit, the default here) or \"c\" (Celsius).".to_string()
+                    } else {
+                        t.description.chars().take(400).collect()
+                    };
                     defs.push(ToolDef::function(&t.full_name, &desc, t.schema.clone()));
                 }
             }
@@ -228,6 +258,9 @@ impl ToolRegistry {
         r.register(Box::new(ReadFile));
         r.register(Box::new(AppendContent));
         r.register(Box::new(EditNote));
+        r.register(Box::new(SetTask));
+        r.register(Box::new(CalendarEvents));
+        r.register(Box::new(AddCalendarEvent));
         r.register(Box::new(SimpleSearch));
         r.register(Box::new(SemanticSearchVault));
         r.register(Box::new(RecallConversation));
@@ -372,6 +405,128 @@ impl Tool for AppendContent {
     }
 }
 
+/// Ticks or reopens one checkbox. Models fail at this with general note-editing tools.
+struct SetTask;
+#[async_trait]
+impl Tool for SetTask {
+    fn def(&self) -> ToolDef {
+        ToolDef::function(
+            "set_task",
+            "Tick (complete) or reopen ONE checkbox task that ALREADY EXISTS in a note; only that line changes. It cannot add a task: to add one, write a new '- [ ] ' line with the note editing tools.",
+            json!({"type":"object","properties":{
+                "task":{"type":"string","description":"The task's text as written after the checkbox, or a unique part of it"},
+                "done":{"type":"boolean","description":"true to tick (default), false to reopen"},
+                "path":{"type":"string","description":"Note path relative to the vault root; omit for today's daily note"},
+                "section":{"type":"string","description":"Heading the task is under, only needed when the same text appears twice"}},"required":["task"]}),
+        )
+    }
+    fn tier(&self) -> Tier {
+        Tier::FreeWrite
+    }
+    async fn execute(&self, args: &Value, ctx: &ToolCtx<'_>) -> anyhow::Result<String> {
+        let text = |k: &str| args.get(k).and_then(|v| v.as_str()).unwrap_or_default().trim().to_string();
+        let done = match args.get("done") {
+            Some(Value::Bool(b)) => *b,
+            Some(Value::String(s)) => !s.trim().eq_ignore_ascii_case("false"),
+            _ => true,
+        };
+        let mut path = text("path");
+        if path.is_empty() {
+            path = crate::activity_log::today_note().ok_or_else(|| anyhow::anyhow!("couldn't work out today's date; give the note path"))?;
+        }
+        if !path.ends_with(".md") || path.contains("..") {
+            anyhow::bail!("path must be a note (.md) inside the vault");
+        }
+        let note = ctx.obsidian.read_file(&path).await?;
+        let (new, line) = crate::note_tasks::set_checkbox(&note, &text("task"), &text("section"), done)
+            .map_err(|e| anyhow::anyhow!("{e}. If you meant to ADD a task, set_task can't: use mcp__obsidian__obsidian_patch_content with operation 'append', target_type 'heading', the full heading path as target, and a '- [ ] ' line. Checkboxes in {path}:\n{}", crate::note_tasks::checkbox_lines(&note).join("\n")))?;
+        if new == note {
+            return Ok(format!("Already {}: {line}", if done { "ticked" } else { "open" }));
+        }
+        ctx.obsidian.put_content(&path, &new).await?;
+        spawn_reingest(ctx.knowledge.clone(), path.clone(), new);
+        Ok(format!("Updated in {path}: {line}"))
+    }
+}
+
+/// The user's calendar is a note in the vault.
+struct CalendarEvents;
+#[async_trait]
+impl Tool for CalendarEvents {
+    fn def(&self) -> ToolDef {
+        ToolDef::function(
+            "calendar_events",
+            "Read the user's calendar (the Upcoming Events note; there is no Google Calendar). Returns events between two dates. For one day give only 'from'; for the next two weeks give neither.",
+            json!({"type":"object","properties":{
+                "from":{"type":"string","description":"First date, YYYY-MM-DD; omit for today"},
+                "to":{"type":"string","description":"Last date, YYYY-MM-DD; omit for just the 'from' day"}}}),
+        )
+    }
+    fn tier(&self) -> Tier {
+        Tier::Ambient
+    }
+    async fn execute(&self, args: &Value, ctx: &ToolCtx<'_>) -> anyhow::Result<String> {
+        let date = |k: &str| args.get(k).and_then(|v| v.as_str()).map(str::trim).filter(|s| !s.is_empty()).map(String::from);
+        let one_day = date("from").is_some();
+        let from = match date("from") {
+            Some(d) => d,
+            None => crate::conversation_log::date_format("%Y-%m-%d").ok_or_else(|| anyhow::anyhow!("couldn't work out today's date"))?,
+        };
+        if !crate::extract::is_date(&from) {
+            anyhow::bail!("'from' must be YYYY-MM-DD");
+        }
+        let to = match date("to") {
+            Some(d) => d,
+            None if one_day => from.clone(),
+            None => crate::conversation_log::date_format_for(&format!("{from} +14 days"), "%Y-%m-%d").ok_or_else(|| anyhow::anyhow!("not a real date: {from}"))?,
+        };
+        if !crate::extract::is_date(&to) {
+            anyhow::bail!("'to' must be YYYY-MM-DD");
+        }
+        let path = crate::extract::events_path();
+        let found = crate::extract::events_between(&ctx.obsidian.read_file(&path).await?, &from, &to);
+        Ok(if found.is_empty() { format!("No events from {from} to {to} in {path}.") } else { format!("From {path}, {from} to {to}:\n{found}") })
+    }
+}
+
+struct AddCalendarEvent;
+#[async_trait]
+impl Tool for AddCalendarEvent {
+    fn def(&self) -> ToolDef {
+        ToolDef::function(
+            "add_calendar_event",
+            "Add one event to the user's calendar (the Upcoming Events note), in date order. Existing lines are never changed.",
+            json!({"type":"object","properties":{
+                "date":{"type":"string","description":"YYYY-MM-DD"},
+                "title":{"type":"string","description":"Short event name"},
+                "time":{"type":"string","description":"e.g. 0900 or 0900–1000"},
+                "details":{"type":"string","description":"One line of extra detail"}},"required":["date","title"]}),
+        )
+    }
+    fn tier(&self) -> Tier {
+        Tier::FreeWrite
+    }
+    fn validate(&self, args: &Value) -> Result<(), String> {
+        match args.get("date").and_then(|v| v.as_str()) {
+            Some(d) if crate::extract::is_date(d) => Ok(()),
+            _ => Err("add_calendar_event needs 'date' as YYYY-MM-DD".into()),
+        }
+    }
+    async fn execute(&self, args: &Value, ctx: &ToolCtx<'_>) -> anyhow::Result<String> {
+        let text = |k: &str| args.get(k).and_then(|v| v.as_str()).unwrap_or_default().to_string();
+        let date = text("date");
+        let day = crate::conversation_log::date_format_for(&date, "%A").ok_or_else(|| anyhow::anyhow!("not a real date: {date}"))?;
+        let path = crate::extract::events_path();
+        let old = ctx.obsidian.read_file(&path).await?;
+        let Some(new) = crate::extract::add_event(&old, &date, &day, &text("title"), &text("time"), &text("details")).map_err(|e| anyhow::anyhow!(e))? else {
+            return Ok(format!("Already on {date}: {}", text("title")));
+        };
+        ctx.obsidian.put_content(&path, &new).await?;
+        spawn_reingest(ctx.knowledge.clone(), path.clone(), new);
+        Ok(format!("Added to {path} on {date} ({day}): {}", text("title")))
+    }
+}
+
 /// `text` with the single occurrence of `old` replaced by `new`.
 fn replace_once(text: &str, old: &str, new: &str) -> Result<String, String> {
     if old.is_empty() {
@@ -390,7 +545,7 @@ impl Tool for EditNote {
     fn def(&self) -> ToolDef {
         ToolDef::function(
             "edit_note",
-            "Change part of an existing note: replaces old_text (copied exactly from the note, matching once) with new_text. To tick a box, pass the whole checkbox line. To insert, pass a nearby line as old_text and that line plus the new ones as new_text.",
+            "Change part of an existing note: replaces old_text (copied exactly from the note, matching once) with new_text. To tick or reopen a checkbox use set_task instead. To insert, pass a nearby line as old_text and that line plus the new ones as new_text.",
             json!({
                 "type": "object",
                 "properties": {
@@ -1352,5 +1507,23 @@ impl Tool for McpManage {
             env: Default::default(),
         };
         crate::mcp_manage::act(a).await.map_err(|e| anyhow::anyhow!(e))
+    }
+}
+
+#[cfg(test)]
+mod weather_tests {
+    use super::*;
+
+    #[test]
+    fn weather_units_are_corrected_whichever_way_it_is_called() {
+        let r = ToolRegistry::new();
+        for (given, want) in [("imperial", "f"), ("Fahrenheit", "f"), ("°C", "c"), ("metric", "c"), ("standard", "k"), ("f", "f"), ("nonsense", "f")] {
+            let (n, a) = r.resolve("call_tool", &json!({"name": WEATHER_TOOL, "arguments": {"city": "Springfield", "units": given}}));
+            assert_eq!((n.as_str(), a["units"].as_str()), (WEATHER_TOOL, Some(want)), "{given}");
+        }
+        let (_, a) = r.resolve(WEATHER_TOOL, &json!({"city": "Tokyo", "unit": "celsius"}));
+        assert_eq!(a, json!({"city": "Tokyo", "units": "c"}));
+        assert_eq!(r.resolve(WEATHER_TOOL, &json!({"city": "Tokyo"})).1["units"], "f");
+        assert_eq!(r.resolve("read_file", &json!({"path": "a.md"})).1, json!({"path": "a.md"}));
     }
 }

@@ -152,6 +152,55 @@ pub fn event_lines(p: &Proposal, label: &str, today: &str) -> Vec<String> {
     out
 }
 
+/// The dated blocks (heading and everything under it) from `from` to `to` inclusive, as written.
+pub fn events_between(text: &str, from: &str, to: &str) -> String {
+    let mut keep = false;
+    let mut out: Vec<&str> = Vec::new();
+    for line in text.lines() {
+        if let Some(rest) = line.strip_prefix("### ") {
+            keep = rest.get(..10).is_some_and(|d| is_date(d) && d >= from && d <= to);
+        } else if line.starts_with('#') {
+            keep = false;
+        }
+        if keep && !line.trim().is_empty() {
+            out.push(line);
+        }
+    }
+    out.join("\n")
+}
+
+pub fn is_date(d: &str) -> bool {
+    Regex::new(r"^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$").unwrap().is_match(d)
+}
+
+fn one_line(s: &str) -> String {
+    s.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(300).collect()
+}
+
+/// Adds one event under its date. `Ok(None)` when that date already lists the title. Every existing line is kept.
+pub fn add_event(text: &str, date: &str, day_name: &str, title: &str, time: &str, details: &str) -> Result<Option<String>, String> {
+    let (title, time, details) = (one_line(&title.replace("**", "")), one_line(time), one_line(details));
+    if !is_date(date) {
+        return Err("date must be YYYY-MM-DD".into());
+    }
+    if title.is_empty() {
+        return Err("the event needs a title".into());
+    }
+    if events_between(text, date, date).to_lowercase().contains(&title.to_lowercase()) {
+        return Ok(None);
+    }
+    let when = if time.is_empty() { String::new() } else { format!(" — {time}") };
+    let mut lines = vec![format!("- **{title}**{when}")];
+    if !details.is_empty() {
+        lines.push(format!("  - {details}"));
+    }
+    let new = insert_event(text, date, day_name, &lines);
+    if !preserves(text, &new) {
+        return Err("stopped: the edit would have changed existing lines. Nothing was written.".into());
+    }
+    Ok(Some(new))
+}
+
 fn is_month(h: &str) -> bool {
     Regex::new(r"^\d{4}-\d{2}$").unwrap().is_match(h.trim())
 }
@@ -332,6 +381,19 @@ mod tests {
         assert!(d.find("## 2026-10").unwrap() < d.find("## 2026-11").unwrap() && d.find("## 2026-11").unwrap() < d.find("## 2026-12").unwrap());
         let e = insert_event(EV, "2027-01-05", "Tuesday", &lines("Jan"));
         assert!(e.trim_end().ends_with("- **Jan**") && preserves(EV, &e));
+    }
+
+    #[test]
+    fn calendar_read_and_add() {
+        let c = "# Upcoming Events\n\n## 2026-10\n\n### 2026-10-27 — Tuesday\n- **ATLAS ask**\n  - detail\n\n### 2026-10-29 — Thursday\n- **Call**\n";
+        assert_eq!(events_between(c, "2026-10-27", "2026-10-28"), "### 2026-10-27 — Tuesday\n- **ATLAS ask**\n  - detail");
+        assert_eq!(events_between(c, "2026-11-01", "2026-11-30"), "");
+        let n = add_event(c, "2026-12-03", "Thursday", "Eye exam", "0900", "bring\nglasses").unwrap().unwrap();
+        assert!(n.contains("## 2026-12\n\n### 2026-12-03 — Thursday\n- **Eye exam** — 0900\n  - bring glasses"));
+        assert!(preserves(c, &n));
+        assert!(add_event(&n, "2026-12-03", "Thursday", "eye exam", "", "").unwrap().is_none(), "not added twice");
+        assert!(add_event(c, "Dec 3", "Thursday", "x", "", "").is_err());
+        assert!(add_event(c, "2026-12-03", "Thursday", "  ", "", "").is_err());
     }
 
     #[test]

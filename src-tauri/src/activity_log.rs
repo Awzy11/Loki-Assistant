@@ -11,6 +11,11 @@ const HEADING: &str = "## Loki Activity";
 /// `(short tool name, vault path)` when `name` is a vault write, else `None`. Covers Loki's
 /// native tools and the MCP obsidian tools reached through `call_tool`.
 pub fn vault_write(name: &str, args: &Value) -> Option<(String, String)> {
+    match name {
+        "set_task" => return Some((name.to_string(), args["path"].as_str().filter(|p| !p.trim().is_empty()).map(String::from).or_else(today_note)?)),
+        "add_calendar_event" => return Some((name.to_string(), crate::extract::events_path())),
+        _ => {}
+    }
     let short = match name {
         "append_content" | "mcp__obsidian__obsidian_append_content" => "append_content",
         "mcp__obsidian__obsidian_patch_content" => "patch_content",
@@ -21,6 +26,11 @@ pub fn vault_write(name: &str, args: &Value) -> Option<(String, String)> {
     };
     let path = ["filepath", "path"].iter().find_map(|k| args[*k].as_str())?;
     Some((short.to_string(), path.to_string()))
+}
+
+/// Today's daily note path.
+pub fn today_note() -> Option<String> {
+    now_local().map(|(d, _)| crate::profile::get().daily_path(&d))
 }
 
 fn looks_like_log_line(line: &str) -> bool {

@@ -33,6 +33,23 @@ pub fn clean_comment(c: &str) -> String {
 /// `comment` (dated `stamp`, e.g. "10/27") to the end of the line. `text` is the task as shown (markdown cleaned).
 /// `section` narrows the match when the same text appears under more than one heading.
 pub fn mark(note: &str, text: &str, section: &str, done: Option<bool>, comment: &str, stamp: &str) -> Result<(String, String), String> {
+    edit(note, text, section, done, comment, stamp, true)
+}
+
+/// For the model's `set_task` tool: any checkbox in any note. The text may be given with its checkbox in front, and a unique
+/// part of a task's text is enough. Still exactly one line.
+pub fn set_checkbox(note: &str, text: &str, section: &str, done: bool) -> Result<(String, String), String> {
+    let t = text.trim();
+    let t = parse(t).map_or(t, |(_, rest)| rest);
+    edit(note, t, section.trim().trim_start_matches('#').trim(), Some(done), "", "", false)
+}
+
+/// Every checkbox line in a note, so a failed match can say what is there.
+pub fn checkbox_lines(note: &str) -> Vec<String> {
+    note.lines().filter(|l| parse(l).is_some()).map(|l| l.trim().to_string()).collect()
+}
+
+fn edit(note: &str, text: &str, section: &str, done: Option<bool>, comment: &str, stamp: &str, scoped: bool) -> Result<(String, String), String> {
     let want = norm(text);
     if want.is_empty() {
         return Err("no task text".into());
@@ -40,6 +57,7 @@ pub fn mark(note: &str, text: &str, section: &str, done: Option<bool>, comment: 
     let mut sec = String::new();
     let mut in_tasks = false;
     let mut hits: Vec<usize> = Vec::new();
+    let mut partial: Vec<usize> = Vec::new();
     let lines: Vec<&str> = note.lines().collect();
     for (i, l) in lines.iter().enumerate() {
         if let Some(h) = l.strip_prefix("## ") {
@@ -48,12 +66,12 @@ pub fn mark(note: &str, text: &str, section: &str, done: Option<bool>, comment: 
                 let p = crate::profile::get();
                 [p.daily.sections.tasks.as_str(), p.daily.sections.savers.as_str(), p.week.sections.backlog.as_str()].iter().any(|a| h.trim().starts_with(*a))
             };
-            sec.clear();
+            sec = if scoped { String::new() } else { h.trim().to_string() };
         }
         if let Some(h) = l.strip_prefix("### ") {
             sec = h.trim().to_string();
         }
-        if !in_tasks {
+        if scoped && !in_tasks {
             continue;
         }
         if let Some((_, rest)) = parse(l) {
@@ -63,8 +81,13 @@ pub fn mark(note: &str, text: &str, section: &str, done: Option<bool>, comment: 
                 if section.is_empty() || sec.eq_ignore_ascii_case(section) {
                     hits.push(i);
                 }
+            } else if !scoped && want.chars().count() >= 6 && have.contains(&want) && (section.is_empty() || sec.eq_ignore_ascii_case(section)) {
+                partial.push(i);
             }
         }
+    }
+    if hits.is_empty() {
+        hits = partial;
     }
     let at = match hits.as_slice() {
         [one] => *one,
@@ -176,6 +199,20 @@ mod tests {
         assert!(mark(NOTE, "something that isn't there", "", Some(true), "", "x").is_err());
         assert!(mark(NOTE, "not a task", "", Some(true), "", "x").is_err(), "checkboxes outside the Tasks area are never touched");
         assert!(mark(NOTE, "", "", Some(true), "", "x").is_err());
+    }
+
+    #[test]
+    fn set_checkbox_works_on_any_note_and_changes_one_line() {
+        let n = "# Packing\n\n- [ ] Passport and wallet\n- [ ] Charger\n\n## Captures\n- [x] Old thing\n";
+        let (out, line) = set_checkbox(n, "- [ ] Passport and wallet", "", true).unwrap();
+        assert_eq!(line, "- [x] Passport and wallet");
+        assert_eq!(n.lines().zip(out.lines()).filter(|(a, b)| a != b).count(), 1);
+        assert_eq!(set_checkbox(n, "passport", "", true).unwrap().1, "- [x] Passport and wallet", "a unique part is enough");
+        assert_eq!(set_checkbox(n, "Old thing", "## Captures", false).unwrap().1, "- [ ] Old thing");
+        assert!(set_checkbox("- [ ] Call Sam\n- [ ] Call Alex\n", "Call", "", true).is_err());
+        assert!(set_checkbox("- [ ] Review budget draft\n- [ ] Send budget draft\n", "budget draft", "", true).unwrap_err().contains("more than once"));
+        assert!(set_checkbox(n, "nothing like this", "", true).is_err());
+        assert_eq!(checkbox_lines(n).len(), 3);
     }
 
     #[test]
