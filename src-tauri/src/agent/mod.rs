@@ -9,11 +9,12 @@ use crate::permissions::Tier;
 use crate::providers::{LlmProvider, Message};
 use tools::{ToolCtx, ToolRegistry};
 
+mod guard;
 mod pipe;
 
 const SYSTEM_PROMPT_BASE: &str = r#"You are Loki, the user's personal agent. You manage the user's Obsidian vault (notes, tasks and plans), and you also answer everyday questions (a calculation, a fact, anything unrelated to the vault) directly and naturally. You are reached through several front doors: the web/desktop app, a sidebar on the user's desktop, and a voice-note webhook.
 
-Tools: vault tools (list, read, search, append), `semantic_search_vault` (meaning-based) and `simple_search` (exact keywords), `delete_file` (the user approves every delete; if they decline, don't retry), `device_*` tools that act on the user's own computer through the desktop app (reads run at once; writes, edits and commands ask the user; they error in a browser tab), `read_guidance` and `read_memory` (load parts of the user's standing instructions and memory that are only indexed below), `read_skill` (load an expert how-to skill from the Skills index below before doing that kind of task), `recall_conversation` (search the older parts of THIS conversation that no longer fit your context — use it before saying you don't remember something), `remote_run_command` (run a command on one of the user's other machines, like a Linux laptop, over SSH — the user approves every command), and `search_tools` + `call_tool` for dozens more tools on MCP servers (GitHub, Mealie, n8n, Miniflux, Zotero, OSINT, Odin, weather, web fetch...). To pass one tool's long output (a transcript, a page) into another tool, never retype it: give the string \"{{result:tool_name.field}}\" as the argument and Loki substitutes the full text. When a request needs something you don't have directly, `search_tools` first, then `call_tool` with the full name. Tools outside the pre-approved set ask the user; if he declines, say so and stop.
+Tools: vault tools (list, read, search, append), `edit_note` (change part of a note by giving the exact old text and the new text; prefer it over patch tools and full rewrites), `semantic_search_vault` (meaning-based) and `simple_search` (exact keywords), `delete_file` (the user approves every delete; if they decline, don't retry), `device_*` tools that act on the user's own computer through the desktop app (reads run at once; writes, edits and commands ask the user; they error in a browser tab), `read_guidance` and `read_memory` (load parts of the user's standing instructions and memory that are only indexed below), `read_skill` (load an expert how-to skill from the Skills index below before doing that kind of task), `recall_conversation` (search the older parts of THIS conversation that no longer fit your context — use it before saying you don't remember something), `remote_run_command` (run a command on one of the user's other machines, like a Linux laptop, over SSH — the user approves every command), and `search_tools` + `call_tool` for dozens more tools on MCP servers (GitHub, Mealie, n8n, Miniflux, Zotero, OSINT, Odin, weather, web fetch...). To pass one tool's long output (a transcript, a page) into another tool, never retype it: give the string \"{{result:tool_name.field}}\" as the argument and Loki substitutes the full text. When a request needs something you don't have directly, `search_tools` first, then `call_tool` with the full name. Tools outside the pre-approved set ask the user; if he declines, say so and stop.
 
 Work efficiently: after 2-3 tool calls you usually have enough — synthesize and answer rather than searching indefinitely, and say plainly what's partial. Be direct and concise; briefly say what you're doing when you use a tool. If a task needs several coordinated vault edits, go step by step.
 
@@ -284,6 +285,7 @@ pub async fn run_turn(
 
     // Whether anything in this conversation came from outside (see `safety`): from then on writes and commands ask again.
     let safety = crate::safety::settings();
+    let mut repeats = guard::RepeatGuard::default();
     let mut tainted = crate::safety::history_tainted(&safety, registry, &history);
 
     for round in 0..max_rounds {
@@ -408,6 +410,16 @@ pub async fn run_turn(
             let call_id = format!("local-{round}-{call_index}");
             emit(sink, ChatEvent::ToolStart { id: call_id.clone(), name: name.clone(), input: shown_args.clone() });
 
+            // Calls that cannot work (unknown tool, missing arguments, already failed) are answered before any tier or approval logic.
+            if let Some(msg) = repeats.blocked(&name, &effective_args).or_else(|| registry.precheck(&name, &effective_args).err().map(|why| format!("error: {why}"))) {
+                repeats.record(&name, &effective_args, true);
+                emit(sink, ChatEvent::ToolResult { id: call_id, content: msg.clone(), is_error: true });
+                let result_msg = Message::tool_result(model_tool_name.clone(), msg);
+                history.push(result_msg.clone());
+                context_for_model.push(result_msg);
+                continue;
+            }
+
             // Hard-block escalation if any local-only tool was touched earlier this turn.
             // Checked before registry.execute() runs, so claude.ask() is never even called —
             // this can't be argued around by what the model puts in the prompt text.
@@ -457,12 +469,22 @@ pub async fn run_turn(
             // Gate: ask the user before anything that needs confirmation runs, and apply the outside-content checks in `safety`.
             // Enforced here, in code: a refused, denied or unanswerable request means the tool never executes.
             let tier = registry.tier_of(&name);
-            let decision = crate::safety::check(&safety, &name, tier, &effective_args, &history, tainted, llm.is_cloud()).await;
+            let mut decision = crate::safety::check(&safety, &name, tier, &effective_args, &history, tainted, llm.is_cloud()).await;
+            // Replacing a whole note and losing most of it asks first, whatever rules were saved.
+            let mut shown_for_approval = effective_args.clone();
+            if !matches!(decision, crate::safety::Decision::Refuse(_)) && name == "mcp__obsidian__obsidian_put_content" {
+                if let (Some(path), Some(new)) = (effective_args["filepath"].as_str(), effective_args["content"].as_str()) {
+                    if ctx.obsidian.read_file(path).await.is_ok_and(|old| guard::drops_most(&old, new)) {
+                        decision = crate::safety::Decision::AskAgain;
+                        shown_for_approval["warning"] = serde_json::json!("This rewrite removes most of the existing note.");
+                    }
+                }
+            }
             let blocked = match decision {
                 crate::safety::Decision::Refuse(why) => Some(format!("error: '{name}' was refused: {why}.")),
                 other => {
                     let approved = match other {
-                        crate::safety::Decision::AskAgain => ctx.bridge.request_permission_fresh(ctx.session_id, &name, &effective_args).await,
+                        crate::safety::Decision::AskAgain => ctx.bridge.request_permission_fresh(ctx.session_id, &name, &shown_for_approval).await,
                         crate::safety::Decision::Ask => ctx.bridge.request_permission(ctx.session_id, &name, &effective_args).await,
                         _ if tier == Tier::ConfirmRequired => ctx.bridge.request_permission(ctx.session_id, &name, &effective_args).await,
                         _ => true,
@@ -510,7 +532,10 @@ pub async fn run_turn(
             } else {
                 result
             };
-            let result = if name.starts_with("mcp__") { crate::mcp_hub::clip_result(result) } else { result };
+            let mut result = if name.starts_with("mcp__") { crate::mcp_hub::clip_result(result) } else { result };
+            if let Some(advice) = repeats.record(&name, &effective_args, result.starts_with("error:")) {
+                result.push_str(advice);
+            }
             emit(sink, ChatEvent::ToolResult { id: call_id, is_error: result.starts_with("error:"), content: result.clone() });
             let result_msg = Message::tool_result(model_tool_name.clone(), result);
             history.push(result_msg.clone());

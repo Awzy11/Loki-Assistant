@@ -119,6 +119,37 @@ impl ToolRegistry {
         self.tools.get(name).map(|t| t.validate(args)).unwrap_or(Ok(()))
     }
 
+    /// Rejects a call that names no real tool or leaves out required arguments, with an error the model can act on.
+    pub fn precheck(&self, name: &str, args: &Value) -> Result<(), String> {
+        let schema = match (self.tools.get(name), &self.mcp) {
+            (Some(t), _) => t.def().function.parameters,
+            (None, Some(hub)) if name.starts_with("mcp__") => match hub.tool(name) {
+                Some(t) => t.schema,
+                None => return Err(self.unknown(name)),
+            },
+            _ => return Err(self.unknown(name)),
+        };
+        let missing = super::guard::missing_args(&schema, args);
+        if missing.is_empty() {
+            return Ok(());
+        }
+        let all: Vec<&str> = schema["properties"].as_object().map(|p| p.keys().map(String::as_str).collect()).unwrap_or_default();
+        Err(format!("'{name}' was not run: missing required argument(s) {}. It accepts: {}.", missing.join(", "), all.join(", ")))
+    }
+
+    fn unknown(&self, name: &str) -> String {
+        let mut known: Vec<String> = self.tools.keys().cloned().collect();
+        if let Some(hub) = &self.mcp {
+            known.extend(hub.tools().into_iter().map(|t| t.full_name));
+        }
+        let near = super::guard::closest(name, &known);
+        if near.is_empty() {
+            format!("unknown tool '{name}'. Use search_tools to find the right name.")
+        } else {
+            format!("unknown tool '{name}'. Did you mean: {}?", near.join(", "))
+        }
+    }
+
     /// Unwraps the `call_tool` meta-tool into the tool it actually invokes, so gating, the
     /// content classifier, approval prompts and rules all see the real tool name and arguments.
     pub fn resolve(&self, name: &str, args: &Value) -> (String, Value) {
@@ -196,6 +227,7 @@ impl ToolRegistry {
         r.register(Box::new(ListFilesInDir));
         r.register(Box::new(ReadFile));
         r.register(Box::new(AppendContent));
+        r.register(Box::new(EditNote));
         r.register(Box::new(SimpleSearch));
         r.register(Box::new(SemanticSearchVault));
         r.register(Box::new(RecallConversation));
@@ -283,7 +315,20 @@ impl Tool for ReadFile {
     }
     async fn execute(&self, args: &Value, ctx: &ToolCtx<'_>) -> anyhow::Result<String> {
         let path = args.get("path").and_then(|v| v.as_str()).unwrap_or_default();
-        let content = ctx.obsidian.read_file(path).await?;
+        let content = match ctx.obsidian.read_file(path).await {
+            Ok(c) => c,
+            // A missing note: show what is actually in that folder, so the next call isn't another guess.
+            Err(e) if e.to_string().contains("404") => {
+                let folder = path.rsplit_once('/').map(|(f, _)| f);
+                let mut names = ctx.obsidian.list_files(folder).await.unwrap_or_default();
+                names.reverse();
+                names.truncate(40);
+                let shown = folder.unwrap_or("the vault root");
+                let listing = if names.is_empty() { "nothing (the folder may not exist)".to_string() } else { names.join(", ") };
+                anyhow::bail!("there is no note at '{path}'. '{shown}' contains: {listing}. Older notes are often moved to an archive folder; use simple_search if it isn't listed.")
+            }
+            Err(e) => return Err(e),
+        };
         // Opportunistic incremental re-sync (Phase 3): a note becomes searchable the moment
         // Loki reads it, even before a full vault import has run — doesn't add latency to
         // the read itself.
@@ -324,6 +369,71 @@ impl Tool for AppendContent {
             spawn_reingest(ctx.knowledge.clone(), path.to_string(), full_content);
         }
         Ok("ok".to_string())
+    }
+}
+
+/// `text` with the single occurrence of `old` replaced by `new`.
+fn replace_once(text: &str, old: &str, new: &str) -> Result<String, String> {
+    if old.is_empty() {
+        return Err("old_text is empty; to add to the end of a note use append_content".into());
+    }
+    match text.matches(old).count() {
+        1 => Ok(text.replacen(old, new, 1)),
+        0 => Err("old_text was not found. Read the note and copy the text exactly, including spaces and punctuation".into()),
+        n => Err(format!("old_text appears {n} times; include more of the surrounding lines so it matches once")),
+    }
+}
+
+struct EditNote;
+#[async_trait]
+impl Tool for EditNote {
+    fn def(&self) -> ToolDef {
+        ToolDef::function(
+            "edit_note",
+            "Change part of an existing note: replaces old_text (copied exactly from the note, matching once) with new_text. To tick a box, pass the whole checkbox line. To insert, pass a nearby line as old_text and that line plus the new ones as new_text.",
+            json!({
+                "type": "object",
+                "properties": {
+                    "path": { "type": "string", "description": "File path relative to vault root" },
+                    "old_text": { "type": "string", "description": "Exact text now in the note" },
+                    "new_text": { "type": "string", "description": "Text to put in its place" }
+                },
+                "required": ["path", "old_text", "new_text"]
+            }),
+        )
+    }
+    fn tier(&self) -> Tier {
+        Tier::FreeWrite
+    }
+    async fn execute(&self, args: &Value, ctx: &ToolCtx<'_>) -> anyhow::Result<String> {
+        let get = |k: &str| args.get(k).and_then(|v| v.as_str()).unwrap_or_default();
+        let path = get("path");
+        let current = ctx.obsidian.read_file(path).await?;
+        let updated = replace_once(&current, get("old_text"), get("new_text")).map_err(anyhow::Error::msg)?;
+        ctx.obsidian.put_content(path, &updated).await?;
+        spawn_reingest(ctx.knowledge.clone(), path.to_string(), updated);
+        Ok(format!("edited {path}"))
+    }
+}
+
+#[cfg(test)]
+mod edit_tests {
+    use super::*;
+
+    #[test]
+    fn replaces_exactly_one_match() {
+        assert_eq!(replace_once("- [ ] a\n- [ ] b\n", "- [ ] b", "- [x] b").unwrap(), "- [ ] a\n- [x] b\n");
+        assert!(replace_once("a a", "a", "b").unwrap_err().contains("2 times"));
+        assert!(replace_once("a", "z", "b").unwrap_err().contains("not found"));
+        assert!(replace_once("a", "", "b").is_err());
+    }
+
+    #[test]
+    fn precheck_catches_unknown_tools_and_missing_arguments() {
+        let r = ToolRegistry::default_registry();
+        assert!(r.precheck("read_file", &json!({"path":"a.md"})).is_ok());
+        assert!(r.precheck("read_file", &json!({})).unwrap_err().contains("path"));
+        assert!(r.precheck("read_fil", &json!({})).unwrap_err().contains("read_file"));
     }
 }
 

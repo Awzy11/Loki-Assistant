@@ -15,6 +15,7 @@ pub fn vault_write(name: &str, args: &Value) -> Option<(String, String)> {
         "append_content" | "mcp__obsidian__obsidian_append_content" => "append_content",
         "mcp__obsidian__obsidian_patch_content" => "patch_content",
         "mcp__obsidian__obsidian_put_content" => "put_content",
+        "edit_note" => "edit_note",
         "delete_file" | "mcp__obsidian__obsidian_delete_file" => "delete_file",
         _ => return None,
     };
