@@ -1,4 +1,4 @@
-import NavStrip from "./NavStrip";
+import MainNav from "./MainNav";
 import { navigate, type Route } from "./router";
 import type { NeedsYou } from "./transport";
 
@@ -6,7 +6,6 @@ export { BRIEF_NAMES } from "./NavStrip";
 
 /** Along the top of every page except Home: the logo (→ Home) and app pages, then the week + pages strip. */
 export default function TopNav({ route, data, onTroubleshoot }: { route: Route; data: NeedsYou | null; onTroubleshoot: () => void }) {
-  const cls = (on: boolean) => (on ? "on" : "");
   return (
     <header className="loki-topnav">
       <div className="loki-topnav-row">
@@ -14,14 +13,8 @@ export default function TopNav({ route, data, onTroubleshoot }: { route: Route; 
           <img src="/loki.svg?v=2" alt="" width={28} height={28} />
           <span>Loki</span>
         </button>
-        <nav className="loki-topnav-links" aria-label="App">
-          <button type="button" className={cls(route.name === "chat")} onClick={() => navigate("/chat")}>Chat</button>
-          <button type="button" className={cls(route.name === "improve" || route.name === "reports" || route.name === "lessons")} onClick={() => navigate("/improve")}>Improve</button>
-          <button type="button" className={cls(route.name === "settings")} onClick={() => navigate("/settings")}>Settings</button>
-          <button type="button" onClick={onTroubleshoot} title="Have Claude look at this chat, its logs and this screen">Troubleshoot</button>
-        </nav>
+        <MainNav route={route} data={data} onTroubleshoot={onTroubleshoot} />
       </div>
-      <NavStrip data={data} route={route} />
     </header>
   );
 }

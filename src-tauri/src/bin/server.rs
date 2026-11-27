@@ -60,12 +60,14 @@ async fn main() -> anyhow::Result<()> {
     let profile = loki_lib::profile::init().map_err(|e| anyhow::anyhow!(e))?;
     tracing::info!(inbox = %profile.vault.inbox, backlog = %profile.vault.backlog, areas = profile.backlog.areas.len(), "vault profile loaded");
     let cfg = config::load()?;
+    let proactive = cfg.proactive.clone();
     let core = Arc::new(Core::new(cfg));
     core.spawn_knowledge_reconciliation();
     core.spawn_title_backfill();
     core.spawn_mcp_connect();
     loki_lib::homelab::finance_sync_spawn_loop();
     core.keep_home_warm();
+    core.spawn_proactive(proactive);
 
     let app = server::router(core, static_dir);
     let addr = format!("{bind}:{port}");

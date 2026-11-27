@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
 import Carousel, { type CardData } from "./Carousel";
 import { Icon } from "./Icons";
-import NavStrip, { BRIEF_NAMES } from "./NavStrip";
+import MainNav from "./MainNav";
+import { BRIEF_NAMES } from "./NavStrip";
 import { briefingPrompt } from "./askPrompts";
 import { navigate, parseRoute, slugOf } from "./router";
 import type { Briefing, NeedsYou } from "./transport";
@@ -15,12 +16,35 @@ function useClock() {
   return now;
 }
 
+/** The cards Home shows unless "Show all cards" is on. */
+const EVERYDAY: string[] = ["start", "shape", "week", "weather", "countdowns", "news"];
+const SHOW_ALL = "loki_home_all";
+function readShowAll() {
+  try {
+    return localStorage.getItem(SHOW_ALL) === "1";
+  } catch {
+    return false;
+  }
+}
+
 const pageOf = (b: Briefing, today: string) => (b.kind === "shape" ? `/day/${today}` : `/b/${slugOf(b.kind)}`);
 
 /** `/` — the landing page: a carousel of briefing cards (art, a one-line title, actions), with the week and every page along the top. */
 export default function HomePage({ data, error, onAsk }: { data: NeedsYou | null; error: string | null; onAsk: (prompt: string) => void }) {
   const now = useClock();
-  const briefs = data?.briefings ?? [];
+  const [showAll, setShowAll] = useState(() => readShowAll());
+  const all = data?.briefings ?? [];
+  const everyday = all.filter((b) => EVERYDAY.includes(b.kind));
+  // A vault with none of the everyday cards still gets its cards.
+  const briefs = showAll || everyday.length === 0 ? all : everyday;
+  const toggleAll = () => {
+    setShowAll(!showAll);
+    try {
+      localStorage.setItem(SHOW_ALL, showAll ? "0" : "1");
+    } catch {
+      /* private window: the choice lasts until reload */
+    }
+  };
   const today = data?.date ?? "";
   const cards: CardData[] = briefs.map((b) => ({ id: b.id, kind: b.kind, title: b.title, blurb: b.blurb, pill: `${BRIEF_NAMES[b.kind] ?? "Briefing"} · ${b.pill}` }));
   const time = now.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
@@ -41,7 +65,7 @@ export default function HomePage({ data, error, onAsk }: { data: NeedsYou | null
         </div>
       </header>
 
-      <NavStrip data={data} route={parseRoute("/")} />
+      <MainNav route={parseRoute("/")} data={data} />
 
       {data?.state.note && <p className="loki-home-note">{data.state.note}</p>}
       {error && <p className="loki-home-err">{error}</p>}
@@ -70,6 +94,12 @@ export default function HomePage({ data, error, onAsk }: { data: NeedsYou | null
         }}
       />
 
+      {all.length > everyday.length && everyday.length > 0 && (
+        <p className="loki-home-foot">
+          <button type="button" className="loki-home-all" onClick={toggleAll}>{showAll ? "Show everyday cards" : `Show all cards (${all.length})`}</button>
+        </p>
+      )}
+
       {data && (data.hidden_by_capacity > 0 || data.snoozed > 0) && (
         <p className="loki-home-foot">
           {data.hidden_by_capacity > 0 && `${data.hidden_by_capacity} more held back to keep today light. `}
@@ -82,10 +112,8 @@ export default function HomePage({ data, error, onAsk }: { data: NeedsYou | null
           [
             ["/", "home", "Home"],
             ["/chat", "chat", "Chat"],
-            ["/reports", "reports", "Reports"],
-            ["/lessons", "lessons", "Lessons"],
             ["/settings", "settings", "Settings"],
-          ] as [string, "home" | "chat" | "reports" | "lessons" | "settings", string][]
+          ] as [string, "home" | "chat" | "settings", string][]
         ).map(([to, icon, label]) => (
           <button type="button" key={to} className={to === "/" ? "on" : ""} onClick={() => navigate(to)} title={label} aria-label={label}>
             <Icon name={icon} />

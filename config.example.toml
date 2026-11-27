@@ -115,3 +115,11 @@ api_key = "REPLACE_ME"
 # fetch_allow_hosts = []         # exact host names that may be fetched without asking, including ones on your own network
 # trusted_servers = ["obsidian", "loki-mcp", "sequentialthinking", "openweather", "spotify"]   # results are not "outside content"
 # outside_folders = ["10 - Daily/News/", "30 - Backlog/Tech/Scout Leads/", "70 - Sources/", "71 - Transcripts/"]
+
+# Notifications Loki sends without being asked (needs phone notifications set up). No model runs and nothing is written.
+# [proactive]
+# enabled = true
+# morning = "07:30"      # today's tasks and dated events
+# events = "17:00"       # tomorrow's dated events
+# evening = "20:00"      # tasks still open
+# show_titles = false    # true puts note text on your lock screen

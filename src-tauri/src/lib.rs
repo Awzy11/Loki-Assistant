@@ -47,6 +47,7 @@ pub mod activity_log;
 pub mod permission_rules;
 pub mod permissions;
 pub mod providers;
+pub mod proactive;
 pub mod push;
 pub mod router;
 pub mod safety;

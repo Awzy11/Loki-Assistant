@@ -941,7 +941,7 @@ impl Tool for RemoteRun {
         ToolDef::function(
             "remote_run_command",
             &format!(
-                "Run a shell command on another machine the user owns, over SSH. Allowed hosts: {}. The user approves every command (they see the host and the exact command), so say briefly what it does and keep commands small and specific. Use it to inspect or change that machine (e.g. a Linux laptop: read the omarchy skill first with read_skill). On their laptop the running desktop session is set up for you, so hyprctl and omarchy-* commands work. Prefer one targeted command over several exploratory ones.",
+                "Run a shell command on another machine the user owns, over SSH. Allowed hosts: {}. The user approves every command (they see the host and the exact command), so say briefly what it does and keep commands small and specific. Use it to inspect or change that machine (e.g. a Linux laptop: read the omarchy skill first with read_skill). On their laptop the running desktop session is set up for you, so hyprctl and omarchy-* commands work. Prefer one targeted command over several exploratory ones. A single plain read-only command (ls, cat, grep, head, df, git status or log, systemctl status) runs without waiting for approval; adding loops, redirects, export, nested ssh or scripts makes it wait.",
                 self.hosts.join(", ")
             ),
             json!({"type":"object","properties":{

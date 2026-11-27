@@ -1628,6 +1628,51 @@ impl Core {
         v
     }
 
+    /// Sends the `[proactive]` notifications when they come due. Reads notes only; no model and no vault writes.
+    pub fn spawn_proactive(self: &Arc<Self>, config: crate::config::ProactiveConfig) {
+        use crate::proactive as pro;
+        if !config.enabled {
+            return;
+        }
+        if !crate::push::configured() {
+            eprintln!("[loki-debug] proactive: enabled, but phone notifications are not set up, so nothing will be sent");
+            return;
+        }
+        let core = self.clone();
+        tokio::spawn(async move {
+            loop {
+                let now = crate::needs_you::clock();
+                let mut sent = pro::load_sent();
+                for kind in pro::due(&config, now.minutes, &now.date, &sent) {
+                    // A note that can't be read is tried again on the next round.
+                    let Some(facts) = core.proactive_facts(&now.date).await else { continue };
+                    if let Some(message) = pro::message(kind, &facts, config.show_titles) {
+                        crate::push::send_in_background(message);
+                        sent.insert(kind.name().to_string(), now.date.clone());
+                        pro::save_sent(&sent);
+                    }
+                }
+                tokio::time::sleep(std::time::Duration::from_secs(300)).await;
+            }
+        });
+    }
+
+    async fn proactive_facts(&self, today: &str) -> Option<crate::proactive::Facts> {
+        use crate::needs_you as ny;
+        let events = self.obsidian.read_file(&crate::profile::get().events_path()).await.ok()?;
+        // No daily note yet is normal early in the day.
+        let daily = self.obsidian.read_file(&crate::profile::get().daily_path(today)).await.unwrap_or_default();
+        let mut facts = crate::proactive::Facts { first_priority: ny::todays_three(&daily).into_iter().next(), open_tasks: ny::open_tasks(&daily).len(), ..Default::default() };
+        for (date, text) in ny::upcoming_events(&events) {
+            match ny::days_between(today, &date) {
+                Some(0) => facts.today_events.push(text),
+                Some(1) => facts.tomorrow_events.push(text),
+                _ => {}
+            }
+        }
+        Some(facts)
+    }
+
     /// Regathers the saved home data unless that is already happening.
     async fn refresh_home(&self, asked_for: bool) {
         if let Ok(_one) = self.home.building.try_lock() {

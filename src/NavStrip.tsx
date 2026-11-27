@@ -38,7 +38,7 @@ export function weekOf(date: string): { iso: string; label: string; day: number 
   });
 }
 
-/** The week's days (today highlighted), then Needs you and every page, all as links. */
+/** The week's days (today highlighted), then every page, all as links. */
 export default function NavStrip({ data, route }: { data: NeedsYou | null; route: Route }) {
   if (!data) return <div className="loki-navstrip" />;
   const today = data.date;
@@ -52,9 +52,6 @@ export default function NavStrip({ data, route }: { data: NeedsYou | null; route
         </button>
       ))}
       <span className="loki-topnav-sep" aria-hidden="true" />
-      <button type="button" className={`loki-navpage needs ${route.name === "needs" || route.name === "needslist" ? "on" : ""}`} onClick={() => navigate("/needs")}>
-        Needs you ({data.items.length})
-      </button>
       {NAV_ORDER.filter((k) => kinds.has(k as never)).map((k) => {
         const href = k === "shape" ? `/day/${today}` : `/b/${slugOf(k)}`;
         const on = k === "shape" ? onDay(today) : route.name === "brief" && route.slug === slugOf(k);

@@ -1473,3 +1473,11 @@ option { background-color: #0d1f2b; color: #f3e6d4; }
 .ob-card a { color: var(--accent, #f0b98a); }
 .ob-card code { font-size: 0.82rem; }
 @media (max-width: 520px) { .ob-card { padding: 18px 16px; } .ob-grid2 { grid-template-columns: 1fr; } }
+
+/* Everyday pages up front; the rest behind "More" */
+.loki-mainnav { flex: 0 1 auto; margin-left: auto; max-width: 100%; }
+.loki-home > .loki-mainnav { margin: 0 auto; flex: 0 0 auto; }
+.loki-more { margin-top: 0.55rem; width: 100%; }
+.loki-home-all { background: none; border: 1px solid var(--line); border-radius: 999px; color: var(--text-dim); font: inherit; font-size: 0.8rem; padding: 0.3rem 0.8rem; cursor: pointer; }
+.loki-home-all:hover { color: var(--text); border-color: var(--line-2); }
+.loki-topnav-row { flex-wrap: wrap; }

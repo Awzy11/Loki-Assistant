@@ -450,6 +450,26 @@ pub struct Config {
     pub agent: AgentConfig,
     #[serde(default)]
     pub speech: crate::speech::SpeechConfig,
+    #[serde(default)]
+    pub proactive: ProactiveConfig,
+}
+
+/// `[proactive]`: notifications Loki sends on its own (see `proactive`). Times are the server's local "HH:MM"; "" turns one off.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(default)]
+pub struct ProactiveConfig {
+    pub enabled: bool,
+    pub morning: String,
+    pub events: String,
+    pub evening: String,
+    /// Put event and task titles in the notification (they show on a lock screen). Off: counts only.
+    pub show_titles: bool,
+}
+
+impl Default for ProactiveConfig {
+    fn default() -> Self {
+        Self { enabled: false, morning: "07:30".into(), events: "17:00".into(), evening: "20:00".into(), show_titles: false }
+    }
 }
 
 impl Config {
