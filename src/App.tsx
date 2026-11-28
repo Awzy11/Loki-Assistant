@@ -45,7 +45,7 @@ import NeedsPage from "./NeedsPage";
 import BriefingPage from "./BriefingPage";
 import MailReviewPage from "./MailReviewPage";
 import MailDashboard from "./MailDashboard";
-import NotesDock from "./NotesDock";
+import CaptureDock from "./CaptureDock";
 import NewsDashboard from "./NewsDashboard";
 import LeadsDashboard from "./LeadsDashboard";
 import { RunContext } from "./routines";
@@ -1051,7 +1051,7 @@ function App() {
     </main>
     </RefreshContext.Provider>
     </RunContext.Provider>
-    <NotesDock />
+    <CaptureDock />
     </div>
   );
 }

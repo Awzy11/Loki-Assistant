@@ -2149,6 +2149,50 @@ impl Core {
         }
     }
 
+    /// Today's captures, from the daily note.
+    pub async fn captures(&self) -> serde_json::Value {
+        let profile = crate::profile::get();
+        let path = profile.daily_path(&crate::needs_you::clock().date);
+        let note = self.obsidian.read_file(&path).await.unwrap_or_default();
+        serde_json::json!({ "path": path, "items": crate::captures::list(&note, &profile.daily.sections.captures) })
+    }
+
+    /// Adds one capture to today's note, or to an Inbox note when today's doesn't exist yet.
+    pub async fn add_capture(&self, text: &str) -> Result<serde_json::Value, String> {
+        // two quick captures must not overwrite each other
+        static ONE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+        let _one = ONE.lock().await;
+        let profile = crate::profile::get();
+        let now = crate::needs_you::clock();
+        let time = format!("{:02}{:02}", now.minutes / 60, now.minutes % 60);
+        let bullet = crate::captures::bullet(&time, text).ok_or("There is nothing to capture.")?;
+        let heading = &profile.daily.sections.captures;
+        let daily = profile.daily_path(&now.date);
+        let (path, message) = match self.obsidian.read_file(&daily).await {
+            Ok(note) => {
+                let new = crate::captures::insert(&note, heading, &bullet);
+                // a "-" placeholder is the only line that may be replaced
+                let kept: String = note.lines().filter(|l| !matches!(l.trim(), "-" | "*")).collect::<Vec<_>>().join("\n");
+                if !crate::extract::preserves(&kept, &new) {
+                    return Err("stopped: the edit would have changed existing lines in today's note. Nothing was written.".into());
+                }
+                self.obsidian.put_content(&daily, &new).await.map_err(|e| e.to_string())?;
+                (daily, "Captured in today's note.".to_string())
+            }
+            // only a note that truly isn't there falls back; any other failure keeps the text on screen
+            Err(e) if e.to_string().contains("404") => {
+                let inbox = format!("{}/Captures {}.md", profile.vault.inbox, now.date);
+                self.obsidian.append_content(&inbox, &format!("{bullet}\n")).await.map_err(|e| e.to_string())?;
+                let msg = format!("Today's note doesn't exist yet, so this went to {inbox}.");
+                (inbox, msg)
+            }
+            Err(e) => return Err(e.to_string()),
+        };
+        let note = self.obsidian.read_file(&path).await.unwrap_or_default();
+        let items = if path.starts_with(&format!("{}/", profile.vault.inbox)) { note.lines().filter_map(|l| l.strip_prefix("- ").map(String::from)).collect() } else { crate::captures::list(&note, heading) };
+        Ok(serde_json::json!({ "path": path, "items": items, "message": message }))
+    }
+
     /// First local (non-cloud) model, for work that must never reach a cloud one.
     pub fn local_llm(&self) -> Option<Arc<dyn LlmProvider>> {
         std::iter::once(&self.llm).chain(self.fallbacks.iter()).find(|p| !p.is_cloud()).cloned()

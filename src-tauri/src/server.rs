@@ -325,6 +325,7 @@ pub fn router(core: Arc<Core>, static_dir: Option<PathBuf>) -> Router {
         .route("/api/v1/leads/{*rest}", axum::routing::any(v1_leads_proxy))
         .route("/api/v1/tasks/mark", post(v1_tasks_mark))
         .route("/api/v1/backlog/item", get(v1_backlog_item).post(v1_backlog_edit))
+        .route("/api/v1/captures", get(v1_captures).post(v1_add_capture))
         .route("/api/v1/notes/find", get(v1_notes_find))
         .route("/api/v1/notes/plan", post(v1_notes_plan))
         .route("/api/v1/notes/apply", post(v1_notes_apply))
@@ -820,6 +821,21 @@ struct BacklogEditRequest {
 /// `POST /api/v1/backlog/item` — save, comment on, set the status of, or close one backlog item.
 async fn v1_backlog_edit(State(core): State<Arc<Core>>, Json(r): Json<BacklogEditRequest>) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
     core.backlog_edit(&r.path, &r.action, &r.content, &r.base, &r.comment, &r.status).await.map(|m| Json(serde_json::json!({ "message": m }))).map_err(|e| (StatusCode::BAD_REQUEST, e))
+}
+
+/// `GET /api/v1/captures` — today's captures.
+async fn v1_captures(State(core): State<Arc<Core>>) -> Json<serde_json::Value> {
+    Json(core.captures().await)
+}
+
+#[derive(Deserialize)]
+struct CaptureRequest {
+    text: String,
+}
+
+/// `POST /api/v1/captures` — add one capture to today's note.
+async fn v1_add_capture(State(core): State<Arc<Core>>, Json(r): Json<CaptureRequest>) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    core.add_capture(&r.text).await.map(Json).map_err(|e| (StatusCode::BAD_REQUEST, e))
 }
 
 #[derive(Deserialize)]

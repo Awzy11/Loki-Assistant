@@ -1415,13 +1415,22 @@ option { background-color: #0d1f2b; color: #f3e6d4; }
 .nt-prop label { display: grid; gap: 4px; font-size: 13px; }
 .nt-head { display: flex !important; gap: 8px; align-items: center; }
 
-/* notes dock, bottom-left on every tab */
+/* capture dock: bottom-left until dragged elsewhere */
 .nd { position: fixed; left: 12px; bottom: 12px; z-index: 50; }
 .nd-tab { display: inline-flex; align-items: center; gap: 6px; padding: 8px 14px; border-radius: 999px; border: 1px solid var(--line-2); background: var(--bg1, #0f2630); color: var(--text); font: inherit; font-size: 13px; cursor: pointer; box-shadow: 0 6px 20px rgba(0, 0, 0, .4); }
 .nd-dot { width: 8px; height: 8px; border-radius: 50%; background: #e6a04b; display: inline-block; }
 .nd-panel { width: min(520px, calc(100vw - 24px)); max-height: 78vh; display: flex; flex-direction: column; background: var(--bg1, #0f2630); border: 1px solid var(--line-2); border-radius: 14px; box-shadow: 0 16px 48px rgba(0, 0, 0, .5); }
 .nd-panel[hidden] { display: none; }
-.nd-panel header { display: flex; justify-content: space-between; align-items: center; padding: 10px 14px; border-bottom: 1px solid var(--line-2); }
+.nd-panel header { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; padding: 10px 14px; border-bottom: 1px solid var(--line-2); cursor: move; touch-action: none; user-select: none; }
+.nd-body[hidden] { display: none; }
+.nd-tab { touch-action: none; user-select: none; }
+.nd-tabs, .nd-actions { display: flex; gap: 6px; }
+.nd-tabs .on { border-color: var(--accent-hi, #f0b98a); color: var(--accent-hi, #f0b98a); }
+.nd-tabs .nd-dot { margin-left: 5px; }
+.nd-capture { width: 100%; box-sizing: border-box; resize: vertical; font: inherit; color: var(--text); background: transparent; border: 1px solid var(--line-2); border-radius: 8px; padding: 8px 10px; }
+.nd-save { display: flex; gap: 10px; align-items: center; margin-top: 8px; }
+.nd-list { list-style: none; margin: 12px 0 0; padding: 0; display: grid; gap: 6px; font-size: 13px; }
+.nd-list li { white-space: pre-wrap; overflow-wrap: anywhere; border-top: 1px solid var(--line); padding-top: 6px; }
 .nd-body { overflow: auto; padding: 12px 14px; }
 .nd .nt-text { min-height: 24vh; }
 .nd .nt-prop-text { min-height: 16vh; }

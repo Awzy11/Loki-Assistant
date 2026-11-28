@@ -898,6 +898,20 @@ export async function getNudges(): Promise<{ id: string; title: string; body: st
   return (await res.json()).recent ?? [];
 }
 
+export type Captures = { path: string; items: string[]; message?: string };
+
+export async function getCaptures(): Promise<Captures> {
+  const res = await fetch("/api/v1/captures", { headers: authHeaderIfPresent() });
+  if (!res.ok) throw new Error(await res.text());
+  return res.json();
+}
+
+export async function addCapture(text: string): Promise<Captures> {
+  const res = await fetch("/api/v1/captures", { method: "POST", headers: { "Content-Type": "application/json", ...authHeaderIfPresent() }, body: JSON.stringify({ text }) });
+  if (!res.ok) throw new Error(await res.text());
+  return res.json();
+}
+
 export async function getNeedsYou(): Promise<NeedsYou> {
   const res = await fetch("/api/v1/needs-you", { headers: authHeaderIfPresent() });
   if (!res.ok) throw new Error(await res.text());
