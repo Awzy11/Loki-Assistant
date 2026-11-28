@@ -92,6 +92,19 @@ async fn device_call(name: String, input: serde_json::Value) -> Result<String, S
         .map_err(|e| e.to_string())?
 }
 
+/// Shows a system notification on this machine (`notify-send`). The text is passed as arguments, never through a shell.
+#[tauri::command]
+fn notify(title: String, body: String) -> Result<(), String> {
+    let clip = |s: &str, n: usize| s.chars().take(n).collect::<String>().replace('<', "‹").replace('>', "›").replace('&', "+");
+    std::process::Command::new("notify-send")
+        .args(["--app-name=Loki", "--icon=loki", "--"])
+        .arg(clip(&title, 120))
+        .arg(clip(&body, 600))
+        .status()
+        .map_err(|e| format!("couldn't run notify-send: {e}"))
+        .and_then(|s| s.success().then_some(()).ok_or_else(|| format!("notify-send exited with {s}")))
+}
+
 /// Loki's desktop app is a thin native shell (2026-08-30) — no embedded `Core`, no local
 /// knowledge store, no local Ollama/Obsidian credentials on this machine at all. It just opens
 /// a window pointed at a real `loki-server` instance's URL (`config::DesktopConfig`). The
@@ -122,7 +135,7 @@ pub fn run() {
 
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
-        .invoke_handler(tauri::generate_handler![capture_screenshot, device_call])
+        .invoke_handler(tauri::generate_handler![capture_screenshot, device_call, notify])
         .setup(move |app| {
             use tauri_plugin_opener::OpenerExt;
             // This window is a view on the server's web app. Anything that leaves that origin (a Gmail, news or

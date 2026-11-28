@@ -44,6 +44,16 @@ pub fn due(c: &ProactiveConfig, now: u32, today: &str, sent: &HashMap<String, St
         .collect()
 }
 
+/// A few titles, shortened, so a notification stays readable.
+fn list(items: &[String]) -> String {
+    const SHOWN: usize = 4;
+    let mut out: Vec<String> = items.iter().take(SHOWN).map(|t| if t.chars().count() > 70 { format!("{}…", t.chars().take(69).collect::<String>().trim_end()) } else { t.clone() }).collect();
+    if items.len() > SHOWN {
+        out.push(format!("+{} more", items.len() - SHOWN));
+    }
+    out.join("; ")
+}
+
 fn plural(n: usize, one: &str) -> String {
     format!("{n} {one}{}", if n == 1 { "" } else { "s" })
 }
@@ -53,23 +63,24 @@ fn plural(n: usize, one: &str) -> String {
 pub struct Facts {
     pub first_priority: Option<String>,
     pub open_tasks: usize,
+    pub open_titles: Vec<String>,
     pub today_events: Vec<String>,
     pub tomorrow_events: Vec<String>,
 }
 
 /// The notification for `kind`, or nothing when there is nothing worth saying. Note text is included only with `show_titles`.
 pub fn message(kind: Kind, f: &Facts, show_titles: bool) -> Option<Value> {
-    let titled = |head: String, items: &[String]| if show_titles && !items.is_empty() { format!("{head}: {}", items.join("; ")) } else { head };
+    let titled = |head: String, items: &[String]| if show_titles && !items.is_empty() { format!("{head}: {}", list(items)) } else { head };
     let (title, body, url) = match kind {
         Kind::Morning => {
             let mut parts = Vec::new();
             if f.open_tasks > 0 {
-                parts.push(plural(f.open_tasks, "task") + " on today's note");
+                parts.push(titled(plural(f.open_tasks, "task") + " on today's note", &f.open_titles));
             }
             if !f.today_events.is_empty() {
                 parts.push(titled(plural(f.today_events.len(), "dated event") + " today", &f.today_events));
             }
-            if let (true, Some(p)) = (show_titles, &f.first_priority) {
+            if let (true, Some(p), true) = (show_titles, &f.first_priority, f.open_titles.is_empty()) {
                 parts.push(format!("First up: {p}"));
             }
             if parts.is_empty() {
@@ -87,7 +98,7 @@ pub fn message(kind: Kind, f: &Facts, show_titles: bool) -> Option<Value> {
             if f.open_tasks == 0 {
                 return None;
             }
-            ("Closing the day", format!("{} still open. Open Today to tick or move them whenever suits.", plural(f.open_tasks, "task")), "/day")
+            ("Closing the day", titled(format!("{} still open", plural(f.open_tasks, "task")), &f.open_titles), "/day")
         }
     };
     Some(json!({ "title": title, "body": body, "url": url, "tag": format!("proactive-{}", kind.name()) }))
@@ -95,6 +106,49 @@ pub fn message(kind: Kind, f: &Facts, show_titles: bool) -> Option<Value> {
 
 fn state_path() -> Option<std::path::PathBuf> {
     Some(crate::paths::data_dir()?.join("loki").join("proactive.json"))
+}
+
+/// How long a sent nudge is still handed to a desktop app that was closed when it went out.
+const RECENT_SECS: u64 = 12 * 3600;
+
+fn recent_path() -> Option<std::path::PathBuf> {
+    Some(crate::paths::data_dir()?.join("loki").join("proactive_recent.json"))
+}
+
+fn load_log() -> Vec<Value> {
+    recent_path().and_then(|p| std::fs::read_to_string(p).ok()).and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default()
+}
+
+fn unix_now() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
+}
+
+/// Keeps a sent message so the desktop app can show it too. The file holds note titles, so only the owner can read it.
+pub fn remember(message: &Value, date: &str) {
+    let Some(path) = recent_path() else { return };
+    let mut log = load_log();
+    let mut entry = message.clone();
+    entry["id"] = json!(format!("{date}-{}", message["tag"].as_str().unwrap_or("nudge")));
+    entry["at"] = json!(unix_now());
+    log.push(entry);
+    let skip = log.len().saturating_sub(10);
+    if let Err(e) = std::fs::write(&path, serde_json::to_vec(&log[skip..]).unwrap_or_default()) {
+        eprintln!("[loki-debug] proactive: couldn't save the recent list: {e}");
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600));
+    }
+}
+
+fn still_fresh(log: Vec<Value>, now: u64) -> Vec<Value> {
+    log.into_iter().filter(|m| m["at"].as_u64().is_some_and(|at| now.saturating_sub(at) < RECENT_SECS)).collect()
+}
+
+/// Nudges from the last 12 hours.
+pub fn recent() -> Vec<Value> {
+    still_fresh(load_log(), unix_now())
 }
 
 pub fn load_sent() -> HashMap<String, String> {
@@ -134,6 +188,15 @@ mod tests {
         let mut c = on();
         c.morning = String::new();
         assert!(due(&c, 8 * 60, "e", &sent).is_empty());
+    }
+
+    #[test]
+    fn titles_are_shortened_and_old_nudges_expire() {
+        let f = Facts { open_tasks: 6, open_titles: (1..=6).map(|i| format!("task {i}")).collect(), ..Facts::default() };
+        assert_eq!(message(Kind::Evening, &f, true).unwrap()["body"], "6 tasks still open: task 1; task 2; task 3; task 4; +2 more");
+        assert_eq!(message(Kind::Evening, &f, false).unwrap()["body"], "6 tasks still open");
+        assert!(list(&["x".repeat(100)]).chars().count() == 70);
+        assert_eq!(still_fresh(vec![json!({"at": 100}), json!({"at": 100_000})], 100_100).len(), 1);
     }
 
     #[test]

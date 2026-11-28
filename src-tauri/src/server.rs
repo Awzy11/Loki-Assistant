@@ -307,6 +307,7 @@ pub fn router(core: Arc<Core>, static_dir: Option<PathBuf>) -> Router {
         .route("/api/v1/permissions/workspaces/grant", post(ws_grant))
         .route("/api/v1/permissions/workspaces/revoke", post(ws_revoke))
         .route("/api/v1/needs-you", get(v1_needs_you))
+        .route("/api/v1/proactive", get(v1_proactive))
         .route("/api/v1/needs-you/decision", post(v1_needs_you_decision))
         .route("/api/v1/day", get(v1_day))
         .route("/api/v1/mail/status", get(v1_mail_status))
@@ -735,6 +736,10 @@ async fn v1_audit_settings(Json(req): Json<AuditSettingsRequest>) -> Result<Stat
 }
 
 /// `GET /api/v1/needs-you` — the ranked "Needs you" list (see `needs_you.rs`).
+async fn v1_proactive() -> Json<serde_json::Value> {
+    Json(serde_json::json!({ "recent": crate::proactive::recent() }))
+}
+
 async fn v1_needs_you(State(core): State<Arc<Core>>) -> Json<serde_json::Value> {
     Json(core.needs_you().await)
 }

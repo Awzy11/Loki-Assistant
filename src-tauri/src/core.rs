@@ -1635,8 +1635,7 @@ impl Core {
             return;
         }
         if !crate::push::configured() {
-            eprintln!("[loki-debug] proactive: enabled, but phone notifications are not set up, so nothing will be sent");
-            return;
+            eprintln!("[loki-debug] proactive: phone notifications are not set up; nudges reach the desktop app only");
         }
         let core = self.clone();
         tokio::spawn(async move {
@@ -1647,6 +1646,7 @@ impl Core {
                     // A note that can't be read is tried again on the next round.
                     let Some(facts) = core.proactive_facts(&now.date).await else { continue };
                     if let Some(message) = pro::message(kind, &facts, config.show_titles) {
+                        pro::remember(&message, &now.date);
                         crate::push::send_in_background(message);
                         sent.insert(kind.name().to_string(), now.date.clone());
                         pro::save_sent(&sent);
@@ -1662,7 +1662,8 @@ impl Core {
         let events = self.obsidian.read_file(&crate::profile::get().events_path()).await.ok()?;
         // No daily note yet is normal early in the day.
         let daily = self.obsidian.read_file(&crate::profile::get().daily_path(today)).await.unwrap_or_default();
-        let mut facts = crate::proactive::Facts { first_priority: ny::todays_three(&daily).into_iter().next(), open_tasks: ny::open_tasks(&daily).len(), ..Default::default() };
+        let open: Vec<String> = ny::open_tasks(&daily).into_iter().map(|t| t.text).collect();
+        let mut facts = crate::proactive::Facts { first_priority: ny::todays_three(&daily).into_iter().next(), open_tasks: open.len(), open_titles: open, ..Default::default() };
         for (date, text) in ny::upcoming_events(&events) {
             match ny::days_between(today, &date) {
                 Some(0) => facts.today_events.push(text),

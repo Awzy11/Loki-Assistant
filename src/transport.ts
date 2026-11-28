@@ -891,6 +891,13 @@ export type NeedsYou = {
   focus: { current: { start: string; end: string; type: string; what: string } | null; next: { start: string; end: string; type: string; what: string } | null };
 };
 
+/** Nudges Loki sent on its own in the last 12 hours. */
+export async function getNudges(): Promise<{ id: string; title: string; body: string; url: string }[]> {
+  const res = await fetch("/api/v1/proactive", { headers: authHeaderIfPresent() });
+  if (!res.ok) return [];
+  return (await res.json()).recent ?? [];
+}
+
 export async function getNeedsYou(): Promise<NeedsYou> {
   const res = await fetch("/api/v1/needs-you", { headers: authHeaderIfPresent() });
   if (!res.ok) throw new Error(await res.text());

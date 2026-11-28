@@ -41,9 +41,24 @@ export function playChime() {
   }
 }
 
-/** A system notification, only if the page isn't visible and permission was granted. */
-export function desktopNotify(title: string, body: string, onClick: () => void) {
+/** True in the desktop app, whose window can raise real system notifications. */
+export async function inDesktopApp(): Promise<boolean> {
   try {
+    const { isTauri } = await import("@tauri-apps/api/core");
+    return isTauri();
+  } catch {
+    return false;
+  }
+}
+
+/** A system notification: through the desktop app when this is it, otherwise the browser's (if permission was granted). */
+export async function desktopNotify(title: string, body: string, onClick: () => void) {
+  try {
+    if (await inDesktopApp()) {
+      const { invoke } = await import("@tauri-apps/api/core");
+      await invoke("notify", { title, body });
+      return;
+    }
     if (typeof Notification === "undefined" || Notification.permission !== "granted") return;
     const n = new Notification(title, { body, icon: "/icon-192.png?v=2", tag: "loki-turn" });
     n.onclick = () => {
@@ -52,12 +67,13 @@ export function desktopNotify(title: string, body: string, onClick: () => void) 
       n.close();
     };
   } catch {
-    // not supported in this webview
+    // not supported here (an older desktop app, or no notification service)
   }
 }
 
 export async function askDesktopPermission(): Promise<boolean> {
   try {
+    if (await inDesktopApp()) return true;
     if (typeof Notification === "undefined") return false;
     if (Notification.permission === "granted") return true;
     return (await Notification.requestPermission()) === "granted";

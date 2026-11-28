@@ -54,6 +54,7 @@ import DayPage from "./DayPage";
 import ChatLanding from "./ChatLanding";
 import Toast, { type ToastData } from "./Toast";
 import { desktopNotify, getAlertPrefs, playChime } from "./alerts";
+import { useNudges } from "./useNudges";
 import TopNav from "./TopNav";
 import { navigate, parseRoute, usePath } from "./router";
 import { useNeeds } from "./useNeeds";
@@ -123,6 +124,7 @@ function App() {
   // Real URLs: / is Home, /needs, /b/<card>, /chat, /reports, /lessons, /settings (see router.ts).
   const route = parseRoute(usePath());
   const needs = useNeeds(loggedIn);
+  useNudges(loggedIn);
   const sessionsRef = useRef<SessionSummary[]>([]);
   // Messages typed while a reply is still running wait here and go out, in order, when it finishes.
   const [queue, setQueue] = useState<{ id: number; sid: string; text: string }[]>([]);
@@ -493,6 +495,10 @@ function App() {
   /** Events common to our own turn and a turn another client is running here. */
   function handleLiveEvent(ev: StreamEvent) {
     const blocks = liveRef.current;
+    // An approval is waiting and this window isn't in front: say so (the tool's name only, never its content).
+    if (ev.type === "permission_request" && getAlertPrefs().desktop && (document.hidden || !document.hasFocus())) {
+      void desktopNotify("Loki needs your approval", ev.tool.replace(/^mcp__/, "").replace(/__/g, " · "), () => navigate("/chat"));
+    }
     switch (ev.type) {
       case "status":
         setLiveStatus(ev.message);
