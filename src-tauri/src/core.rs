@@ -597,8 +597,8 @@ impl Core {
     // ---- engine picker ----
 
     /// The engine this conversation uses: its own choice, else the server default, else `auto`.
-    /// The engine a routine asks for with its `engine:` line, or `None` to leave the conversation alone. Only `claude` and `claude:<model>`
-    /// exist so far. It beats the global default engine (a default is not a choice about this routine) but never a choice the person made
+    /// The engine a routine asks for with its `engine:` line, or `None` to leave the conversation alone: `claude`, `claude:<model>`
+    /// or a local `ollama:<model>`. It beats the global default engine (a default is not a choice about this routine) but never a choice the person made
     /// for this conversation (a picked engine, or the `/exit` local-only switch), and it needs Claude to be set up.
     pub fn routine_engine(&self, hint: &str, session_id: &str, force_local: bool) -> Option<String> {
         let own = self.sessions.lock().unwrap().get(session_id).and_then(|s| s.engine.clone());
@@ -943,7 +943,11 @@ impl Core {
         if let Some(hint) = expansion.as_ref().and_then(|e| e.engine.as_deref()) {
             if let Some(wanted) = self.routine_engine(hint, session_id, force_local) {
                 if self.set_engine(Some(session_id), &wanted).await.is_ok() {
-                    emit(sink, ChatEvent::Status { message: "This routine needs a stronger model than your local one, so this conversation uses Claude.".into() });
+                    let message = match wanted.strip_prefix("ollama:") {
+                        Some(model) => format!("This routine runs on the local model {model}, so this conversation uses it."),
+                        None => "This routine needs a stronger model than your local one, so this conversation uses Claude.".to_string(),
+                    };
+                    emit(sink, ChatEvent::Status { message });
                 }
             }
         }
@@ -2664,7 +2668,14 @@ fn now_unix_nanos() -> u128 {
 
 /// See `Core::routine_engine`.
 fn pick_routine_engine(hint: &str, own_engine: Option<&str>, force_local: bool, claude_enabled: bool, models: &[String], default_model: Option<&str>) -> Option<String> {
-    if force_local || !claude_enabled || own_engine.is_some() {
+    if own_engine.is_some() {
+        return None;
+    }
+    // A local model (`ollama:<name>`) keeps the conversation on this machine, so it applies even in local-only mode.
+    if hint.trim().strip_prefix("ollama:").is_some_and(|m| !m.trim().is_empty()) {
+        return Some(hint.trim().to_string());
+    }
+    if force_local || !claude_enabled {
         return None;
     }
     let asked = hint.trim().strip_prefix("claude")?;
@@ -2700,5 +2711,14 @@ mod routine_engine_tests {
         assert_eq!(pick_routine_engine("claude", None, false, false, &models(), None), None, "Claude is not set up");
         assert_eq!(pick_routine_engine("claude:gpt", None, false, true, &models(), None), None);
         assert_eq!(pick_routine_engine("gemini", None, false, true, &models(), None), None);
+    }
+
+    #[test]
+    fn a_routine_can_ask_for_a_local_model() {
+        let want = Some("ollama:big-model:35b");
+        assert_eq!(pick_routine_engine("ollama:big-model:35b", None, false, false, &models(), None).as_deref(), want);
+        assert_eq!(pick_routine_engine("ollama:big-model:35b", None, true, true, &models(), None).as_deref(), want, "local-only mode still allows a local model");
+        assert_eq!(pick_routine_engine("ollama:big-model:35b", Some("configured"), false, true, &models(), None), None, "the person's pick stays");
+        assert_eq!(pick_routine_engine("ollama:", None, false, true, &models(), None), None);
     }
 }
