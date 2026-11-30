@@ -9,6 +9,7 @@ use crate::permissions::Tier;
 use crate::providers::{LlmProvider, Message};
 use tools::{ToolCtx, ToolRegistry};
 
+mod claim;
 mod guard;
 mod pipe;
 
@@ -284,6 +285,9 @@ pub async fn run_turn(
     let mut piped: Vec<(String, String)> = Vec::new();
     // Tools that changed something this turn (see `FailedAfterWrites`).
     let mut changed: Vec<String> = Vec::new();
+    // Whether any change actually succeeded this turn, and whether the model was already asked about a false report (see `claim`).
+    let mut wrote = false;
+    let mut asked_about_claim = false;
 
     // Whether anything in this conversation came from outside (see `safety`): from then on writes and commands ask again.
     let safety = crate::safety::settings();
@@ -378,6 +382,24 @@ pub async fn run_turn(
                 emit(sink, ChatEvent::Reset);
                 emit(sink, ChatEvent::TextDelta { text: cleaned.clone() });
                 reply.content = cleaned;
+            }
+            match claim::check(&reply.content, wrote, asked_about_claim, !is_last_round && round + 2 < max_rounds) {
+                claim::Verdict::AskAgain => {
+                    eprintln!("[loki-debug] reply reports a change but nothing was written; asking the model again");
+                    asked_about_claim = true;
+                    emit(sink, ChatEvent::Reset);
+                    emit(sink, ChatEvent::Status { message: "The reply reported a change that wasn't made. Asking the model to do it or correct itself…".into() });
+                    // Only in this request's working copy: the false reply and the check are not kept in the conversation.
+                    context_for_model.push(reply);
+                    context_for_model.push(Message::user(claim::NUDGE.to_string()));
+                    continue;
+                }
+                claim::Verdict::Mark => {
+                    eprintln!("[loki-debug] reply still reports a change that wasn't made; marking it");
+                    reply.content.push_str(claim::NOTE);
+                    emit(sink, ChatEvent::TextDelta { text: claim::NOTE.to_string() });
+                }
+                claim::Verdict::Fine => {}
             }
             let final_text = reply.content.clone();
             history.push(reply.clone());
@@ -512,6 +534,7 @@ pub async fn run_turn(
                 }
                 registry.execute(&name, &effective_args, ctx).await
             };
+            wrote |= !result.starts_with("error:") && changes_things(registry.tier_of(&name));
             // Automatic activity log: one line per vault write, in code (best effort, never fails the call).
             if let Some((tool, path)) = crate::activity_log::vault_write(&name, &effective_args) {
                 crate::activity_log::record(ctx.obsidian, &tool, &path, !result.starts_with("error:"), &effective_args).await;
