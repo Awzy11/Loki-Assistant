@@ -1968,6 +1968,150 @@ impl Core {
         Ok(results)
     }
 
+    /// A note's text, or `None` when it doesn't exist. Any other failure is an error, so it is never mistaken for a missing note.
+    async fn read_if_there(&self, path: &str) -> Result<Option<String>, String> {
+        match self.obsidian.read_file(path).await {
+            Ok(t) => Ok(Some(t)),
+            Err(e) if e.to_string().contains("404") => Ok(None),
+            Err(e) => Err(format!("couldn't read {path}: {e}")),
+        }
+    }
+
+    /// Yesterday's note, wherever it is (the daily folder, or the archive once its week is closed).
+    async fn earlier_note(&self, date: &str) -> String {
+        let p = crate::profile::get();
+        if let Ok(Some(t)) = self.read_if_there(&p.daily_path(date)).await {
+            return t;
+        }
+        match conversation_log::date_format_for(date, "%G-W%V") {
+            Some(week) => self.read_if_there(&p.archived_daily_path(&week, date)).await.ok().flatten().unwrap_or_default(),
+            None => String::new(),
+        }
+    }
+
+    /// A day's note, or a new one made from the daily template (not yet written).
+    async fn note_or_template(&self, date: &str) -> Result<(String, bool), String> {
+        let p = crate::profile::get();
+        if let Some(t) = self.read_if_there(&p.daily_path(date)).await? {
+            return Ok((t, true));
+        }
+        let template = self.read_if_there(&p.daily_template_path()).await?.ok_or("the daily note template is missing")?;
+        let fmt = |f: &str| conversation_log::date_format_for(date, f).unwrap_or_default();
+        Ok((crate::routine_forms::from_template(&template, date, &fmt("%A"), &fmt("%b%d")), false))
+    }
+
+    fn form_day(kind: &str, date: &str) -> Result<(String, String, String), String> {
+        if kind != "bod" && kind != "eod" {
+            return Err("there are forms for the morning (bod) and evening (eod) routines only".into());
+        }
+        let today = conversation_log::date_format("%Y-%m-%d").unwrap_or_default();
+        let date = if date.trim().is_empty() { today } else { date.trim().to_string() };
+        if !crate::extract::is_date(&date) {
+            return Err("date must be YYYY-MM-DD".into());
+        }
+        let shift = |by: &str| conversation_log::date_format_for(&format!("{date} {by}"), "%Y-%m-%d").ok_or_else(|| format!("not a real date: {date}"));
+        Ok((shift("-1 day")?, date.clone(), shift("+1 day")?))
+    }
+
+    /// What a routine form starts with.
+    pub async fn routine_form(&self, kind: &str, date: &str) -> Result<serde_json::Value, String> {
+        use crate::routine_forms as rf;
+        let (before, date, after) = Self::form_day(kind, date)?;
+        let n = rf::Names::from_profile();
+        let (note, exists) = self.note_or_template(&date).await?;
+        let mut v = rf::read(&note, &n);
+        let yesterday = self.earlier_note(&before).await;
+        let events = self.read_if_there(&crate::extract::events_path()).await?.unwrap_or_default();
+        let is_today = conversation_log::date_format("%Y-%m-%d").is_some_and(|t| t == date);
+        if kind == "bod" {
+            if v.focus.is_empty() {
+                v.focus = rf::event_blocks(&events, &date);
+            }
+            if v.weather.is_empty() && is_today {
+                v.weather = crate::needs_you::fetch_weather().await.map(|w| rf::weather_line(&w, 0)).unwrap_or_default();
+            }
+            let listed = v.tasks.iter().map(|t| rf::plain(&t.text).to_lowercase()).collect::<Vec<_>>();
+            v.carried = rf::bullets(&yesterday, &n.end_of_day, "Moved to backlog").into_iter().filter(|c| !listed.iter().any(|t| t.contains(&rf::plain(c).to_lowercase()))).collect();
+        } else if let Some(next) = self.read_if_there(&crate::profile::get().daily_path(&after)).await? {
+            let t = rf::read(&next, &n);
+            v.tomorrow = t.mits;
+        }
+        let y = |h: &str, l: &str| {
+            let x = rf::field(&yesterday, h, l);
+            if rf::placeholder(&x) { String::new() } else { x }
+        };
+        Ok(serde_json::json!({
+            "kind": kind, "date": date, "path": crate::profile::get().daily_path(&date), "exists": exists, "values": v,
+            "yesterday": { "done": rf::bullets(&yesterday, &n.end_of_day, "Done"), "carry": y(&n.reflection, "Carry into tomorrow") },
+            "today_events": rf::event_blocks(&events, &date), "tomorrow_events": rf::event_blocks(&events, &after), "routines_section": n.routines,
+        }))
+    }
+
+    /// Writes a submitted form into the note (and, in the evening, prepares tomorrow's). No model is involved.
+    pub async fn routine_form_save(&self, kind: &str, date: &str, v: crate::routine_forms::Values) -> Result<Vec<String>, String> {
+        use crate::routine_forms as rf;
+        let (before, date, after) = Self::form_day(kind, date)?;
+        let n = rf::Names::from_profile();
+        let path = crate::profile::get().daily_path(&date);
+        let (note, exists) = self.note_or_template(&date).await?;
+        let new = if kind == "bod" { rf::apply_morning(&note, &v, &self.earlier_note(&before).await, &n)? } else { rf::apply_evening(&note, &v, &n)? };
+        let mut done = Vec::new();
+        self.write_checked(&path, &new).await?;
+        done.push(format!("{} {path}", if exists { "Updated" } else { "Created" }));
+        if kind == "eod" {
+            // Tomorrow's note is a second write: if it fails, today's is already saved and the person is told which part failed.
+            let next = async {
+                let tpath = crate::profile::get().daily_path(&after);
+                let (t, there) = self.note_or_template(&after).await?;
+                let events = self.read_if_there(&crate::extract::events_path()).await?.unwrap_or_default();
+                let moved: Vec<String> = v.tasks.iter().filter(|c| !c.done && c.moved).map(|c| rf::plain(&c.text)).collect();
+                let is_today = conversation_log::date_format("%Y-%m-%d").is_some_and(|x| x == date);
+                let weather = if is_today { crate::needs_you::fetch_weather().await.map(|w| rf::weather_line(&w, 1)).unwrap_or_default() } else { String::new() };
+                let out = rf::apply_tomorrow(&t, &v, &rf::event_blocks(&events, &after), &moved, &weather, &n)?;
+                if there && out == t {
+                    return Ok::<String, String>(format!("{tpath} already had everything"));
+                }
+                self.write_checked(&tpath, &out).await?;
+                Ok(format!("{} {tpath}", if there { "Added to" } else { "Created" }))
+            };
+            done.push(next.await.unwrap_or_else(|e| format!("Tomorrow's note was NOT written: {e}")));
+        }
+        Ok(done)
+    }
+
+    /// Writes a note, logs it, and reads it back before calling it saved.
+    async fn write_checked(&self, path: &str, content: &str) -> Result<(), String> {
+        let result = self.obsidian.put_content(path, content).await;
+        crate::activity_log::record(&self.obsidian, "routine_form", path, result.is_ok(), &serde_json::json!({ "path": path })).await;
+        result.map_err(|e| e.to_string())?;
+        let back = self.obsidian.read_file(path).await.map_err(|e| format!("{path} was written but couldn't be read back: {e}"))?;
+        // Activity logging may have appended to the end of today's note.
+        if !back.starts_with(content.trim_end()) {
+            return Err(format!("{path} doesn't match what was written; check it before relying on it"));
+        }
+        Ok(())
+    }
+
+    /// One field drafted by a LOCAL model, with no tools. Nothing is written.
+    pub async fn routine_form_draft(&self, kind: &str, date: &str, field: &str, v: crate::routine_forms::Values) -> Result<String, String> {
+        use crate::routine_forms as rf;
+        let (before, date, _) = Self::form_day(kind, date)?;
+        if !rf::DRAFT_FIELDS.contains(&field) {
+            return Err("that field isn't drafted".into());
+        }
+        let n = rf::Names::from_profile();
+        let provider = self.local_llm().ok_or("no local model is available")?;
+        let yesterday = if kind == "bod" { self.earlier_note(&before).await } else { self.earlier_note(&date).await };
+        let sheet = format!("{}/System/Personal Balance Sheet — Liabilities and Virtues.md", crate::profile::get().vault.reference);
+        let balance: String = if field == "gratitude" || field == "day_in_brief" { String::new() } else { self.read_if_there(&sheet).await?.unwrap_or_default().chars().take(6000).collect() };
+        let Some((system, user)) = rf::draft_prompt(field, &v, &yesterday, &balance, &n) else {
+            return Ok(String::new());
+        };
+        let msgs = vec![Message::system(system), Message::user(user)];
+        let reply = tokio::time::timeout(std::time::Duration::from_secs(90), provider.chat_low_effort(&msgs)).await.map_err(|_| "the local model took too long; type your own or try again".to_string())?.map_err(|e| e.to_string())?;
+        Ok(rf::clean_draft(&reply.content))
+    }
+
     /// Ticks, reopens or comments on one task in a daily or sprint note. Only that line changes.
     pub async fn mark_task(&self, path: &str, text: &str, section: &str, done: Option<bool>, comment: &str) -> Result<String, String> {
         if !crate::note_tasks::allowed_path(path) {

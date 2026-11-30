@@ -1196,6 +1196,11 @@ pub fn zotero_briefing(items: &[ZItem], now: i64) -> Option<Briefing> {
     Some(b)
 }
 
+/// The forecast's weather code in words.
+pub fn weather_word(code: i64) -> &'static str {
+    weather_text(code)
+}
+
 fn weather_text(code: i64) -> &'static str {
     match code {
         0 => "Clear",

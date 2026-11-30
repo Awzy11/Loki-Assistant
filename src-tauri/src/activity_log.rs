@@ -14,6 +14,7 @@ pub fn vault_write(name: &str, args: &Value) -> Option<(String, String)> {
     match name {
         "set_task" => return Some((name.to_string(), args["path"].as_str().filter(|p| !p.trim().is_empty()).map(String::from).or_else(today_note)?)),
         "add_calendar_event" => return Some((name.to_string(), crate::extract::events_path())),
+        "routine_form" => return Some((name.to_string(), args["path"].as_str()?.to_string())),
         _ => {}
     }
     let short = match name {

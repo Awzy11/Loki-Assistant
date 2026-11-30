@@ -322,6 +322,8 @@ pub fn router(core: Arc<Core>, static_dir: Option<PathBuf>) -> Router {
         .route("/api/v1/workflows/run", post(v1_workflow_run))
         .route("/api/v1/tools/call", post(v1_tools_call))
         .route("/api/v1/routines", get(v1_routines))
+        .route("/api/v1/routine-form", get(v1_routine_form).post(v1_routine_form_save))
+        .route("/api/v1/routine-form/draft", post(v1_routine_form_draft))
         .route("/api/v1/leads/{*rest}", axum::routing::any(v1_leads_proxy))
         .route("/api/v1/tasks/mark", post(v1_tasks_mark))
         .route("/api/v1/backlog/item", get(v1_backlog_item).post(v1_backlog_edit))
@@ -790,6 +792,39 @@ struct TaskMarkRequest {
 }
 
 /// `POST /api/v1/tasks/mark` — tick, reopen or comment on one checkbox task in a daily or sprint note.
+#[derive(Deserialize)]
+struct RoutineFormQuery {
+    kind: String,
+    #[serde(default)]
+    date: String,
+}
+
+#[derive(Deserialize)]
+struct RoutineFormRequest {
+    kind: String,
+    #[serde(default)]
+    date: String,
+    #[serde(default)]
+    field: String,
+    #[serde(default)]
+    values: crate::routine_forms::Values,
+}
+
+/// `GET /api/v1/routine-form` — what the morning or evening form starts with.
+async fn v1_routine_form(State(core): State<Arc<Core>>, Query(q): Query<RoutineFormQuery>) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    core.routine_form(&q.kind, &q.date).await.map(Json).map_err(|e| (StatusCode::BAD_REQUEST, e))
+}
+
+/// `POST /api/v1/routine-form` — writes a submitted form into the daily note.
+async fn v1_routine_form_save(State(core): State<Arc<Core>>, Json(r): Json<RoutineFormRequest>) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    core.routine_form_save(&r.kind, &r.date, r.values).await.map(|done| Json(serde_json::json!({ "done": done }))).map_err(|e| (StatusCode::BAD_REQUEST, e))
+}
+
+/// `POST /api/v1/routine-form/draft` — a local model drafts one field. Nothing is written.
+async fn v1_routine_form_draft(State(core): State<Arc<Core>>, Json(r): Json<RoutineFormRequest>) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    core.routine_form_draft(&r.kind, &r.date, &r.field, r.values).await.map(|text| Json(serde_json::json!({ "text": text }))).map_err(|e| (StatusCode::BAD_REQUEST, e))
+}
+
 async fn v1_tasks_mark(State(core): State<Arc<Core>>, Json(req): Json<TaskMarkRequest>) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
     core.mark_task(&req.path, &req.text, &req.section, req.done, &req.comment).await.map(|m| Json(serde_json::json!({ "message": m }))).map_err(|e| (StatusCode::BAD_REQUEST, e))
 }
