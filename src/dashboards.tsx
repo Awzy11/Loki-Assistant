@@ -1,7 +1,7 @@
 import { useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import { BarList, Kpis, Pills, type Opt } from "./dash";
 import { navigate } from "./router";
-import RoutineBar, { RunContext } from "./routines";
+import RoutineBar, { FORMS, RunContext } from "./routines";
 import BacklogItem from "./BacklogItem";
 import NewWorkflow from "./NewWorkflow";
 import TaskCheck from "./TaskCheck";
@@ -65,7 +65,7 @@ function RoutineList({ path, routines, want, section }: { path: string; routines
       {ordered.map((r) => (
         <div key={r.cmd} className={`td-routine ${r.done ? "done" : ""}`}>
           <TaskCheck path={path} text={r.text} section={section} done={r.done} />
-          <button type="button" className="td-run" onClick={() => run(r.cmd)} title={`Run ${r.cmd} in Loki`}>▶ <b>{r.cmd}</b> <span>{r.text.replace(r.cmd, "").replace(/^\s*—\s*/, "")}</span></button>
+          <button type="button" className="td-run" onClick={() => (FORMS[r.cmd] ? navigate(FORMS[r.cmd]) : run(r.cmd))} title={FORMS[r.cmd] ? `Open the ${r.cmd} form` : `Run ${r.cmd} in Loki`}>▶ <b>{r.cmd}</b> <span>{r.text.replace(r.cmd, "").replace(/^\s*—\s*/, "")}</span></button>
         </div>
       ))}
     </div>

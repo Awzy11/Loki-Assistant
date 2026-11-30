@@ -49,6 +49,7 @@ import CaptureDock from "./CaptureDock";
 import NewsDashboard from "./NewsDashboard";
 import LeadsDashboard from "./LeadsDashboard";
 import { RunContext } from "./routines";
+import RoutineForm from "./RoutineForm";
 import { RefreshContext } from "./refresh";
 import DayPage from "./DayPage";
 import ChatLanding from "./ChatLanding";
@@ -134,7 +135,7 @@ function App() {
   routeRef.current = route;
   const queueSid = getCurrentSessionId() ?? "";
   useEffect(() => {
-    const names: Record<string, string> = { home: "Home", needs: "Needs you", needslist: "Needs you", chat: "Chat", improve: "Improve", maildash: "Mail", newsdash: "News", leadsdash: "Leads", mailreview: "Inbox review", reports: "Reports", lessons: "Lessons", settings: "Settings", brief: "Briefing", day: "Day" };
+    const names: Record<string, string> = { home: "Home", needs: "Needs you", needslist: "Needs you", chat: "Chat", improve: "Improve", maildash: "Mail", newsdash: "News", leadsdash: "Leads", mailreview: "Inbox review", reports: "Reports", lessons: "Lessons", settings: "Settings", brief: "Briefing", day: "Day", routine: "Routine" };
     document.title = route.name === "home" ? "Loki" : `Loki — ${names[route.name] ?? ""}`;
   }, [route.name]);
   const [showTroubleshoot, setShowTroubleshoot] = useState(false);
@@ -775,6 +776,7 @@ function App() {
         <ContextPanel sessionId={currentId} report={ctxReport} onClose={() => setShowCtx(false)} onChanged={setCtxReport} onCompact={() => void send("/compact")} />
       )}
       {route.name === "home" && <HomePage data={needs.data} error={needs.error} onAsk={askLoki} />}
+      {route.name === "routine" && <RoutineForm key={route.kind} kind={route.kind} />}
       {route.name === "day" && <DayPage date={route.date} today={needs.data?.date ?? ""} onAsk={askLoki} />}
       {route.name === "needs" && <NeedsPage data={needs.data} error={needs.error} refresh={needs.refresh} onAsk={askLoki} />}
       {route.name === "needslist" && <NeedsYouPage onAsk={askLoki} />}

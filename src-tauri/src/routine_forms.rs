@@ -307,18 +307,37 @@ fn set_body(lines: &mut Vec<String>, heading: &str, body: &[String]) -> Result<(
     Ok(())
 }
 
-/// Adds open tasks that aren't listed yet at the end of the tasks section.
-fn add_tasks(lines: &mut Vec<String>, heading: &str, items: &[String], tag: &str) {
-    let Some((a, b)) = section(lines, heading) else { return };
-    let have = lines[a..b].join("\n").to_lowercase();
-    let new: Vec<String> = items
-        .iter()
-        .map(|s| one_line(s))
-        .filter(|s| !s.is_empty() && !have.contains(&plain(s).to_lowercase()))
-        .map(|s| format!("- [ ] {s} *({tag})*"))
-        .collect();
-    let at = content_end(lines, a, b);
-    lines.splice(at..at, new);
+/// The group new open tasks go into when their own group isn't in the note.
+const CARRIED: &str = "Carried forward";
+
+/// Adds open tasks that aren't listed yet, each under its own `###` group when the note has it, else under "Carried forward".
+fn add_tasks(lines: &mut Vec<String>, heading: &str, items: &[(String, String)], tag: &str) {
+    for (group, text) in items {
+        let text = one_line(text);
+        let Some((a, b)) = section(lines, heading) else { return };
+        if text.is_empty() || lines[a..b].iter().any(|l| checkbox(l).is_some_and(|(_, r)| plain(r).eq_ignore_ascii_case(&plain(&text)))) {
+            continue;
+        }
+        let find = |name: &str| (a..b).find(|&i| lines[i].strip_prefix("### ").is_some_and(|h| !name.is_empty() && h.trim() == name));
+        let line = format!("- [ ] {text} *({tag})*");
+        match find(group).or_else(|| find(CARRIED)) {
+            Some(h) => {
+                let end = (h + 1..b).find(|&i| lines[i].starts_with('#')).unwrap_or(b);
+                // An empty checkbox left by the template is used up first.
+                match (h + 1..end).find(|&i| lines[i].trim() == "- [ ]") {
+                    Some(i) => lines[i] = line,
+                    None => {
+                        let at = content_end(lines, h + 1, end);
+                        lines.insert(at, line);
+                    }
+                }
+            }
+            None => {
+                let at = content_end(lines, a, b);
+                lines.splice(at..at, [String::new(), format!("### {CARRIED}"), line]);
+            }
+        }
+    }
 }
 
 /// A task's words without the notes added in italics at the end.
@@ -473,7 +492,8 @@ pub fn apply_morning(note: &str, v: &Values, yesterday: &str, n: &Names) -> Resu
     if !done.is_empty() && section(&l, STANDUP).is_some() && field(&current, STANDUP, "Yesterday").is_empty() {
         set_field(&mut l, STANDUP, "Yesterday", &done.join(", "))?;
     }
-    add_tasks(&mut l, &n.tasks, &v.carried, "carried forward");
+    let carried: Vec<(String, String)> = v.carried.iter().map(|c| (String::new(), c.clone())).collect();
+    add_tasks(&mut l, &n.tasks, &carried, "carried forward");
     tick_routine(&mut l, n, "/bod");
     let out = join(l);
     guard(note, &out, n)?;
@@ -486,10 +506,22 @@ pub fn apply_evening(note: &str, v: &Values, n: &Names) -> Result<String, String
     set_checks(&mut l, &n.tasks, &v.tasks);
     let real: Vec<&Check> = v.tasks.iter().filter(|c| c.section != n.routines).collect();
     let mut done: Vec<String> = real.iter().filter(|c| c.done).map(|c| format!("- {}", plain(&c.text))).collect();
-    let moved: Vec<String> = real.iter().filter(|c| !c.done && c.moved).map(|c| format!("- {}", plain(&c.text))).collect();
+    let mut moved: Vec<String> = real.iter().filter(|c| !c.done && c.moved).map(|c| format!("- {}", plain(&c.text))).collect();
     if !one_line(&v.extra).is_empty() {
         done.push(format!("- {} *(not on the list)*", one_line(&v.extra)));
     }
+    // Bullets written by hand (not one of the listed tasks) stay.
+    let mine = |label: &str, new: &mut Vec<String>| {
+        let task = |x: &str| real.iter().any(|c| plain(&c.text).eq_ignore_ascii_case(&plain(x)));
+        let kept: Vec<String> = bullets(note, &n.end_of_day, label)
+            .into_iter()
+            .filter(|x| !task(x) && !(x.ends_with("*(not on the list)*") && !one_line(&v.extra).is_empty()) && !new.iter().any(|y| y.trim_start_matches("- ").eq_ignore_ascii_case(x)))
+            .map(|x| format!("- {x}"))
+            .collect();
+        new.extend(kept);
+    };
+    mine("Done", &mut done);
+    mine("Moved to backlog", &mut moved);
     if section(&l, &n.end_of_day).is_none() {
         return Err(format!("the note has no \"{}\" section", n.end_of_day));
     }
@@ -525,7 +557,7 @@ pub fn from_template(template: &str, date: &str, weekday: &str, month_day: &str)
 }
 
 /// Tomorrow's note after the evening form: an existing note only has its blank fields filled.
-pub fn apply_tomorrow(note: &str, v: &Values, events: &[Block], moved: &[String], weather: &str, n: &Names) -> Result<String, String> {
+pub fn apply_tomorrow(note: &str, v: &Values, events: &[Block], moved: &[(String, String)], weather: &str, n: &Names) -> Result<String, String> {
     let mut l: Vec<String> = note.lines().map(String::from).collect();
     if numbered(note, &n.mits).iter().all(|s| s.is_empty()) {
         set_numbered(&mut l, &n.mits, &v.tomorrow)?;
@@ -558,7 +590,12 @@ pub fn event_blocks(events: &str, date: &str) -> Vec<Block> {
         .map(|(_, t)| {
             let what = t.replace("**", "");
             match time.find(&what) {
-                Some(m) => Block { time: m.as_str().to_string(), kind: "Hard commitment".into(), what: what.clone() },
+                Some(m) => {
+                    // The time has its own column, so it isn't repeated in the description.
+                    let rest = format!("{} {}", &what[..m.start()], &what[m.end()..]);
+                    let rest = one_line(&rest.replace("()", "")).trim_matches([' ', '—', '–', '-', ':', ',', '@']).to_string();
+                    Block { time: m.as_str().to_string(), kind: "Hard commitment".into(), what: if rest.is_empty() { what.clone() } else { rest } }
+                }
                 None => Block { time: "—".into(), kind: "Event".into(), what },
             }
         })
@@ -702,7 +739,7 @@ mod tests {
         assert!(out.contains("**Morning Weight:** 201.4 lbs  ·  **Waist:** 33.5 in  ·  **Sleep:** 7 h"));
         assert!(out.contains("- [x] /bod — start the day") && out.contains("- [ ] /eod"));
         assert!(out.contains("**Yesterday:** Groceries, Laundry"));
-        assert!(out.contains("- [ ] Pay the bill *(carried forward)*") && out.matches("Call mom *(carried").count() == 0, "an existing task isn't added twice");
+        assert!(out.contains("### Carried forward\n- [ ] Pay the bill *(carried forward)*") && out.matches("Call mom *(carried").count() == 0, "an existing task isn't added twice");
         assert!(out.contains("## Captures\n*Fleeting thoughts*\n- buy tape") && out.contains("- 07:00 — x — y"));
         assert_eq!(apply_morning(&out, &back, yesterday, &n).unwrap(), out, "saving again changes nothing");
     }
@@ -748,18 +785,33 @@ mod tests {
     }
 
     #[test]
+    fn bullets_written_by_hand_survive_the_evening_save() {
+        let n = names();
+        let am = apply_morning(&today(), &morning(), "", &n).unwrap();
+        let am = am.replace("**Done:**\n**Moved to backlog:**\n", "**Done:**\n- Walked the dog\n- Memo draft\n**Moved to backlog:**\n- Renew the card\n");
+        let mut v = read(&am, &n);
+        v.tasks.iter_mut().for_each(|t| t.done = t.text.starts_with("Call mom"));
+        let out = apply_evening(&am, &v, &n).unwrap();
+        assert_eq!(bullets(&out, "## End of Day", "Done"), ["Call mom", "Walked the dog"], "an unticked task leaves Done; the hand-written line stays");
+        assert_eq!(bullets(&out, "## End of Day", "Moved to backlog"), ["Renew the card"]);
+        assert_eq!(apply_evening(&out, &v, &n).unwrap(), out);
+    }
+
+    #[test]
     fn tomorrow_gets_the_three_and_only_blank_fields_are_filled() {
         let n = names();
         let t = from_template(TPL, "2026-12-01", "Tuesday", "Dec01");
         let v = Values { tomorrow: vec!["A".into(), "B".into(), "C".into()], tomorrow_watch: "Rushing".into(), ..Default::default() };
         let ev = event_blocks("## 2026-12\n\n### 2026-12-01 — Tuesday\n- **Seminar** 1000–1100\n- Pay day\n\n### 2026-12-02 — Wednesday\n- Other 0900\n", "2026-12-01");
-        assert_eq!(ev, vec![Block { time: "1000–1100".into(), kind: "Hard commitment".into(), what: "Seminar 1000–1100".into() }, Block { time: "—".into(), kind: "Event".into(), what: "Pay day".into() }]);
-        let out = apply_tomorrow(&t, &v, &ev, &["File the claim".to_string()], "Rain.", &n).unwrap();
+        assert_eq!(ev, vec![Block { time: "1000–1100".into(), kind: "Hard commitment".into(), what: "Seminar".into() }, Block { time: "—".into(), kind: "Event".into(), what: "Pay day".into() }]);
+        let out = apply_tomorrow(&t, &v, &ev, &[("School".to_string(), "File the claim".to_string()), (String::new(), "Water plants".to_string())], "Rain.", &n).unwrap();
         assert!(out.contains("## Weather — Springfield, VA (Tuesday Dec01)\nRain.\n"));
         assert!(out.contains("1. A\n2. B\n3. C") && out.contains("**Watch for:** *(draft, confirm in the morning)* Rushing") && out.contains("**Gratitude:** *(2–3"));
-        assert!(out.contains("| 1000–1100 | Hard commitment |") && out.contains("- [ ] File the claim *(carried forward)*"));
+        assert!(out.contains("| 1000–1100 | Hard commitment | Seminar |"));
+        assert!(out.contains("### School\n- [ ] Memo draft *(MIT)*\n- [ ] Email the office\n- [ ] File the claim *(carried forward)*"), "{out}");
+        assert!(out.contains("### Carried forward\n- [ ] Water plants *(carried forward)*\n\n---"), "{out}");
         let other = Values { tomorrow: vec!["X".into()], tomorrow_watch: "Else".into(), ..Default::default() };
-        let again = apply_tomorrow(&out, &other, &[], &["File the claim".to_string()], "Sun.", &n).unwrap();
+        let again = apply_tomorrow(&out, &other, &[], &[("School".to_string(), "File the claim".to_string())], "Sun.", &n).unwrap();
         assert_eq!(again, out, "nothing already there is replaced");
     }
 

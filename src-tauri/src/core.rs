@@ -2064,7 +2064,7 @@ impl Core {
                 let tpath = crate::profile::get().daily_path(&after);
                 let (t, there) = self.note_or_template(&after).await?;
                 let events = self.read_if_there(&crate::extract::events_path()).await?.unwrap_or_default();
-                let moved: Vec<String> = v.tasks.iter().filter(|c| !c.done && c.moved).map(|c| rf::plain(&c.text)).collect();
+                let moved: Vec<(String, String)> = v.tasks.iter().filter(|c| !c.done && c.moved).map(|c| (c.section.clone(), rf::plain(&c.text))).collect();
                 let is_today = conversation_log::date_format("%Y-%m-%d").is_some_and(|x| x == date);
                 let weather = if is_today { crate::needs_you::fetch_weather().await.map(|w| rf::weather_line(&w, 1)).unwrap_or_default() } else { String::new() };
                 let out = rf::apply_tomorrow(&t, &v, &rf::event_blocks(&events, &after), &moved, &weather, &n)?;

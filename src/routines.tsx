@@ -1,5 +1,9 @@
 import { createContext, useContext, useEffect, useState } from "react";
+import { navigate } from "./router";
 import { getRoutines, runWorkflow, type RoutineDef } from "./transport";
+
+/** Routines that have a form: their buttons open it (the form can still start the conversation). */
+export const FORMS: Record<string, string> = { "/bod": "/routine/bod", "/eod": "/routine/eod" };
 
 /** Starts a slash command (`/news`, …) in a fresh chat and sends it. Provided by App. */
 export const RunContext = createContext<(command: string) => void>(() => {});
@@ -31,6 +35,8 @@ export default function RoutineBar({ tab }: { tab: string }) {
     if (r.run === "workflow") {
       setNote((n) => ({ ...n, [r.id]: "Starting…" }));
       runWorkflow(r.id, false, arg).then(() => setNote((n) => ({ ...n, [r.id]: "Started. It runs in the background; check the note when it finishes." }))).catch((e) => setNote((n) => ({ ...n, [r.id]: String(e.message || e) })));
+    } else if (FORMS[`/${r.id}`] && !arg) {
+      navigate(FORMS[`/${r.id}`]);
     } else {
       run(`/${r.id}${arg ? ` ${arg}` : ""}`);
     }

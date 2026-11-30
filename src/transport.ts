@@ -1113,3 +1113,19 @@ export async function checkForUpdate(): Promise<UpdateCheck> {
   if (!res.ok) throw new Error(await res.text());
   return res.json();
 }
+
+/* ---- routine forms: the morning and evening routines without a conversation ---- */
+export type RoutineKind = "bod" | "eod";
+export type FormCheck = { text: string; section: string; done: boolean; moved: boolean };
+export type FormBlock = { time: string; kind: string; what: string };
+export type FormValues = {
+  weight_lbs: string; waist_in: string; sleep_h: string; savers: FormCheck[]; social_load: string; starting_state: string;
+  gratitude: string; feeling: string; watch_for: string; strive_for: string; share_with: string; mits: string[]; focus: FormBlock[]; weather: string; carried: string[]; tasks: FormCheck[];
+  watch_happened: string; strive_happened: string; pace: string; depletion_state: string; masking_cost: string; masking_why: string;
+  tomorrow: string[]; extra: string; carry: string; notes: string; day_in_brief: string; tomorrow_watch: string; tomorrow_strive: string;
+};
+export type RoutineFormData = { kind: RoutineKind; date: string; path: string; exists: boolean; values: FormValues; yesterday: { done: string[]; carry: string }; today_events: FormBlock[]; tomorrow_events: FormBlock[]; routines_section: string };
+export const getRoutineForm = async (kind: RoutineKind, date: string): Promise<RoutineFormData> => (await authed(`/api/v1/routine-form?kind=${kind}&date=${encodeURIComponent(date)}`)).json();
+const sendForm = (path: string, body: unknown) => authed(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+export const saveRoutineForm = async (kind: RoutineKind, date: string, values: FormValues): Promise<string[]> => (await (await sendForm("/api/v1/routine-form", { kind, date, values })).json()).done;
+export const draftRoutineField = async (kind: RoutineKind, date: string, field: string, values: FormValues): Promise<string> => (await (await sendForm("/api/v1/routine-form/draft", { kind, date, field, values })).json()).text;
