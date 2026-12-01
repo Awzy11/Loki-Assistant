@@ -2,7 +2,7 @@ import { useState } from "react";
 import { navigate } from "../router";
 import { Card, Choice, forget, Loading, Page, plain, SaveBar, signature, Text, useAction, useDraft, useForm } from "./common";
 
-type Item = { text: string; group: string; done: boolean; state: string; estimate: string; actual: string; file: string; day: string; time: string; note: string; archive: boolean; new: boolean };
+type Item = { text: string; group: string; done: boolean; state: string; estimate: string; actual: string; file: string; day: string; time: string; note: string; archive: boolean; new: boolean; entry?: string };
 type Block = { time: string; kind: string; what: string };
 
 const GROUPS = ["School", "Physical Fitness", "Home", "Personal / Admin", "Projects / Research"];
@@ -45,7 +45,6 @@ function Plan({ data, setWeek, reload }: { data: BowData; setWeek: (w: string) =
   };
   return (
     <Page title="Plan the week" command="/bow" wide extra={<><WeekPicker week={data.week} onChange={setWeek} /><button type="button" className="loki-chipbtn" onClick={() => navigate("/routine/eow")}>Close a week</button></>}>
-      {!data.reviewed && <p className="mx-meta">This sprint note has no review yet. That's expected at the start of a week.</p>}
       <Card title="Goal and last week">
         <p className="rf-pre">{plain(data.goal) || "No goal written yet."}</p>
         <Text label={data.change ? `Last week's change: "${plain(data.change)}". Is this week set up differently because of it?` : "Is this week set up differently from last week?"} value={p.retro_answer} onChange={(retro_answer) => set({ ...p, retro_answer })} />

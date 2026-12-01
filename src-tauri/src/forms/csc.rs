@@ -124,15 +124,24 @@ pub fn mark(events: &str, items: &mut [Item]) {
         let block = crate::extract::events_between(events, &it.date, &it.date);
         let mine = words(&it.title);
         let codes: Vec<&str> = code.find_iter(&it.title).map(|m| m.as_str()).collect();
-        let listed = block.lines().filter(|l| l.trim_start().starts_with("- ")).any(|l| {
+        let squash = |s: &str| s.to_lowercase().chars().filter(|c| c.is_alphanumeric()).collect::<String>();
+        let name = squash(&it.title);
+        let (mut listed, mut moved) = (false, false);
+        for l in block.lines().filter(|l| l.trim_start().starts_with("- ")) {
             let theirs = words(l);
-            let same_title = !mine.is_empty() && mine.iter().all(|w| theirs.contains(w));
+            // The whole title (so short ones like "PC-B" count), or all of its words.
+            let same_title = (name.len() >= 3 && squash(l).contains(&name)) || (!mine.is_empty() && mine.iter().all(|w| theirs.contains(w)));
             let same_time = !it.start.is_empty() && l.contains(&it.start);
-            same_title || (same_time && (codes.iter().any(|c| l.contains(c)) || mine.iter().filter(|w| theirs.contains(w)).count() >= 2))
-        });
+            let timed = Regex::new(r"\b([01]\d|2[0-3])[0-5]\d\b").unwrap().is_match(l);
+            if same_title && (same_time || it.start.is_empty() || !timed) || (same_time && (codes.iter().any(|c| l.contains(c)) || mine.iter().filter(|w| theirs.contains(w)).count() >= 2)) {
+                listed = true;
+            } else if same_title {
+                moved = true;
+            }
+        }
         let odd = it.title.to_lowercase().starts_with("odd");
-        it.why = if listed { "already on your calendar".into() } else if odd { "odd conference group".into() } else { String::new() };
-        it.on = it.why.is_empty();
+        it.why = if listed { "already on your calendar".into() } else if odd { "odd conference group".into() } else if moved { "on your calendar that day at another time".into() } else { String::new() };
+        it.on = !listed && !odd;
     }
 }
 
@@ -297,6 +306,16 @@ mod tests {
         assert!(new.find("2026-11-26").unwrap() < new.find("2026-11-30 — Monday").unwrap());
         assert!(crate::extract::preserves(cal, &new));
         assert_eq!(merge(&new, &v, |_| "Thursday".into()).unwrap().1, 0, "running it twice adds nothing");
+    }
+
+    #[test]
+    fn short_titles_are_recognised_and_a_new_time_is_pointed_out() {
+        let cal = "## 2026-12\n\n### 2026-12-07 — Monday\n- **0900–1630 — PC-B** (CG Rooms)\n";
+        let it = |start: &str| Item { date: "2026-12-07".into(), start: start.into(), title: "PC-B".into(), ..Default::default() };
+        let mut v = vec![it("0900"), it("1300")];
+        mark(cal, &mut v);
+        assert!(!v[0].on && v[0].why == "already on your calendar");
+        assert!(v[1].on && v[1].why.contains("another time"));
     }
 
     #[tokio::test]

@@ -72,6 +72,8 @@ pub fn item(path: &str, area: &str, text: &str, stale_before: &str) -> Item {
     let get = |k: &str| rf::property(text, k);
     let pick = |v: String, set: &[&str]| set.iter().find(|s| s.eq_ignore_ascii_case(&v)).map(|s| s.to_string()).unwrap_or_default();
     let last = last_touched(text);
+    // Tagged both ways: file the action and keep the knowledge, unless you untick it.
+    let both = area.is_empty() && { let t = tags(&fm); t.iter().any(|x| x == "action") && t.iter().any(|x| x == "knowledge") };
     let empty = content.is_empty();
     Item {
         path: path.to_string(),
@@ -87,6 +89,7 @@ pub fn item(path: &str, area: &str, text: &str, stale_before: &str) -> Item {
         quadrant: pick(get("quadrant"), &QUADRANTS),
         gain: pick(get("gain"), &GAINS),
         action: if area.is_empty() { "leave".into() } else { "keep".into() },
+        also_note: both,
         ..Default::default()
     }
 }

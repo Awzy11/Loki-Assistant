@@ -37,6 +37,8 @@ pub struct Item {
     pub archive: bool,
     /// BOW: added in the form.
     pub new: bool,
+    /// Its entry in the numbered Active list, as written.
+    pub entry: String,
 }
 
 /// Hours in "1h", "~1h", "15m", "4h45m", "~20 min", "0.5h". `None` when there is no clear figure.
@@ -155,14 +157,15 @@ pub fn sprint_items(note: &str, n: &Names, active_label: &str) -> Vec<Item> {
             }
             let state = if group == QUEUE { "queue" } else if hit.is_some() { "active" } else { "keep" };
             let est = hit.map(|k| active[k].clone()).filter(|a| a.contains('~')).and_then(|a| a.split('~').nth(1).and_then(|x| hours(x)).map(fmt_hours)).or_else(|| text.split('~').nth(1).and_then(|x| hours(x)).map(fmt_hours)).unwrap_or_default();
-            Item { text, group, done, state: state.into(), estimate: est, ..Default::default() }
+            let entry = hit.map(|k| active[k].clone()).unwrap_or_default();
+            Item { text, group, done, state: state.into(), estimate: est, entry, ..Default::default() }
         })
         .collect();
     // Active entries that have no checkbox of their own are shown too.
     for (k, a) in active.iter().enumerate() {
         if !used[k] && !items.iter().any(|i| same_task(&i.text, a)) {
             let est = a.split('~').nth(1).and_then(|x| hours(x)).map(fmt_hours).unwrap_or_default();
-            items.push(Item { text: a.clone(), group: String::new(), state: "active".into(), estimate: est, ..Default::default() });
+            items.push(Item { text: a.clone(), group: String::new(), state: "active".into(), estimate: est, entry: a.clone(), ..Default::default() });
         }
     }
     items
@@ -228,8 +231,17 @@ pub fn add_to_group(lines: &mut Vec<String>, n: &Names, group: &str, new: Vec<St
 }
 
 /// The planned sprint written back: the Active list, the groups, capacity and the retro answer.
-pub fn apply_plan(note: &str, p: &Plan, n: &Names, active_label: &str) -> Result<String, String> {
+pub fn apply_plan(note: &str, p: &Plan, n: &Names, active_label: &str, loaded: &[Item]) -> Result<String, String> {
     let cap = capacity(&p.items, &p.available);
+    // What the note says now, so parts you didn't change are left exactly as written.
+    let before: Vec<Item> = if loaded.is_empty() { sprint_items(note, n, active_label) } else { loaded.to_vec() };
+    let written = note.lines().find(|l| l.starts_with("| Available")).and_then(|l| l.split('|').nth(2)).and_then(hours).unwrap_or(0.0);
+    let counted = |v: &[Item]| {
+        let mut x: Vec<(String, String, String)> = v.iter().filter(|i| !i.done && (i.state == "active" || i.state == "queue")).map(|i| (i.text.clone(), i.state.clone(), hours(&i.estimate).map(fmt_hours).unwrap_or_default())).collect();
+        x.sort();
+        x
+    };
+    let same_plan = counted(&before) == counted(&p.items);
     if cap.active > WIP {
         return Err(format!("{} items are Active; the limit is {WIP}. Move some to the queue.", cap.active));
     }
@@ -257,21 +269,41 @@ pub fn apply_plan(note: &str, p: &Plan, n: &Names, active_label: &str) -> Result
         }
     }
     // 3. the numbered Active list
-    let active: Vec<&Item> = p.items.iter().filter(|i| !i.done && i.state == "active").collect();
+    let mut active: Vec<&Item> = p.items.iter().filter(|i| !i.done && i.state == "active").collect();
+    // Entries already in the list keep their order and wording; new ones follow.
+    let order: Vec<String> = before.iter().filter(|i| !i.entry.is_empty()).map(|i| i.entry.clone()).collect();
+    let listed = active_list(&l, active_label).map(|(a, b)| l[a + 1..b].to_vec()).unwrap_or_default();
+    let position = |i: &Item| listed.iter().position(|x| !i.entry.is_empty() && x.ends_with(i.entry.as_str())).unwrap_or(usize::MAX);
+    active.sort_by_key(|i| position(i));
     let mut list: Vec<String> = active
         .iter()
         .enumerate()
         .map(|(k, i)| {
-            let t = one_line(&i.text);
-            let est = if i.estimate.trim().is_empty() || t.contains('~') { String::new() } else { format!(", ~{}", one_line(&i.estimate).trim_start_matches('~')) };
-            format!("{}. {t}{est}", k + 1)
+            let kept = !i.entry.is_empty() && order.contains(&i.entry);
+            let mut t = if kept { i.entry.clone() } else { one_line(&i.text) };
+            let estimate = one_line(&i.estimate).trim_start_matches('~').to_string();
+            let said = t.split('~').nth(1).and_then(hours);
+            if !estimate.is_empty() && hours(&estimate) != said {
+                let was = before.iter().find(|b| b.text == i.text).map(|b| b.estimate.clone()).unwrap_or_default();
+                // A figure is only added or replaced when you gave or changed one.
+                if !kept || hours(&estimate) != hours(&was) {
+                    t = match said {
+                        Some(_) => Regex::new(r"~\s*\d+(?:\.\d+)?\s*(?:h|m|min)\w*").unwrap().replace(&t, format!("~{estimate}").as_str()).to_string(),
+                        None => format!("{t}, ~{estimate}"),
+                    };
+                }
+            }
+            format!("{}. {t}", k + 1)
         })
         .collect();
     if list.is_empty() {
         list.push("1. ".into());
     }
     if let Some((a, b)) = active_list(&l, active_label) {
-        l.splice(a + 1..b, list);
+        let entries = |v: &[String]| v.iter().filter(|x| !x.starts_with(char::is_whitespace)).map(|x| x.split_once(". ").map_or("", |s| s.1).trim().to_string()).filter(|x| !x.is_empty()).collect::<Vec<_>>();
+        if entries(&listed) != entries(&list) {
+            l.splice(a + 1..b, list);
+        }
     } else if let Some((a, _)) = section(&l, &n.backlog) {
         let mut block = vec![String::new(), format!("**{active_label}:**")];
         block.extend(list);
@@ -283,7 +315,7 @@ pub fn apply_plan(note: &str, p: &Plan, n: &Names, active_label: &str) -> Result
         *line = wip.replace(line, format!("**Active: {}/{WIP}** | **Done: {done}**", active.len()).as_str()).to_string();
     }
     // 4. capacity table, only when hours were given
-    if cap.available > 0.0 {
+    if cap.available > 0.0 && !(same_plan && (cap.available - written).abs() < 1e-9) {
         let note_unest = if cap.unestimated > 0 { format!(" ({} not estimated)", cap.unestimated) } else { String::new() };
         let rows = [("Available", format!("| Available (effective) | {} |", fmt_hours(cap.available))), ("Committed", format!("| Committed (Active + Queue) | {}{note_unest} |", fmt_hours(cap.committed))), ("Buffer", format!("| Buffer | **{} ({}%)** |", fmt_hours(cap.buffer), cap.percent))];
         let (a, b) = section(&l, CAPACITY).ok_or("the sprint note has no Capacity section")?;
@@ -621,7 +653,9 @@ impl Core {
         let n = Names::from_profile();
         let p = crate::profile::get();
         let (path, note) = self.week_note(&week).await?;
-        let new = apply_plan(&note, &plan, &n, &p.week.labels.active_list)?;
+        let mut loaded = sprint_items(&note, &n, &p.week.labels.active_list);
+        self.attach_files(&mut loaded).await?;
+        let new = apply_plan(&note, &plan, &n, &p.week.labels.active_list, &loaded)?;
         self.write_checked(&path, &new).await?;
         let mut done = vec![format!("Updated {path}")];
         // estimates entered here are kept on the backlog notes that lacked one
@@ -801,6 +835,8 @@ impl Core {
                 self.write_checked(&log_path, &new).await?;
                 done.push(format!("Added {added} row(s) to the estimation log"));
             }
+        } else if c.items.iter().any(|i| i.done && !i.actual.trim().is_empty()) {
+            done.push(format!("Not logged: there is no estimation log at {log_path}"));
         }
         // archive approved backlog notes
         for i in c.items.iter().filter(|i| i.done && i.archive && !i.file.is_empty()) {
@@ -836,11 +872,15 @@ impl Core {
         if let Some((title, estimate)) = boundary(&now, &next_mon) {
             let area = if p.backlog.areas.iter().any(|a| a == "Self") { "Self" } else { p.backlog.areas.first().map(String::as_str).unwrap_or_default() };
             let item = format!("{}/{area}/{title}.md", p.vault.backlog);
-            if self.read_if_there(&item).await?.is_none() {
+            let closed = match p.archive_target(&item) {
+                Some(a) => self.read_if_there(&a).await?.is_some(),
+                None => false,
+            };
+            if !closed && self.read_if_there(&item).await?.is_none() {
                 self.create_new(&item, &format!("---\ntags: [action]\nestimate: {estimate}\nactual:\nnext_action: Open the review form in Loki\n---\n\n# {title}\n\nLinked: [[{next_mon}]]\n")).await?;
                 done.push(format!("Created {item}"));
             }
-            if !linked.iter().any(|l| l.1.contains(&title)) {
+            if !closed && !linked.iter().any(|l| l.1.contains(&title)) {
                 linked.push((group_for_area(area).to_string(), format!("[[{title}]]")));
             }
         }
@@ -926,7 +966,7 @@ mod tests {
         items.push(Item { text: "New thing".into(), group: "Home".into(), state: "active".into(), estimate: "1.5h".into(), new: true, ..Default::default() });
         let p = Plan { items: items.clone(), available: "10".into(), retro_answer: "yes".into(), change: "plan earlier".into(), ..Default::default() };
         assert_eq!(capacity(&items, "10"), Capacity { available: 10.0, committed: 4.5, buffer: 5.5, percent: 55, unestimated: 1, active: 3 });
-        let out = apply_plan(NOTE, &p, &n, "Active this sprint").unwrap();
+        let out = apply_plan(NOTE, &p, &n, "Active this sprint", &[]).unwrap();
         assert!(out.contains("| Available (effective) | 10h |") && out.contains("| Committed (Active + Queue) | 4.5h (1 not estimated) |") && out.contains("**5.5h (55%)**"), "{out}");
         assert!(out.contains("**Active this sprint:**\n1. [[Pi Upgrade]]\n2. Email the office, ~2h\n3. New thing, ~1.5h\n") && out.contains("**Active: 3/5** | **Done: 0**"));
         assert!(!out.contains("Reading") && !out.contains("Open Monday"));
@@ -934,7 +974,22 @@ mod tests {
         assert!(queue.contains("- [ ] Memo draft (due Tue)\n  - outline first"), "sub-lines travel with their task: {queue}");
         assert!(out.contains("### Home\n- [ ] New thing") && out.contains("**Last week's change:** plan earlier → yes") && out.contains("- [x] /bow") && out.contains("- [ ] Gym"));
         let too_many = Plan { items: (0..6).map(|k| Item { text: format!("t{k}"), state: "active".into(), new: true, ..Default::default() }).collect(), ..Default::default() };
-        assert!(apply_plan(NOTE, &too_many, &n, "Active this sprint").unwrap_err().contains("limit"));
+        assert!(apply_plan(NOTE, &too_many, &n, "Active this sprint", &[]).unwrap_err().contains("limit"));
+    }
+
+    #[test]
+    fn saving_an_unchanged_plan_leaves_your_wording_alone() {
+        let n = names();
+        let note = NOTE.replace("1. Memo draft, ~1h. due Tue", "1. Memo draft: the long description, ~1h. HARD DUE Tue *(email it)*").replace("| Available (effective) | |", "| Available (effective) | 10h |").replace("| Committed (Active + Queue) | |", "| Committed (my own note) | 3h |");
+        let items = sprint_items(&note, &n, "Active this sprint");
+        let p = Plan { items: items.clone(), available: "10".into(), ..Default::default() };
+        let out = apply_plan(&note, &p, &n, "Active this sprint", &[]).unwrap();
+        assert!(out.contains("1. Memo draft: the long description, ~1h. HARD DUE Tue *(email it)*\n2. [[Pi Upgrade]]") && out.contains("| Committed (my own note) | 3h |"), "{out}");
+        let mut changed = items;
+        changed[0].estimate = "2h".into();
+        changed[3].state = "active".into();
+        let out = apply_plan(&note, &Plan { items: changed, available: "10".into(), ..Default::default() }, &n, "Active this sprint", &[]).unwrap();
+        assert!(out.contains("1. Memo draft: the long description, ~2h. HARD DUE Tue *(email it)*\n2. [[Pi Upgrade]]\n3. Email the office, ~2h") && out.contains("| Committed (Active + Queue) | 4h (1 not estimated) |"), "{out}");
     }
 
     #[test]

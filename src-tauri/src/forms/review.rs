@@ -103,6 +103,15 @@ pub fn review_note(base: &str, quarterly: bool, r: &Review) -> Result<String, St
     let text = base.replace(token, &r.period);
     let mut l: Vec<String> = text.lines().map(String::from).collect();
     set_property(&mut l, "period", &r.period);
+    // Only answers that differ from what the note already says are written, so saving again changes nothing.
+    let now = answers(&text, quarterly);
+    let rows_now = |key: &str| -> Vec<Row> { serde_json::from_value(now[key].clone()).unwrap_or_default() };
+    let fresh = |new: &[Row], key: &str, columns: usize| -> Vec<Row> {
+        let have = rows_now(key);
+        let same = |a: &str, b: &str| one_line(a) == one_line(b);
+        new.iter().filter(|r| !have.iter().any(|h| h.name == r.name && same(&h.a, &r.a) && (columns < 2 || same(&h.b, &r.b)) && (columns < 3 || same(&h.c, &r.c)))).cloned().collect()
+    };
+    let changed_text = |new: &str, key: &str| if now[key].as_str().unwrap_or_default().trim() == new.trim() { String::new() } else { new.to_string() };
     let keep_linked = |l: &mut Vec<String>, heading: &str, value: &str| -> Result<(), String> {
         if value.trim().is_empty() {
             return Ok(());
@@ -115,20 +124,20 @@ pub fn review_note(base: &str, quarterly: bool, r: &Review) -> Result<String, St
         Ok(())
     };
     if quarterly {
-        fill_table(&mut l, "## Domain Deep Reset", &r.domains, 3)?;
-        fill_table(&mut l, "## Check Against Long-Term Vision", &r.vision, 3)?;
-        keep_linked(&mut l, "## Current Priorities.md — What Changed", &r.priorities_changed)?;
-        keep_linked(&mut l, "## Long-Term Vision.md — What Changed", &r.vision_changed)?;
+        fill_table(&mut l, "## Domain Deep Reset", &fresh(&r.domains, "domains", 3), 3)?;
+        fill_table(&mut l, "## Check Against Long-Term Vision", &fresh(&r.vision, "vision", 3), 3)?;
+        keep_linked(&mut l, "## Current Priorities.md — What Changed", &changed_text(&r.priorities_changed, "priorities_changed"))?;
+        keep_linked(&mut l, "## Long-Term Vision.md — What Changed", &changed_text(&r.vision_changed, "vision_changed"))?;
         let (a, b) = section(&l, "## Next Quarter's North Star").ok_or("the template has no North Star section")?;
-        for n in r.north_star.iter().filter(|n| !n.a.trim().is_empty()) {
+        for n in fresh(&r.north_star, "north_star", 1).iter().filter(|n| !n.a.trim().is_empty()) {
             if let Some(i) = (a..b).find(|&i| l[i].starts_with(&format!("- **{}:**", n.name))) {
                 l[i] = format!("- **{}:** {}", n.name, one_line(&n.a));
             }
         }
     } else {
-        fill_table(&mut l, "## Status by Domain", &r.domains, 2)?;
-        keep_linked(&mut l, "## What changed this month", &r.changed)?;
-        keep_linked(&mut l, "## Flagged for next Quarterly Review", &r.flagged)?;
+        fill_table(&mut l, "## Status by Domain", &fresh(&r.domains, "domains", 2), 2)?;
+        keep_linked(&mut l, "## What changed this month", &changed_text(&r.changed, "changed"))?;
+        keep_linked(&mut l, "## Flagged for next Quarterly Review", &changed_text(&r.flagged, "flagged"))?;
     }
     Ok(join(l))
 }
@@ -307,6 +316,15 @@ mod tests {
         assert_eq!(review_note(&out, false, &r).unwrap(), out);
         assert!(check_period("2026-12", false).is_ok() && check_period("2026-Q4", true).is_ok() && check_period("Dec", false).is_err());
         assert_eq!(quarter_of("2026-11-30"), "2026-Q4");
+    }
+
+    #[test]
+    fn long_lines_survive_and_resaving_changes_nothing() {
+        let long = "word ".repeat(600).trim().to_string();
+        let t = format!("---\nperiod: 2026-Q4\n---\n\n## Domain Deep Reset\n\n| Domain | Status | Shipped | Matches |\n|---|---|---|---|\n| School |  |  |  |\n\n## Check Against Long-Term Vision\n\n## Current Priorities.md — What Changed\n\n\ntext here\n\n## Long-Term Vision.md — What Changed\n\n\n## Next Quarter's North Star\n- **School:** {long}\n");
+        let a = answers(&t, true);
+        let r = Review { period: "2026-Q4".into(), domains: serde_json::from_value(a["domains"].clone()).unwrap(), north_star: serde_json::from_value(a["north_star"].clone()).unwrap(), priorities_changed: "text here".into(), ..Default::default() };
+        assert_eq!(review_note(&t, true, &r).unwrap(), t);
     }
 
     #[test]

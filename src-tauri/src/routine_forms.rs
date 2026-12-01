@@ -61,7 +61,7 @@ pub struct Values {
 }
 
 pub fn one_line(s: &str) -> String {
-    s.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(1000).collect()
+    s.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(20000).collect()
 }
 
 pub(crate) fn number(s: &str) -> Result<String, String> {
