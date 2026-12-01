@@ -1555,3 +1555,13 @@ option { background-color: #0d1f2b; color: #f3e6d4; }
 .mx2-chip.on { background: var(--accent); color: #08141f; white-space: normal; }
 .mx2-tray { margin-top: 8px; padding: 8px; border: 1px dashed var(--line-2); border-radius: 10px; display: grid; gap: 6px; }
 @media (max-width: 560px) { .rf-sched { grid-template-columns: 1fr 1fr; } .mx2-hint { display: none; } .mx2-cell { padding: 6px; min-height: 110px; } .mx2 { grid-template-columns: 1.1rem minmax(0, 1fr) minmax(0, 1fr); } }
+
+/* ---- routines page ---- */
+.rt-row { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 9px 0; border-top: 1px solid var(--line); }
+.rt-row > div { display: grid; gap: 2px; min-width: 0; }
+.rt-row .rt-url input { width: 220px; }
+.rt-row:has(.rt-url) { flex-wrap: wrap; }
+.rt-kind { font-size: 11px; color: var(--text-faint); border: 1px solid var(--line-2); border-radius: 999px; padding: 1px 7px; justify-self: start; width: fit-content; }
+.rt-row .rt-btn { white-space: nowrap; flex: none; }
+.rt-kind.rt-form { color: var(--good); border-color: var(--good); }
+.mx2-g { --tone: #5aa9e6; } .mx2-a { --tone: #4fc3b0; } .mx2-i { --tone: #a891e8; } .mx2-n { --tone: #e8b45a; }

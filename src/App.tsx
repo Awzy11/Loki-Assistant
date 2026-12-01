@@ -48,7 +48,7 @@ import MailDashboard from "./MailDashboard";
 import CaptureDock from "./CaptureDock";
 import NewsDashboard from "./NewsDashboard";
 import LeadsDashboard from "./LeadsDashboard";
-import { RunContext } from "./routines";
+import { RunContext, RoutinesPage } from "./routines";
 import Form from "./forms";
 import { RefreshContext } from "./refresh";
 import DayPage from "./DayPage";
@@ -777,6 +777,7 @@ function App() {
       )}
       {route.name === "home" && <HomePage data={needs.data} error={needs.error} onAsk={askLoki} />}
       {route.name === "routine" && <Form key={route.kind} name={route.kind} />}
+      {route.name === "routines" && <RoutinesPage />}
       {route.name === "day" && <DayPage date={route.date} today={needs.data?.date ?? ""} onAsk={askLoki} />}
       {route.name === "needs" && <NeedsPage data={needs.data} error={needs.error} refresh={needs.refresh} onAsk={askLoki} />}
       {route.name === "needslist" && <NeedsYouPage onAsk={askLoki} />}

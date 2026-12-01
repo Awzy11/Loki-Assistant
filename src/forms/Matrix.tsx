@@ -54,8 +54,8 @@ export const EISENHOWER: [Quad, Quad, Quad, Quad] = [
   { key: "Q4", name: "Q4 Delete", hint: "Busywork. Delete without guilt", tone: "dim" },
 ];
 export const GAIN: [Quad, Quad, Quad, Quad] = [
-  { key: "G", name: "G Give to AI", hint: "Repetitive, rules-based, returns time", tone: "good" },
-  { key: "N", name: "N No AI", hint: "Leadership, presence, relationships", tone: "bad" },
-  { key: "A", name: "A Accelerate", hint: "Research and analysis: AI does most", tone: "warn" },
-  { key: "I", name: "I Integrate", hint: "Taste and judgment: you direct", tone: "dim" },
+  { key: "G", name: "G Give to AI", hint: "Repetitive, rules-based, returns time", tone: "g" },
+  { key: "N", name: "N No AI", hint: "Leadership, presence, relationships", tone: "n" },
+  { key: "A", name: "A Accelerate", hint: "Research and analysis: AI does most", tone: "a" },
+  { key: "I", name: "I Integrate", hint: "Taste and judgment: you direct", tone: "i" },
 ];
