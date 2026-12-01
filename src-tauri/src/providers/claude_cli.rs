@@ -263,10 +263,7 @@ impl ClaudeCliProvider {
                 eprintln!("[loki-debug] claude inference: invalid tool call ({problem}); retrying once");
                 self.forget_session();
                 let mut repair = render_transcript(messages);
-                repair.push_str(&format!(
-                    "{}\n\n[System note]\nYour previous reply was invalid: {problem}\nReply again. To call tools use exactly `{TOOL_SENTINEL}` followed by a JSON array of {{\"name\":..., \"arguments\":{{...}}}} using only the listed tool names; otherwise answer in plain text.\n\n[Loki]\n",
-                    text.trim()
-                ));
+                repair.push_str(&repair_note(&text, &problem, tools));
                 let text2 = self.run_once(&fresh_system, &repair, SessionFlag::None, &mut |_| {}).await?;
                 parse_reply(&text2, tools).map_err(|p| anyhow::anyhow!("claude produced an invalid tool call twice: {p}"))
             }
@@ -456,6 +453,21 @@ pub fn render_messages(messages: &[&Message]) -> String {
 
 // ---------- reply parsing ----------
 
+/// How much of an invalid reply is quoted back when asking for it again.
+const QUOTED_REPLY_CHARS: usize = 1500;
+
+/// What follows the transcript when a reply couldn't be used: the start of that reply, what was wrong and the names that work.
+fn repair_note(reply: &str, problem: &str, tools: &[ToolDef]) -> String {
+    let reply = reply.trim();
+    let mut quoted: String = reply.chars().take(QUOTED_REPLY_CHARS).collect();
+    if quoted.len() < reply.len() {
+        quoted.push_str("\n[…truncated]");
+    }
+    let names = tools.iter().map(|t| t.function.name.as_str()).collect::<Vec<_>>().join(", ");
+    let other = if tools.iter().any(|t| t.function.name == "call_tool") { " Any other MCP tool (names starting `mcp__`) is called through `call_tool` with `name` and `arguments`." } else { "" };
+    format!("{quoted}\n\n[System note]\nYour previous reply was invalid: {problem}\nReply again. To call tools use exactly `{TOOL_SENTINEL}` followed by a JSON array of {{\"name\":..., \"arguments\":{{...}}}} using only these tool names: {names}.{other} Keep arguments small. Otherwise answer in plain text.\n\n[Loki]\n")
+}
+
 /// `Ok` with either plain text, or text plus validated tool calls. `Err(reason)` when the model
 /// tried to call tools but got the form or a tool name wrong.
 pub fn parse_reply(text: &str, tools: &[ToolDef]) -> Result<Message, String> {
@@ -484,7 +496,11 @@ pub fn parse_reply(text: &str, tools: &[ToolDef]) -> Result<Message, String> {
     let mut calls = Vec::new();
     for item in items {
         let name = item["name"].as_str().ok_or("a call is missing \"name\"")?.to_string();
-        if !tools.iter().any(|t| t.function.name == name) {
+        let listed = tools.iter().any(|t| t.function.name == name);
+        // An MCP tool named directly without being offered is passed through `call_tool`, which is unwrapped again before any
+        // permission or safety check. A name that doesn't exist is then reported to the model as an ordinary tool error.
+        let pass_through = !listed && name.starts_with("mcp__") && tools.iter().any(|t| t.function.name == "call_tool");
+        if !listed && !pass_through {
             return Err(format!("'{name}' is not an available tool"));
         }
         let arguments = match &item["arguments"] {
@@ -492,6 +508,7 @@ pub fn parse_reply(text: &str, tools: &[ToolDef]) -> Result<Message, String> {
             v @ Value::Object(_) => v.clone(),
             _ => return Err(format!("arguments for '{name}' must be an object")),
         };
+        let (name, arguments) = if pass_through { ("call_tool".to_string(), serde_json::json!({ "name": name, "arguments": arguments })) } else { (name, arguments) };
         calls.push(ToolCall { function: ToolCallFunction { name, arguments } });
     }
     let mut m = Message::assistant(before);
@@ -762,6 +779,29 @@ mod tests {
             }
         }
         assert_eq!(out, "a <<TOday is fine");
+    }
+
+    #[test]
+    fn an_unoffered_mcp_tool_goes_through_call_tool_and_is_gated_as_itself() {
+        let reply = r#"<<TOOL_CALLS>>[{"name":"mcp__obsidian__obsidian_delete_file","arguments":{"filepath":"a.md"}}]"#;
+        let tools = [tool("call_tool")];
+        let call = parse_reply(reply, &tools).unwrap().tool_calls.unwrap().remove(0).function;
+        assert_eq!(call.name, "call_tool");
+        // What permission and safety checks see is the real tool and its arguments.
+        let (name, args) = crate::agent::tools::ToolRegistry::new().resolve(&call.name, &call.arguments);
+        assert_eq!((name.as_str(), args["filepath"].as_str()), ("mcp__obsidian__obsidian_delete_file", Some("a.md")));
+        // Without call_tool on offer, or for a name that isn't an MCP tool, it is still refused.
+        assert!(parse_reply(reply, &[tool("a")]).is_err());
+        assert!(parse_reply(r#"<<TOOL_CALLS>>[{"name":"rm_rf"}]"#, &tools).is_err());
+    }
+
+    #[test]
+    fn the_repair_note_names_the_tools_and_only_marks_a_cut_reply() {
+        let tools = [tool("read_file"), tool("call_tool")];
+        let short = repair_note("<<TOOL_CALLS>>nope", "bad", &tools);
+        assert!(short.contains("read_file, call_tool") && short.contains("through `call_tool`") && !short.contains("truncated"));
+        let long = repair_note(&"é".repeat(5000), "bad", &[tool("a")]);
+        assert!(long.contains("[…truncated]") && long.matches('é').count() == QUOTED_REPLY_CHARS && !long.contains("through `call_tool`"));
     }
 
     #[test]
