@@ -3,7 +3,9 @@ import { navigate } from "./router";
 import { getRoutines, runWorkflow, type RoutineDef } from "./transport";
 
 /** Routines that have a form: their buttons open it (the form can still start the conversation). */
-export const FORMS: Record<string, string> = { "/bod": "/routine/bod", "/eod": "/routine/eod" };
+export const FORMS: Record<string, string> = Object.fromEntries(
+  Object.entries({ bod: "bod", eod: "eod", bow: "bow", eow: "eow", journal: "journal", "csc-schedule": "csc", "inbox-triage": "inbox", "backlog-triage": "backlog", bom: "bom", boq: "boq" }).map(([cmd, page]) => [`/${cmd}`, `/routine/${page}`]),
+);
 
 /** Starts a slash command (`/news`, …) in a fresh chat and sends it. Provided by App. */
 export const RunContext = createContext<(command: string) => void>(() => {});

@@ -1129,3 +1129,8 @@ export const getRoutineForm = async (kind: RoutineKind, date: string): Promise<R
 const sendForm = (path: string, body: unknown) => authed(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
 export const saveRoutineForm = async (kind: RoutineKind, date: string, values: FormValues): Promise<string[]> => (await (await sendForm("/api/v1/routine-form", { kind, date, values })).json()).done;
 export const draftRoutineField = async (kind: RoutineKind, date: string, field: string, values: FormValues): Promise<string> => (await (await sendForm("/api/v1/routine-form/draft", { kind, date, field, values })).json()).text;
+
+/* ---- other routine forms ---- */
+export const getForm = async <T,>(name: string, query = ""): Promise<T> => (await authed(`/api/v1/forms/${name}${query ? `?${query}` : ""}`)).json();
+export const postForm = async <T,>(name: string, body: object): Promise<T> => (await sendForm(`/api/v1/forms/${name}`, body)).json();
+export const uploadSchedule = async (file: File): Promise<{ items: unknown[]; text?: string }> => (await authed("/api/v1/forms/csc/pdf", { method: "POST", headers: { "Content-Type": "application/pdf" }, body: file })).json();

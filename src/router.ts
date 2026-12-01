@@ -33,7 +33,7 @@ export type Route =
   | { name: "needslist" }
   | { name: "brief"; slug: string }
   | { name: "day"; date: string }
-  | { name: "routine"; kind: "bod" | "eod" }
+  | { name: "routine"; kind: string }
   | { name: "chat"; id?: string }
   | { name: "mailreview" }
   | { name: "maildash" }
@@ -48,8 +48,7 @@ export function parseRoute(path: string): Route {
   const p = path.replace(/\/+$/, "") || "/";
   if (p === "/") return { name: "home" };
   if (p === "/needs") return { name: "needs" };
-  if (p === "/routine/bod") return { name: "routine", kind: "bod" };
-  if (p === "/routine/eod") return { name: "routine", kind: "eod" };
+  if (p.startsWith("/routine/")) return { name: "routine", kind: p.slice(9) };
   if (p === "/needs/list") return { name: "needslist" };
   if (p === "/mail/review") return { name: "mailreview" };
   if (p === "/mail" || p === "/b/mail") return { name: "maildash" };
