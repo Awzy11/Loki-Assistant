@@ -64,7 +64,7 @@ pub fn one_line(s: &str) -> String {
     s.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(1000).collect()
 }
 
-fn number(s: &str) -> Result<String, String> {
+pub(crate) fn number(s: &str) -> Result<String, String> {
     let t = s.trim();
     if t.is_empty() || t.parse::<f64>().is_ok_and(|n| n.is_finite() && (0.0..10000.0).contains(&n)) {
         Ok(t.to_string())
@@ -74,7 +74,7 @@ fn number(s: &str) -> Result<String, String> {
 }
 
 /// Line range of the body under the first heading line starting with `heading` (`## Tasks`), up to the next heading of the same or higher level.
-fn section(lines: &[String], heading: &str) -> Option<(usize, usize)> {
+pub(crate) fn section(lines: &[String], heading: &str) -> Option<(usize, usize)> {
     let level = heading.chars().take_while(|c| *c == '#').count();
     let start = lines.iter().position(|l| {
         l.strip_prefix(heading).is_some_and(|rest| rest.is_empty() || rest.starts_with(' '))
@@ -87,7 +87,7 @@ fn section(lines: &[String], heading: &str) -> Option<(usize, usize)> {
 }
 
 /// The end of a section's own content: before the closing `---` rule and blank lines.
-fn content_end(lines: &[String], from: usize, to: usize) -> usize {
+pub(crate) fn content_end(lines: &[String], from: usize, to: usize) -> usize {
     let mut e = to;
     while e > from && (lines[e - 1].trim().is_empty() || lines[e - 1].trim() == "---") {
         e -= 1;
@@ -95,7 +95,7 @@ fn content_end(lines: &[String], from: usize, to: usize) -> usize {
     e
 }
 
-fn is_boundary(l: &str) -> bool {
+pub(crate) fn is_boundary(l: &str) -> bool {
     let t = l.trim();
     t.is_empty() || t.starts_with("**") || t.starts_with('#') || t == "---" || t.starts_with('|') || t.starts_with('>')
 }
@@ -123,7 +123,7 @@ pub fn placeholder(v: &str) -> bool {
 }
 
 /// Replaces what follows `**label:**` (including its continuation lines) with `body`, adding the line at the end of the section if missing.
-fn set_block(lines: &mut Vec<String>, heading: &str, label: &str, first: &str, rest: &[String]) -> Result<(), String> {
+pub(crate) fn set_block(lines: &mut Vec<String>, heading: &str, label: &str, first: &str, rest: &[String]) -> Result<(), String> {
     let (a, b) = section(lines, heading).ok_or_else(|| format!("the note has no \"{heading}\" section"))?;
     let mark = format!("**{label}:**");
     let mut new = vec![if first.is_empty() { mark.clone() } else { format!("{mark} {first}") }];
@@ -145,7 +145,7 @@ fn set_block(lines: &mut Vec<String>, heading: &str, label: &str, first: &str, r
 }
 
 /// Writes an answer only when there is one, so a blank field never erases what the note already says.
-fn set_field(lines: &mut Vec<String>, heading: &str, label: &str, value: &str) -> Result<(), String> {
+pub(crate) fn set_field(lines: &mut Vec<String>, heading: &str, label: &str, value: &str) -> Result<(), String> {
     let v = one_line(value);
     if v.is_empty() {
         return Ok(());
@@ -157,7 +157,7 @@ pub fn property(text: &str, key: &str) -> String {
     crate::needs_you::frontmatter(text).get(key).cloned().unwrap_or_default().trim().trim_matches(['"', '\'']).to_string()
 }
 
-fn set_property(lines: &mut Vec<String>, key: &str, value: &str) {
+pub(crate) fn set_property(lines: &mut Vec<String>, key: &str, value: &str) {
     if value.is_empty() {
         return;
     }
@@ -172,12 +172,12 @@ fn set_property(lines: &mut Vec<String>, key: &str, value: &str) {
     }
 }
 
-fn checkbox(l: &str) -> Option<(bool, &str)> {
+pub(crate) fn checkbox(l: &str) -> Option<(bool, &str)> {
     let t = l.trim_start();
     t.strip_prefix("- [ ] ").map(|r| (false, r)).or_else(|| t.strip_prefix("- [x] ").or_else(|| t.strip_prefix("- [X] ")).map(|r| (true, r)))
 }
 
-fn checks(text: &str, heading: &str) -> Vec<Check> {
+pub(crate) fn checks(text: &str, heading: &str) -> Vec<Check> {
     let lines: Vec<String> = text.lines().map(String::from).collect();
     let Some((a, b)) = section(&lines, heading) else { return Vec::new() };
     let mut sec = String::new();
@@ -195,7 +195,7 @@ fn checks(text: &str, heading: &str) -> Vec<Check> {
 }
 
 /// Sets the boxes of tasks the form showed. A line is matched by its exact text and group; nothing else changes.
-fn set_checks(lines: &mut [String], heading: &str, want: &[Check]) {
+pub(crate) fn set_checks(lines: &mut [String], heading: &str, want: &[Check]) {
     let Some((a, b)) = section(lines, heading) else { return };
     let mut sec = String::new();
     for l in lines[a..b].iter_mut() {
@@ -211,13 +211,13 @@ fn set_checks(lines: &mut [String], heading: &str, want: &[Check]) {
     }
 }
 
-fn numbered(text: &str, heading: &str) -> Vec<String> {
+pub(crate) fn numbered(text: &str, heading: &str) -> Vec<String> {
     let lines: Vec<String> = text.lines().map(String::from).collect();
     let Some((a, b)) = section(&lines, heading) else { return Vec::new() };
     lines[a..b].iter().filter_map(|l| Regex::new(r"^\d+\.\s*(.*)$").unwrap().captures(l).map(|c| c[1].trim().to_string())).collect()
 }
 
-fn set_numbered(lines: &mut Vec<String>, heading: &str, items: &[String]) -> Result<(), String> {
+pub(crate) fn set_numbered(lines: &mut Vec<String>, heading: &str, items: &[String]) -> Result<(), String> {
     let items: Vec<String> = items.iter().map(|s| one_line(s)).filter(|s| !s.is_empty()).collect();
     if items.is_empty() {
         return Ok(());
@@ -258,7 +258,7 @@ pub fn table(text: &str, heading: &str) -> Vec<Block> {
 }
 
 /// Cells of a table row, keeping escaped pipes (`[[Note\|alias]]`) inside their cell.
-fn split_row(l: &str) -> Vec<&str> {
+pub(crate) fn split_row(l: &str) -> Vec<&str> {
     let inner = l.trim().trim_start_matches('|').trim_end_matches('|');
     let mut out = Vec::new();
     let mut last = 0;
@@ -273,7 +273,7 @@ fn split_row(l: &str) -> Vec<&str> {
     out
 }
 
-fn set_table(lines: &mut Vec<String>, heading: &str, rows: &[Block]) -> Result<(), String> {
+pub(crate) fn set_table(lines: &mut Vec<String>, heading: &str, rows: &[Block]) -> Result<(), String> {
     let cell = |s: &str| one_line(s).replace("\\|", "|").replace('|', "\\|");
     let rows: Vec<String> = rows.iter().filter(|r| !one_line(&format!("{}{}{}", r.time, r.kind, r.what)).is_empty()).map(|r| format!("| {} | {} | {} |", cell(&r.time), cell(&r.kind), cell(&r.what))).collect();
     if rows.is_empty() {
@@ -300,7 +300,7 @@ fn set_table(lines: &mut Vec<String>, heading: &str, rows: &[Block]) -> Result<(
 }
 
 /// Replaces a section's content (keeping its closing rule) with `body`.
-fn set_body(lines: &mut Vec<String>, heading: &str, body: &[String]) -> Result<(), String> {
+pub(crate) fn set_body(lines: &mut Vec<String>, heading: &str, body: &[String]) -> Result<(), String> {
     let (a, b) = section(lines, heading).ok_or_else(|| format!("the note has no \"{heading}\" section"))?;
     let end = content_end(lines, a, b);
     lines.splice(a..end, body.iter().cloned());
@@ -340,6 +340,11 @@ fn add_tasks(lines: &mut Vec<String>, heading: &str, items: &[(String, String)],
     }
 }
 
+/// Tasks placed on a day by the weekly plan: added under their group when not already listed.
+pub(crate) fn add_tasks_for_week(lines: &mut Vec<String>, heading: &str, items: &[(String, String)]) {
+    add_tasks(lines, heading, items, "planned");
+}
+
 /// A task's words without the notes added in italics at the end.
 pub fn plain(s: &str) -> String {
     Regex::new(r"\s*\*\([^)]*\)\*").unwrap().replace_all(s, "").trim().to_string()
@@ -350,7 +355,7 @@ pub fn bullets(text: &str, heading: &str, label: &str) -> Vec<String> {
     field(text, heading, label).lines().map(|l| l.trim_start_matches(['-', '*']).trim().to_string()).filter(|l| !l.is_empty() && !l.to_lowercase().starts_with("nothing")).collect()
 }
 
-fn join(lines: Vec<String>) -> String {
+pub(crate) fn join(lines: Vec<String>) -> String {
     let mut s = lines.join("\n");
     s.push('\n');
     s

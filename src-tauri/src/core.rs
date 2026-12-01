@@ -127,7 +127,7 @@ pub struct Core {
     /// detached `tokio::spawn`'d task (fire-and-forget, same as the old chat logging it
     /// replaced), which needs an owned/`'static` handle rather than a borrow tied to the
     /// calling scope.
-    obsidian: Arc<ObsidianClient>,
+    pub(crate) obsidian: Arc<ObsidianClient>,
     needs_blurbs: Arc<std::sync::Mutex<std::collections::HashMap<String, String>>>,
     needs_blurbing: Arc<std::sync::atomic::AtomicBool>,
     /// The saved copy of the home screen's data.
@@ -1969,7 +1969,7 @@ impl Core {
     }
 
     /// A note's text, or `None` when it doesn't exist. Any other failure is an error, so it is never mistaken for a missing note.
-    async fn read_if_there(&self, path: &str) -> Result<Option<String>, String> {
+    pub(crate) async fn read_if_there(&self, path: &str) -> Result<Option<String>, String> {
         match self.obsidian.read_file(path).await {
             Ok(t) => Ok(Some(t)),
             Err(e) if e.to_string().contains("404") => Ok(None),
@@ -1978,7 +1978,7 @@ impl Core {
     }
 
     /// Yesterday's note, wherever it is (the daily folder, or the archive once its week is closed).
-    async fn earlier_note(&self, date: &str) -> String {
+    pub(crate) async fn earlier_note(&self, date: &str) -> String {
         let p = crate::profile::get();
         if let Ok(Some(t)) = self.read_if_there(&p.daily_path(date)).await {
             return t;
@@ -1990,7 +1990,7 @@ impl Core {
     }
 
     /// A day's note, or a new one made from the daily template (not yet written).
-    async fn note_or_template(&self, date: &str) -> Result<(String, bool), String> {
+    pub(crate) async fn note_or_template(&self, date: &str) -> Result<(String, bool), String> {
         let p = crate::profile::get();
         if let Some(t) = self.read_if_there(&p.daily_path(date)).await? {
             return Ok((t, true));
@@ -2080,7 +2080,7 @@ impl Core {
     }
 
     /// Writes a note, logs it, and reads it back before calling it saved.
-    async fn write_checked(&self, path: &str, content: &str) -> Result<(), String> {
+    pub(crate) async fn write_checked(&self, path: &str, content: &str) -> Result<(), String> {
         let result = self.obsidian.put_content(path, content).await;
         crate::activity_log::record(&self.obsidian, "routine_form", path, result.is_ok(), &serde_json::json!({ "path": path })).await;
         result.map_err(|e| e.to_string())?;

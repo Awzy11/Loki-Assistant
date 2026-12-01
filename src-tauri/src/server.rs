@@ -324,6 +324,8 @@ pub fn router(core: Arc<Core>, static_dir: Option<PathBuf>) -> Router {
         .route("/api/v1/routines", get(v1_routines))
         .route("/api/v1/routine-form", get(v1_routine_form).post(v1_routine_form_save))
         .route("/api/v1/routine-form/draft", post(v1_routine_form_draft))
+        .route("/api/v1/forms/csc/pdf", post(v1_csc_pdf).layer(axum::extract::DefaultBodyLimit::max(15 * 1024 * 1024)))
+        .route("/api/v1/forms/{name}", get(v1_form).post(v1_form_post))
         .route("/api/v1/leads/{*rest}", axum::routing::any(v1_leads_proxy))
         .route("/api/v1/tasks/mark", post(v1_tasks_mark))
         .route("/api/v1/backlog/item", get(v1_backlog_item).post(v1_backlog_edit))
@@ -823,6 +825,21 @@ async fn v1_routine_form_save(State(core): State<Arc<Core>>, Json(r): Json<Routi
 /// `POST /api/v1/routine-form/draft` — a local model drafts one field. Nothing is written.
 async fn v1_routine_form_draft(State(core): State<Arc<Core>>, Json(r): Json<RoutineFormRequest>) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
     core.routine_form_draft(&r.kind, &r.date, &r.field, r.values).await.map(|text| Json(serde_json::json!({ "text": text }))).map_err(|e| (StatusCode::BAD_REQUEST, e))
+}
+
+/// `GET /api/v1/forms/{name}` — what a routine form starts with (journal, csc, bow, eow, inbox, backlog, bom, boq).
+async fn v1_form(State(core): State<Arc<Core>>, Path(name): Path<String>, Query(q): Query<HashMap<String, String>>) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    core.form_get(&name, &q).await.map(Json).map_err(|e| (StatusCode::BAD_REQUEST, e))
+}
+
+/// `POST /api/v1/forms/{name}` — a form's action (`apply`, `save`, or an optional model suggestion).
+async fn v1_form_post(State(core): State<Arc<Core>>, Path(name): Path<String>, Json(body): Json<serde_json::Value>) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    core.form_post(&name, body).await.map(Json).map_err(|e| (StatusCode::BAD_REQUEST, e))
+}
+
+/// `POST /api/v1/forms/csc/pdf` — a schedule PDF as the request body; its dated items are returned for review. Nothing is stored.
+async fn v1_csc_pdf(State(core): State<Arc<Core>>, body: axum::body::Bytes) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    core.csc_pdf(body.to_vec()).await.map(Json).map_err(|e| (StatusCode::BAD_REQUEST, e))
 }
 
 async fn v1_tasks_mark(State(core): State<Arc<Core>>, Json(req): Json<TaskMarkRequest>) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
