@@ -190,6 +190,155 @@ pub fn active_items(text: &str) -> Vec<String> {
         .collect()
 }
 
+/// What identifies a task across notes: its text up to the first bracket, colon, comma or dash-aside, without markdown,
+/// spaces or case ("ESSAY1 position paper *(HARD DUE …)*" and "ESSAY1 position paper (due Wed)" are the same task).
+fn task_core(s: &str) -> String {
+    let c = clean_md(&s.replace("~~", ""));
+    let cut = [" (", "(", ":", ",", " — ", " – ", " - "].iter().filter_map(|m| c.find(m)).min().unwrap_or(c.len());
+    c[..cut].chars().filter(|ch| !ch.is_whitespace()).collect::<String>().to_lowercase()
+}
+
+/// Ticks or reopens one numbered line: `list` is `"mit"` (today's 3) or `"active"` (the sprint's active list), `n` counts
+/// from 1 among that list's numbered items. A done line is struck through (`~~text~~`, the sprint note's own convention).
+/// For a MIT, the day's tasks tagged `MIT n` are ticked or reopened with it. Nothing else changes.
+pub fn mark_numbered(note: &str, list: &str, n: usize, done: bool) -> Result<String, String> {
+    let lines: Vec<&str> = note.lines().collect();
+    let (from, to) = match list {
+        "mit" => {
+            let h = h2(&dsec().mits);
+            let s = lines.iter().position(|l| l.trim_end() == h.trim()).ok_or("this note has no section for today's 3")?;
+            (s + 1, (s + 1..lines.len()).find(|&i| lines[i].starts_with("## ") || lines[i].trim() == "---").unwrap_or(lines.len()))
+        }
+        "active" => {
+            let s = lines.iter().position(|l| l.contains(&format!("**{}:**", wlab().active_list))).ok_or("this note has no active list")?;
+            (s + 1, (s + 1..lines.len()).find(|&i| lines[i].starts_with("###") || lines[i].starts_with("## ")).unwrap_or(lines.len()))
+        }
+        _ => return Err("unknown list".into()),
+    };
+    let numbered = |l: &str| -> Option<(usize, String, String)> {
+        let lead = l.len() - l.trim_start().len();
+        let (num, rest) = l.trim_start().split_once(". ")?;
+        (!num.is_empty() && num.chars().all(|c| c.is_ascii_digit()) && !rest.trim().is_empty() && !rest.starts_with("*(left open")).then(|| (lead, num.to_string(), rest.trim().to_string()))
+    };
+    let at = (from..to).filter(|&i| numbered(lines[i]).is_some()).nth(n.saturating_sub(1)).ok_or("couldn't find that item (the note may have changed)")?;
+    let (lead, num, rest) = numbered(lines[at]).unwrap();
+    let struck = rest.starts_with("~~") && rest.matches("~~").count() >= 2;
+    let new_rest = if done && !struck { format!("~~{rest}~~") } else if !done && struck { rest.replacen("~~", "", 2) } else { rest.clone() };
+    let mut out: Vec<String> = lines.iter().map(|s| s.to_string()).collect();
+    out[at] = format!("{}{num}. {new_rest}", " ".repeat(lead));
+    if list == "mit" {
+        let tag = Regex::new(&format!(r"MIT\s*{n}\b")).unwrap();
+        let tasks_h = format!("## {}", dsec().tasks);
+        if let Some(s) = lines.iter().position(|l| l.trim_end() == tasks_h) {
+            let e = (s + 1..lines.len()).find(|&i| lines[i].starts_with("## ")).unwrap_or(lines.len());
+            for i in s + 1..e {
+                let t = lines[i].trim_start();
+                if !tag.is_match(t) { continue; }
+                if done && t.starts_with("- [ ] ") { out[i] = lines[i].replacen("- [ ] ", "- [x] ", 1); }
+                if !done && (t.starts_with("- [x] ") || t.starts_with("- [X] ")) { out[i] = lines[i].replacen("- [x] ", "- [ ] ", 1).replacen("- [X] ", "- [ ] ", 1); }
+            }
+        }
+    }
+    let mut text = out.join("\n");
+    if note.ends_with('\n') { text.push('\n'); }
+    Ok(text)
+}
+
+/// Ticks the sprint note's items that the week's daily notes have already ticked: checkbox lines under the sprint backlog
+/// (not the routines) and the active list's numbered lines. `done` holds the text of every ticked daily task.
+/// Returns the new note, or `None` if nothing needed ticking.
+pub fn sync_sprint(week: &str, done: &[String]) -> Option<String> {
+    let cores: Vec<String> = done.iter().map(|d| task_core(d)).filter(|c| c.chars().count() >= 6).collect();
+    if cores.is_empty() { return None; }
+    let hit = |s: &str| { let c = task_core(s); c.chars().count() >= 6 && cores.contains(&c) };
+    let lines: Vec<&str> = week.lines().collect();
+    let mut out: Vec<String> = lines.iter().map(|s| s.to_string()).collect();
+    let backlog_h = format!("## {}", wsec().backlog);
+    let routines_h = format!("### {}", wsec().routines);
+    let (mut in_backlog, mut in_routines, mut in_active) = (false, false, false);
+    let mut changed = false;
+    for (i, l) in lines.iter().enumerate() {
+        if l.starts_with("## ") { in_backlog = l.trim_end() == backlog_h; in_routines = false; in_active = false; }
+        if l.starts_with("###") { in_routines = l.trim_end() == routines_h; in_active = false; }
+        if l.contains(&format!("**{}:**", wlab().active_list)) { in_active = true; continue; }
+        if !in_backlog { continue; }
+        let t = l.trim_start();
+        if in_active {
+            if let Some((num, rest)) = t.split_once(". ") {
+                if !num.is_empty() && num.chars().all(|c| c.is_ascii_digit()) && !rest.starts_with("~~") && hit(rest) {
+                    out[i] = format!("{}{num}. ~~{}~~", &l[..l.len() - t.len()], rest.trim());
+                    changed = true;
+                }
+            }
+            continue;
+        }
+        if in_routines { continue; }
+        if let Some(rest) = t.strip_prefix("- [ ] ") {
+            if hit(rest) { out[i] = l.replacen("- [ ] ", "- [x] ", 1); changed = true; }
+        }
+    }
+    if !changed { return None; }
+    let mut text = out.join("\n");
+    if week.ends_with('\n') { text.push('\n'); }
+    Some(text)
+}
+
+/// Ticks the unticked tasks in a daily note that are the same task as `text` (routines excluded). `None` if there are none.
+pub fn tick_matching_tasks(day: &str, text: &str) -> Option<String> {
+    let want = task_core(text);
+    if want.chars().count() < 6 { return None; }
+    let tasks_h = format!("## {}", dsec().tasks);
+    let routines_h = format!("### {}", dsec().routines);
+    let (mut in_tasks, mut in_routines, mut changed) = (false, false, false);
+    let mut out: Vec<String> = Vec::new();
+    for l in day.lines() {
+        if l.starts_with("## ") { in_tasks = l.trim_end() == tasks_h; in_routines = false; }
+        if l.starts_with("###") { in_routines = l.trim_end() == routines_h; }
+        let t = l.trim_start();
+        match t.strip_prefix("- [ ] ") {
+            Some(rest) if in_tasks && !in_routines && task_core(rest) == want => { out.push(l.replacen("- [ ] ", "- [x] ", 1)); changed = true; }
+            _ => out.push(l.to_string()),
+        }
+    }
+    if !changed { return None; }
+    let mut text = out.join("\n");
+    if day.ends_with('\n') { text.push('\n'); }
+    Some(text)
+}
+
+/// Which numbered item (counting from 1) of a note's list (`"mit"` or `"active"`) is the same task as `text`, if any.
+pub fn numbered_index(note: &str, list: &str, text: &str) -> Option<usize> {
+    let want = task_core(text);
+    if want.chars().count() < 6 { return None; }
+    let items = if list == "mit" { todays_three_raw(note) } else { active_items(note) };
+    items.iter().position(|i| task_core(i) == want).map(|i| i + 1)
+}
+
+/// Every ticked task in a daily note, as the text after its checkbox (the routines excluded).
+pub fn done_task_texts(day: &str) -> Vec<String> {
+    all_tasks(day).into_iter().filter(|t| t.done && t.section != dsec().routines).map(|t| t.text).collect()
+}
+
+/// Brings a sprint note in line with its week's daily notes: whatever was ticked on any day up to `today` is ticked here too
+/// (written back to the note). Returns the sprint note as it now reads.
+pub async fn sync_sprint_from_days(obs: &ObsidianClient, week: &str, week_path: &str, today: &str) -> String {
+    let Some(range) = frontmatter(week).get("dates").cloned() else { return week.to_string() };
+    let mut parts = range.split('/').map(|s| s.trim().to_string());
+    let (Some(start), Some(end)) = (parts.next(), parts.next()) else { return week.to_string() };
+    let mut done: Vec<String> = Vec::new();
+    let mut d = start;
+    for _ in 0..8 {
+        if d > end || d.as_str() > today { break; }
+        if let Ok(note) = obs.read_file(&crate::profile::get().daily_path(&d)).await { done.extend(done_task_texts(&note)); }
+        d = add_days(&d, 1);
+    }
+    match sync_sprint(week, &done) {
+        // only checkbox and strike-through edits: same number of lines, or nothing is written
+        Some(new) if new.lines().count() == week.lines().count() && obs.put_content(week_path, &new).await.is_ok() => new,
+        _ => week.to_string(),
+    }
+}
+
 /// `(date, bullet text)` for the `### YYYY-MM-DD — Day` blocks of Upcoming Events.
 pub fn upcoming_events(text: &str) -> Vec<(String, String)> {
     upcoming_events_raw(text).into_iter().map(|(d, t)| (d, clean_md(&t))).collect()
@@ -506,14 +655,16 @@ pub fn shape_data(day: &str, now_min: u32) -> Value {
     // the /bod and /eod to-dos are shown on their own, not counted among the day's tasks
     let routines: Vec<Value> = all.iter().filter(|t| t.section == dsec().routines).map(|t| json!({ "cmd": t.text.split_whitespace().next().unwrap_or(""), "text": t.text, "done": t.done })).collect();
     let tasks: Vec<&TaskFull> = all.iter().filter(|t| t.section != dsec().routines).collect();
+    let raw_mits = todays_three_raw(day);
     let mits: Vec<Value> = todays_three(day)
         .iter()
         .enumerate()
         .map(|(i, t)| {
             let n = (i + 1) as u8;
             let linked: Vec<&&TaskFull> = tasks.iter().filter(|x| x.mit == Some(n)).collect();
-            let state = if linked.is_empty() { "unknown" } else if linked.iter().all(|x| x.done) { "done" } else { "open" };
-            json!({ "n": n, "text": t, "state": state })
+            let struck = raw_mits.get(i).is_some_and(|r| r.starts_with("~~") && r.matches("~~").count() >= 2);
+            let state = if struck || (!linked.is_empty() && linked.iter().all(|x| x.done)) { "done" } else if linked.is_empty() { "unknown" } else { "open" };
+            json!({ "n": n, "text": t.replace("~~", ""), "state": state })
         })
         .collect();
     let mut sections: Vec<Value> = Vec::new();
@@ -1541,6 +1692,9 @@ pub async fn build_briefings(obs: &ObsidianClient, now: &Clock, day: &str, week:
         card
     };
     let sprint = async {
+        // whatever the daily notes have ticked this week is ticked in the sprint note too
+        let synced = sync_sprint_from_days(obs, week, week_path, &now.date).await;
+        let week = synced.as_str();
         let mut card = week_briefing(week, &now.date, &now.iso_week, week_path);
         if let Some(b) = card.as_mut() {
             b.data = Some(week_data(week, &now.date, &now.iso_week));
@@ -1879,6 +2033,42 @@ mod tests {
         assert_eq!(t[2].text, "Fix Broken Voicemail later");
         let w = focus_windows(DAY);
         assert_eq!((w[0].0, w[0].1, w[1].0), (540, 615, 825));
+    }
+
+    const SYNC_WEEK: &str = "---\ndates: 2026-11-30 / 2026-12-06\n---\n\n## Sprint Backlog\n\n**Active this sprint:**\n1. ESSAY1 position paper, ~1h. HARD DUE Wed 12/2\n2. ESSAY2 paper, ~1h\n\n### Routines\n- [ ] /eow - close the week\n\n### School\n- [ ] ESSAY1 position paper (due Wed 12/2)\n- [ ] ESSAY2 policy analysis paper (due Wed 12/9)\n";
+
+    #[test]
+    fn daily_ticks_flow_into_the_sprint_note() {
+        let new = sync_sprint(SYNC_WEEK, &["ESSAY1 position paper *(HARD DUE 2359; Moodle)*".to_string(), "/eow close the week".to_string()]).expect("something to tick");
+        assert!(new.contains("1. ~~ESSAY1 position paper, ~1h. HARD DUE Wed 12/2~~"));
+        assert!(new.contains("- [x] ESSAY1 position paper (due Wed 12/2)"));
+        assert!(new.contains("- [ ] ESSAY2 policy analysis paper"), "unrelated items stay open");
+        assert!(new.contains("2. ESSAY2 paper, ~1h") && !new.contains("~~ESSAY2"));
+        assert!(new.contains("- [ ] /eow"), "routines are never synced");
+        assert_eq!(new.lines().count(), SYNC_WEEK.lines().count());
+        assert!(sync_sprint(&new, &["ESSAY1 position paper".to_string()]).is_none(), "already in sync");
+    }
+
+    #[test]
+    fn ticks_numbered_mits_and_active_items() {
+        let day = "## Today's 3\n1. ESSAY1 submission\n2. PC-B prep\n\n---\n\n## Tasks\n\n### School\n- [ ] ESSAY1 position paper *(MIT 1)*\n- [ ] Other\n";
+        let n = mark_numbered(day, "mit", 1, true).unwrap();
+        assert!(n.contains("1. ~~ESSAY1 submission~~") && n.contains("2. PC-B prep") && n.contains("- [x] ESSAY1 position paper *(MIT 1)*") && n.contains("- [ ] Other"));
+        let back = mark_numbered(&n, "mit", 1, false).unwrap();
+        assert_eq!(back, day);
+        let w = mark_numbered(SYNC_WEEK, "active", 2, true).unwrap();
+        assert!(w.contains("2. ~~ESSAY2 paper, ~1h~~") && w.contains("1. ESSAY1 position paper, ~1h"));
+        assert!(mark_numbered(SYNC_WEEK, "active", 3, true).is_err());
+    }
+
+    #[test]
+    fn a_sprint_tick_reaches_the_day() {
+        let day = "## Today's 3\n1. ESSAY1 submission\n\n---\n\n## Tasks\n\n### Routines\n- [ ] /bod\n\n### School\n- [ ] ESSAY1 position paper *(HARD DUE 2359)*\n- [ ] Other thing\n";
+        let n = tick_matching_tasks(day, "ESSAY1 position paper (due Wed 12/2)").unwrap();
+        assert!(n.contains("- [x] ESSAY1 position paper") && n.contains("- [ ] Other thing") && n.contains("- [ ] /bod"));
+        assert!(tick_matching_tasks(day, "Nothing like it here").is_none());
+        assert_eq!(numbered_index(day, "mit", "ESSAY1 submission"), Some(1));
+        assert_eq!(numbered_index(SYNC_WEEK, "active", "ESSAY2 paper"), Some(2));
     }
 
     #[test]

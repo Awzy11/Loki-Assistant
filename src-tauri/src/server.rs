@@ -328,6 +328,7 @@ pub fn router(core: Arc<Core>, static_dir: Option<PathBuf>) -> Router {
         .route("/api/v1/forms/{name}", get(v1_form).post(v1_form_post))
         .route("/api/v1/leads/{*rest}", axum::routing::any(v1_leads_proxy))
         .route("/api/v1/tasks/mark", post(v1_tasks_mark))
+        .route("/api/v1/tasks/mark-item", post(v1_tasks_mark_item))
         .route("/api/v1/backlog/item", get(v1_backlog_item).post(v1_backlog_edit))
         .route("/api/v1/captures", get(v1_captures).post(v1_add_capture))
         .route("/api/v1/notes/find", get(v1_notes_find))
@@ -844,6 +845,19 @@ async fn v1_csc_pdf(State(core): State<Arc<Core>>, body: axum::body::Bytes) -> R
 
 async fn v1_tasks_mark(State(core): State<Arc<Core>>, Json(req): Json<TaskMarkRequest>) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
     core.mark_task(&req.path, &req.text, &req.section, req.done, &req.comment).await.map(|m| Json(serde_json::json!({ "message": m }))).map_err(|e| (StatusCode::BAD_REQUEST, e))
+}
+
+#[derive(Deserialize)]
+struct TaskItemRequest {
+    path: String,
+    list: String,
+    n: usize,
+    done: bool,
+}
+
+/// `POST /api/v1/tasks/mark-item` — tick or reopen one of today's 3, or one of the sprint's active items.
+async fn v1_tasks_mark_item(State(core): State<Arc<Core>>, Json(req): Json<TaskItemRequest>) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    core.mark_item(&req.path, &req.list, req.n, req.done).await.map(|m| Json(serde_json::json!({ "message": m }))).map_err(|e| (StatusCode::BAD_REQUEST, e))
 }
 
 #[derive(Deserialize)]
@@ -1445,6 +1459,9 @@ struct NeedsYouDecision {
     id: String,
     #[serde(default)]
     title: String,
+    /// The note the item came from (so "done" can tick it there).
+    #[serde(default)]
+    path: String,
     /// done | defer | not_now | rate
     action: String,
     #[serde(default)]
@@ -1459,7 +1476,7 @@ struct NeedsYouDecision {
 /// `POST /api/v1/needs-you/decision` — mark an item done, defer it N days, or set it aside for today;
 /// optionally with a reason and a thumbs rating (those also go to the vault's findings file).
 async fn v1_needs_you_decision(State(core): State<Arc<Core>>, Json(req): Json<NeedsYouDecision>) -> Result<StatusCode, (StatusCode, String)> {
-    core.needs_you_decide(&req.id, &req.title, &req.action, req.days, &req.reason, &req.rating).await.map(|_| StatusCode::OK).map_err(|e| (StatusCode::BAD_REQUEST, e))
+    core.needs_you_decide(&req.id, &req.title, &req.path, &req.action, req.days, &req.reason, &req.rating).await.map(|_| StatusCode::OK).map_err(|e| (StatusCode::BAD_REQUEST, e))
 }
 
 /// `GET /api/v1/context?session_id=…` — what fills this conversation's context window, how close

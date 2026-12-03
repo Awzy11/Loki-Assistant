@@ -918,11 +918,11 @@ export async function getNeedsYou(): Promise<NeedsYou> {
   return res.json();
 }
 
-export async function decideNeedsYou(item: Pick<NeedsItem, "id" | "title">, action: "done" | "defer" | "not_now" | "rate", opts: { days?: number; reason?: string; rating?: "up" | "down" } = {}): Promise<void> {
+export async function decideNeedsYou(item: Pick<NeedsItem, "id" | "title" | "source_path">, action: "done" | "defer" | "not_now" | "rate", opts: { days?: number; reason?: string; rating?: "up" | "down"; skipNote?: boolean } = {}): Promise<void> {
   const res = await fetch("/api/v1/needs-you/decision", {
     method: "POST",
     headers: { "Content-Type": "application/json", ...authHeaderIfPresent() },
-    body: JSON.stringify({ id: item.id, title: item.title, action, days: opts.days, reason: opts.reason ?? "", rating: opts.rating ?? "" }),
+    body: JSON.stringify({ id: item.id, title: item.title, path: opts.skipNote ? "" : item.source_path, action, days: opts.days, reason: opts.reason ?? "", rating: opts.rating ?? "" }),
   });
   if (!res.ok) throw new Error(await res.text());
 }
@@ -1053,6 +1053,11 @@ export const mcpAction = async (body: { action: string; name: string; command?: 
 /** Ticks (true), reopens (false) or only comments on (null) one checkbox task in a daily or sprint note. */
 export async function markTask(path: string, text: string, section: string, done: boolean | null, comment: string): Promise<string> {
   return (await (await authed("/api/v1/tasks/mark", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ path, text, section, done, comment }) })).json()).message;
+}
+
+/** Ticks or reopens one of today's 3 (`mit`) or one of the sprint's active items (`active`); `n` counts from 1. */
+export async function markItem(path: string, list: "mit" | "active", n: number, done: boolean): Promise<string> {
+  return (await (await authed("/api/v1/tasks/mark-item", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ path, list, n, done }) })).json()).message;
 }
 
 /** The whole text of one backlog note. */

@@ -2124,7 +2124,75 @@ impl Core {
             return Ok("Nothing to change.".into());
         }
         self.obsidian.put_content(path, &new).await.map_err(|e| e.to_string())?;
+        if done == Some(true) {
+            self.propagate_done(path, text).await;
+        }
         Ok(format!("Updated the note: {}", line.trim().chars().take(120).collect::<String>()))
+    }
+
+    /// Ticks or reopens a numbered item: one of today's 3, or one of the sprint's active items.
+    pub async fn mark_item(&self, path: &str, list: &str, n: usize, done: bool) -> Result<String, String> {
+        if !crate::note_tasks::allowed_path(path) {
+            return Err("Loki only ticks items in daily and sprint notes".into());
+        }
+        let note = self.obsidian.read_file(path).await.map_err(|e| e.to_string())?;
+        let new = crate::needs_you::mark_numbered(&note, list, n, done)?;
+        if new == note {
+            return Ok("Nothing to change.".into());
+        }
+        self.obsidian.put_content(path, &new).await.map_err(|e| e.to_string())?;
+        if done {
+            let items = if list == "mit" { crate::needs_you::todays_three_raw(&note) } else { crate::needs_you::active_items(&note) };
+            self.propagate_done(path, items.get(n.saturating_sub(1)).map(String::as_str).unwrap_or("")).await;
+        }
+        Ok(if done { "Marked done." } else { "Reopened." }.into())
+    }
+
+    /// A task done in one note is done in the others: a daily tick reaches this week's sprint note; a sprint tick reaches
+    /// today's note (its task line and its MIT, if it is one). Best effort: a note that can't be read or matched is left alone.
+    pub async fn propagate_done(&self, path: &str, text: &str) {
+        let p = crate::profile::get();
+        let c = crate::needs_you::clock();
+        if crate::profile::Profile::inside(path, &p.vault.daily) {
+            let wp = p.week_path(&c.iso_week);
+            if let Ok(week) = self.obsidian.read_file(&wp).await {
+                crate::needs_you::sync_sprint_from_days(&self.obsidian, &week, &wp, &c.date).await;
+            }
+        } else if crate::profile::Profile::inside(path, &p.vault.weeks) && !text.trim().is_empty() {
+            let dp = p.daily_path(&c.date);
+            let Ok(mut day) = self.obsidian.read_file(&dp).await else { return };
+            let before = day.clone();
+            if let Some(n) = crate::needs_you::tick_matching_tasks(&day, text) { day = n; }
+            if let Some(i) = crate::needs_you::numbered_index(&day, "mit", text) {
+                if let Ok(n) = crate::needs_you::mark_numbered(&day, "mit", i, true) { day = n; }
+            }
+            if day != before {
+                let _ = self.obsidian.put_content(&dp, &day).await;
+            }
+        }
+    }
+
+    /// Marks a "Needs you" item done in the note it came from, whatever shape it has there: a checkbox task, one of today's 3,
+    /// or an active sprint item. Then the other notes follow. Errors only if nothing in the note matched.
+    async fn tick_item_in_note(&self, path: &str, title: &str) -> Result<(), String> {
+        if !crate::note_tasks::allowed_path(path) {
+            return Ok(());
+        }
+        let note = self.obsidian.read_file(path).await.map_err(|e| e.to_string())?;
+        let stamp = conversation_log::date_format("%m/%d").unwrap_or_default();
+        if let Ok((new, _)) = crate::note_tasks::mark(&note, title, "", Some(true), "", &stamp) {
+            if new != note {
+                self.obsidian.put_content(path, &new).await.map_err(|e| e.to_string())?;
+            }
+            self.propagate_done(path, title).await;
+            return Ok(());
+        }
+        for list in ["mit", "active"] {
+            if let Some(i) = crate::needs_you::numbered_index(&note, list, title) {
+                return self.mark_item(path, list, i, true).await.map(|_| ());
+            }
+        }
+        Err("couldn't find that item in the note (it may have been edited or moved)".into())
     }
 
     /// The full text of one backlog item (`30 - Backlog/<Area>/<Title>.md`).
@@ -2529,7 +2597,11 @@ impl Core {
     }
 
     /// Records a decision on a "Needs you" item and appends it to the vault's findings file.
-    pub async fn needs_you_decide(&self, id: &str, title: &str, action: &str, days: Option<i64>, reason: &str, rating: &str) -> Result<(), String> {
+    pub async fn needs_you_decide(&self, id: &str, title: &str, path: &str, action: &str, days: Option<i64>, reason: &str, rating: &str) -> Result<(), String> {
+        // "Done" is done in the notes too, not just hidden from this list
+        if action == "done" && path.ends_with(".md") && !title.trim().is_empty() {
+            self.tick_item_in_note(path, title).await?;
+        }
         let today = crate::needs_you::clock().date;
         let line = crate::needs_you::record(id, title, action, days, reason, rating, &today)?;
         // Plain decisions stay in the local store; only ones with a reason or rating are worth a vault line.

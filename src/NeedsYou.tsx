@@ -14,14 +14,14 @@ export function ActionPanel({ item, onDone, onAsk }: { item: NeedsItem; onDone: 
   const [err, setErr] = useState<string | null>(null);
 
   // A task that lives in a daily or sprint note can be ticked, and given a comment, in that note.
-  const inNote = item.kind === "task" && /^(10 - Daily|20 - Weeks)\/[^/]+\.md$/.test(item.source_path);
+  const inNote = (item.kind === "task" || item.kind === "sprint") && /^(10 - Daily|20 - Weeks)\/[^/]+\.md$/.test(item.source_path);
   const [skipNote, setSkipNote] = useState(false);
 
   async function act(action: "done" | "defer" | "not_now", days?: number, lokiOnly = false) {
     setBusy(true);
     setErr(null);
     try {
-      if (inNote && !lokiOnly && (action === "done" || reason.trim())) {
+      if (inNote && !lokiOnly && reason.trim()) {
         try {
           await markTask(item.source_path, item.title, "", action === "done" ? true : null, reason);
         } catch (e) {
@@ -31,7 +31,7 @@ export function ActionPanel({ item, onDone, onAsk }: { item: NeedsItem; onDone: 
           return;
         }
       }
-      await decideNeedsYou(item, action, { days, reason });
+      await decideNeedsYou(item, action, { days, reason, skipNote: lokiOnly });
       onDone();
     } catch (e) {
       setErr(String(e instanceof Error ? e.message : e));

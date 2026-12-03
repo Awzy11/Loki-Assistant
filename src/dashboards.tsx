@@ -4,7 +4,7 @@ import { navigate } from "./router";
 import RoutineBar, { FORMS, RunContext } from "./routines";
 import BacklogItem from "./BacklogItem";
 import NewWorkflow from "./NewWorkflow";
-import TaskCheck from "./TaskCheck";
+import TaskCheck, { ItemCheck } from "./TaskCheck";
 import { RefreshContext } from "./refresh";
 import { ensureRoutines, financeSyncNow, runWorkflow, type Briefing } from "./transport";
 
@@ -128,7 +128,7 @@ function Today({ b, onAsk }: { b: Briefing; onAsk: (p: string) => void }) {
               <h3>{d.mits_title || "Priorities"}</h3>
               <div className="db-mits">
                 {d.mits.map((m) => (
-                  <div key={m.n} className={`db-mit ${m.state}`}><b>{m.n}</b><span>{m.text}</span><em>{m.state === "done" ? "Done" : m.state === "open" ? "In progress" : "Not tracked"}</em></div>
+                  <div key={m.n} className={`db-mit ${m.state}`}><ItemCheck path={b.source_path} list="mit" n={m.n} done={m.state === "done"} /><b>{m.n}</b><span>{m.text}</span><em>{m.state === "done" ? "Done" : m.state === "open" ? "In progress" : "Not tracked"}</em></div>
                 ))}
               </div>
             </div>
@@ -234,7 +234,7 @@ function Sprint({ b, onAsk }: { b: Briefing; onAsk: (p: string) => void }) {
       {d.active.length > 0 && (
         <section className="mx-card" style={{ marginTop: 14 }}>
           <h3>Active this sprint</h3>
-          <div className="db-items">{d.active.map((a, i) => <div key={i} className={`db-item ${a.done ? "done" : ""}`}><Check done={a.done} /><Link url={a.link}>{a.text}</Link></div>)}</div>
+          <div className="db-items">{d.active.map((a, i) => <div key={i} className={`db-item ${a.done ? "done" : ""}`}><ItemCheck path={b.source_path} list="active" n={i + 1} done={a.done} /><Link url={a.link}>{a.text}</Link></div>)}</div>
         </section>
       )}
       <div className="mx-charts" style={{ marginTop: 14 }}>
