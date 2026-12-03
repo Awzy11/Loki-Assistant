@@ -17,7 +17,7 @@ function useClock() {
 }
 
 /** The cards Home shows unless "Show all cards" is on. */
-const EVERYDAY: string[] = ["start", "shape", "week", "weather", "countdowns", "news", "unread", "mail", "finance", "leads", "trends"];
+const EVERYDAY: string[] = ["start", "shape", "week", "weather", "countdowns", "news", "mail", "finance", "trends"];
 const SHOW_ALL = "loki_home_all";
 function readShowAll() {
   try {
@@ -28,7 +28,7 @@ function readShowAll() {
 }
 
 /** Cards that show their most important rows on the card itself, and how many. */
-const PREVIEW: Record<string, number> = { news: 4, unread: 4, trends: 4, finance: 4, mail: 4, weather: 3 };
+const PREVIEW: Record<string, number> = { news: 4, trends: 4, finance: 4, mail: 4, weather: 3 };
 const previewOf = (b: Briefing): PreviewLine[] | undefined => {
   const n = PREVIEW[b.kind];
   if (!n) return undefined;

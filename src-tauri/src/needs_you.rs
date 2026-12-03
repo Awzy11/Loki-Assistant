@@ -914,18 +914,6 @@ pub async fn leads_trends() -> Option<Value> {
     c.get(format!("{}/api/trends", leads_url())).send().await.ok()?.json().await.ok()
 }
 
-/// Unread news: one row per category with its unread count and the newest headline.
-/// `cats` is `(category, unread, newest headline, its link)`.
-pub fn unread_news_briefing(cats: &[(String, u64, String, String)]) -> Option<Briefing> {
-    let mut cats: Vec<&(String, u64, String, String)> = cats.iter().filter(|c| c.1 > 0).collect();
-    if cats.is_empty() { return None; }
-    cats.sort_by(|a, b| b.1.cmp(&a.1));
-    let total: u64 = cats.iter().map(|c| c.1).sum();
-    let blurb = format!("{total} unread; most in {} ({})", cats[0].0, cats[0].1);
-    let rows: Vec<Row> = cats.iter().map(|c| row_l(&format!("{} · {} unread", c.0, c.1), &clip(&c.2, 160), Some(c.3.clone()).filter(|u| u.starts_with("http")))).collect();
-    Some(briefing("unread", "Unread news", &blurb, &format!("{total} unread"), None, "miniflux-unread", rows))
-}
-
 // ---------- more briefings: countdowns, rhythm, saved, network, Loki status ----------
 
 /// The next dated events (beyond today, within 45 days) as "in N days" rows.
@@ -2126,9 +2114,6 @@ mod tests {
         assert_eq!(b.rows.len(), 2);
         assert!(b.rows[1].text.contains("down 3"));
         assert!(leads_trends_briefing(&json!({ "weeks": ["2026-W46"], "process": {} })).is_none());
-        let u = unread_news_briefing(&[("Europe".into(), 10, "A".into(), "https://x/a".into()), ("Ukraine War".into(), 4443, "B".into(), "https://x/b".into()), ("Africa".into(), 0, "".into(), "".into())]).unwrap();
-        assert_eq!(u.blurb, "4453 unread; most in Ukraine War (4443)");
-        assert_eq!(u.rows.len(), 2);
     }
 
     #[test]
