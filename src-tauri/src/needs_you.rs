@@ -902,7 +902,7 @@ pub fn leads_trends_briefing(trends: &Value) -> Option<Briefing> {
     let out: Vec<Row> = rows.iter().take(8).map(|(name, now, before, total)| {
         let delta = *now as i64 - *before as i64;
         let arrow = if delta > 0 { format!("up {delta}") } else if delta < 0 { format!("down {}", -delta) } else { "flat".to_string() };
-        row_s(&nice(name), &format!("{now} in {last} ({arrow} on {prev}) · {total} in all"), if delta > 0 { "warn" } else { "ok" })
+        row_s(&nice(name), &format!("{now} in {last} ({arrow} on {prev}) · {total} in all"), if delta > 0 { "ok" } else { "off" })
     }).collect();
     let mut b = briefing("trends", "Where the complaints are trending", &blurb, last, crate::profile::get().link("leads").as_deref(), "leads-trends", out);
     b.data = None;

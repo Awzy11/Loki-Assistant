@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import Carousel, { type CardData } from "./Carousel";
+import Carousel, { type CardData, type PreviewLine } from "./Carousel";
 import { Icon } from "./Icons";
 import MainNav from "./MainNav";
 import { BRIEF_NAMES } from "./NavStrip";
@@ -27,6 +27,15 @@ function readShowAll() {
   }
 }
 
+/** Cards that show their most important rows on the card itself, and how many. */
+const PREVIEW: Record<string, number> = { news: 4, unread: 4, trends: 4, finance: 4, mail: 4, weather: 3 };
+const previewOf = (b: Briefing): PreviewLine[] | undefined => {
+  const n = PREVIEW[b.kind];
+  if (!n) return undefined;
+  const lines = (b.rows ?? []).filter((r) => !r.heading && (r.head || r.text)).slice(0, n).map((r) => ({ head: r.head, text: r.text }));
+  return lines.length ? lines : undefined;
+};
+
 const pageOf = (b: Briefing, today: string) => (b.kind === "shape" ? `/day/${today}` : `/b/${slugOf(b.kind)}`);
 
 /** `/` — the landing page: a carousel of briefing cards (art, a one-line title, actions), with the week and every page along the top. */
@@ -46,7 +55,7 @@ export default function HomePage({ data, error, onAsk }: { data: NeedsYou | null
     }
   };
   const today = data?.date ?? "";
-  const cards: CardData[] = briefs.map((b) => ({ id: b.id, kind: b.kind, title: b.title, blurb: b.blurb, pill: `${BRIEF_NAMES[b.kind] ?? "Briefing"} · ${b.pill}` }));
+  const cards: CardData[] = briefs.map((b) => ({ id: b.id, kind: b.kind, title: b.title, blurb: b.blurb, pill: `${BRIEF_NAMES[b.kind] ?? "Briefing"} · ${b.pill}`, preview: previewOf(b) }));
   const time = now.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
   const dateLabel = now.toLocaleDateString([], { weekday: "long", month: "long", day: "numeric" });
 

@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { artUrl } from "./art";
 
-export type CardData = { id: string; kind: string; title: string; blurb: string; pill: string };
+export type PreviewLine = { head: string; text: string; tone?: string };
+export type CardData = { id: string; kind: string; title: string; blurb: string; pill: string; preview?: PreviewLine[] };
 
 /** Album-style carousel: big cards, the neighbours peeking in; arrows, swipe, ← → and Enter. */
 export default function Carousel({ cards, onOpen, emptyText, actions }: { cards: CardData[]; onOpen: (c: CardData, i: number) => void; emptyText?: string; actions?: (c: CardData) => ReactNode }) {
@@ -62,6 +63,11 @@ export default function Carousel({ cards, onOpen, emptyText, actions }: { cards:
               <div className="loki-home-shade" />
               <span className="loki-home-pill">{c.pill}</span>
               <div className="loki-home-copy">
+                {o === 0 && c.preview && c.preview.length > 0 && (
+                  <ul className="loki-home-prev" aria-label="Preview">
+                    {c.preview.map((l, k) => <li key={k} className={l.tone ? `t-${l.tone}` : ""}><b>{l.head}</b>{l.text && <span>{l.text}</span>}</li>)}
+                  </ul>
+                )}
                 <h2 title={c.title}>{c.title}</h2>
                 {o === 0 && actions && (
                   <div className="loki-card-actions" onClick={(e) => e.stopPropagation()} onPointerDown={(e) => e.stopPropagation()}>

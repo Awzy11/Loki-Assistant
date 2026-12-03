@@ -1565,3 +1565,11 @@ option { background-color: #0d1f2b; color: #f3e6d4; }
 .rt-row .rt-btn { white-space: nowrap; flex: none; }
 .rt-kind.rt-form { color: var(--good); border-color: var(--good); }
 .mx2-g { --tone: #5aa9e6; } .mx2-a { --tone: #4fc3b0; } .mx2-i { --tone: #a891e8; } .mx2-n { --tone: #e8b45a; }
+
+/* Preview lines on a home card: the card's most important rows, above its title. */
+.loki-home-prev { list-style: none; margin: 0 0 0.2rem; padding: 0.7rem 0.9rem; display: grid; gap: 0.4rem; max-width: 40rem; border-radius: 12px; background: rgba(8, 14, 20, 0.62); backdrop-filter: blur(6px); color: #eef2f5; font-size: 0.92rem; }
+.loki-home-prev li { display: flex; gap: 0.6rem; min-width: 0; line-height: 1.25; }
+.loki-home-prev b { flex: none; max-width: 42%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #f6d9b8; font-weight: 600; }
+.loki-home-prev span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; opacity: 0.92; }
+.loki-home-prev li.t-warn b::before { content: "▲ "; color: #e6a04b; }
+@media (max-width: 700px) { .loki-home-prev { font-size: 0.82rem; padding: 0.55rem 0.7rem; } }
