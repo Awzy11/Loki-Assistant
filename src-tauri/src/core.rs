@@ -1776,19 +1776,23 @@ impl Core {
 
     /// Unread news from Miniflux (through Loki's own MCP connection): a count and the newest headline per category.
     async fn unread_news_briefing(&self) -> Option<crate::needs_you::Briefing> {
-        use crate::needs_you as ny;
         let timeout = std::time::Duration::from_secs(8);
-        let cats = tokio::time::timeout(timeout, self.mcp.call("mcp__miniflux__listCategories", &serde_json::json!({}))).await.ok()?.ok()?;
-        let cats: serde_json::Value = serde_json::from_str(&ny::unwrap_result(&cats)).ok()?;
-        let wanted: Vec<(i64, String)> = cats["categories"].as_array()?.iter().filter_map(|c| Some((c["id"].as_i64()?, c["title"].as_str()?.to_string()))).filter(|(_, t)| t != "All" && t != "Automation Leads").collect();
-        let found = futures_util::future::join_all(wanted.into_iter().map(|(id, title)| async move {
-            let t = tokio::time::timeout(timeout, self.mcp.call("mcp__miniflux__searchEntries", &serde_json::json!({ "status": "unread", "limit": 1, "category_id": id }))).await.ok()?.ok()?;
-            let v: serde_json::Value = serde_json::from_str(&ny::unwrap_result(&t)).ok()?;
-            let first = &v["entries"][0];
-            Some((title, v["total"].as_u64().unwrap_or(0), first["title"].as_str().unwrap_or("").to_string(), first["url"].as_str().unwrap_or("").to_string()))
+        let list = tokio::time::timeout(timeout, self.mcp.call("mcp__miniflux__get_categories", &serde_json::json!({}))).await.ok()?.ok()?;
+        let line = regex::Regex::new(r"^\s*\[\d+\]\s+(.+?)\s*$").unwrap();
+        let wanted: Vec<String> = list.lines().filter_map(|l| line.captures(l).map(|c| c[1].to_string())).filter(|t| t != "All" && t != "Automation Leads").collect();
+        let total_re = regex::Regex::new(r"of (\d+) total").unwrap();
+        let found = futures_util::future::join_all(wanted.into_iter().map(|title| {
+            let total_re = &total_re;
+            async move {
+                let t = tokio::time::timeout(timeout, self.mcp.call("mcp__miniflux__get_unread_entries", &serde_json::json!({ "category_title": title, "limit": 1 }))).await.ok()?.ok()?;
+                let total: u64 = total_re.captures(&t)?[1].parse().ok()?;
+                let head = t.lines().find(|l| l.starts_with('['))?.split_once("] ").map(|(_, h)| h.trim().to_string()).unwrap_or_default();
+                let url = t.lines().find_map(|l| l.trim().strip_prefix("URL: ")).unwrap_or("").to_string();
+                Some((title, total, head, url))
+            }
         }))
         .await;
-        ny::unread_news_briefing(&found.into_iter().flatten().collect::<Vec<_>>())
+        crate::needs_you::unread_news_briefing(&found.into_iter().flatten().collect::<Vec<_>>())
     }
 
     /// Recently added Zotero items, through Loki's own MCP connection.
