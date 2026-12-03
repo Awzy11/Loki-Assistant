@@ -17,7 +17,7 @@ function useClock() {
 }
 
 /** The cards Home shows unless "Show all cards" is on. */
-const EVERYDAY: string[] = ["start", "shape", "week", "weather", "countdowns", "news"];
+const EVERYDAY: string[] = ["start", "shape", "week", "weather", "countdowns", "news", "mail", "finance", "leads"];
 const SHOW_ALL = "loki_home_all";
 function readShowAll() {
   try {
