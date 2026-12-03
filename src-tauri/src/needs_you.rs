@@ -881,6 +881,51 @@ pub fn leads_briefing(text: &str, path: &str, stats: Option<&Value>) -> Option<B
 }
 
 
+/// What the leads service has seen lately: which kinds of complaint are climbing. `trends` is its `/api/trends`
+/// (`weeks`, and per `process` a `by_week` count). Compares the newest week with the one before it.
+pub fn leads_trends_briefing(trends: &Value) -> Option<Briefing> {
+    let weeks: Vec<&str> = trends["weeks"].as_array()?.iter().filter_map(|w| w.as_str()).collect();
+    let (&last, &prev) = (weeks.last()?, weeks.get(weeks.len().checked_sub(2)?)?);
+    let mut rows: Vec<(String, u64, u64, u64)> = trends["process"].as_object()?.iter().map(|(name, v)| {
+        let n = |w: &str| v["by_week"][w].as_u64().unwrap_or(0);
+        (name.clone(), n(last), n(prev), v["total"].as_u64().unwrap_or(0))
+    }).filter(|(_, now, before, _)| now + before > 0).collect();
+    if rows.is_empty() { return None; }
+    let nice = |s: &str| { let t = s.replace('-', " "); let mut c = t.chars(); c.next().map(|f| f.to_uppercase().collect::<String>() + c.as_str()).unwrap_or_default() };
+    rows.sort_by(|a, b| b.1.cmp(&a.1).then(b.3.cmp(&a.3)));
+    let top = &rows[0];
+    let riser = rows.iter().filter(|r| r.1 >= 3 && r.1 > r.2).max_by_key(|r| r.1 - r.2);
+    let blurb = match riser {
+        Some(r) => format!("{} is climbing: {} this week against {} the week before", nice(&r.0), r.1, r.2),
+        None => format!("{} leads the complaints: {} this week", nice(&top.0), top.1),
+    };
+    let out: Vec<Row> = rows.iter().take(8).map(|(name, now, before, total)| {
+        let delta = *now as i64 - *before as i64;
+        let arrow = if delta > 0 { format!("up {delta}") } else if delta < 0 { format!("down {}", -delta) } else { "flat".to_string() };
+        row_s(&nice(name), &format!("{now} in {last} ({arrow} on {prev}) · {total} in all"), if delta > 0 { "warn" } else { "ok" })
+    }).collect();
+    let mut b = briefing("trends", "Where the complaints are trending", &blurb, last, crate::profile::get().link("leads").as_deref(), "leads-trends", out);
+    b.data = None;
+    Some(b)
+}
+
+pub async fn leads_trends() -> Option<Value> {
+    let c = reqwest::Client::builder().timeout(std::time::Duration::from_secs(4)).build().ok()?;
+    c.get(format!("{}/api/trends", leads_url())).send().await.ok()?.json().await.ok()
+}
+
+/// Unread news: one row per category with its unread count and the newest headline.
+/// `cats` is `(category, unread, newest headline, its link)`.
+pub fn unread_news_briefing(cats: &[(String, u64, String, String)]) -> Option<Briefing> {
+    let mut cats: Vec<&(String, u64, String, String)> = cats.iter().filter(|c| c.1 > 0).collect();
+    if cats.is_empty() { return None; }
+    cats.sort_by(|a, b| b.1.cmp(&a.1));
+    let total: u64 = cats.iter().map(|c| c.1).sum();
+    let blurb = format!("{total} unread; most in {} ({})", cats[0].0, cats[0].1);
+    let rows: Vec<Row> = cats.iter().map(|c| row_l(&format!("{} · {} unread", c.0, c.1), &clip(&c.2, 160), Some(c.3.clone()).filter(|u| u.starts_with("http")))).collect();
+    Some(briefing("unread", "Unread news", &blurb, &format!("{total} unread"), None, "miniflux-unread", rows))
+}
+
 // ---------- more briefings: countdowns, rhythm, saved, network, Loki status ----------
 
 /// The next dated events (beyond today, within 45 days) as "in N days" rows.
@@ -2069,6 +2114,21 @@ mod tests {
         assert!(tick_matching_tasks(day, "Nothing like it here").is_none());
         assert_eq!(numbered_index(day, "mit", "ESSAY1 submission"), Some(1));
         assert_eq!(numbered_index(SYNC_WEEK, "active", "ESSAY2 paper"), Some(2));
+    }
+
+    #[test]
+    fn trend_and_unread_cards() {
+        let tr = json!({ "weeks": ["2026-W45", "2026-W46"], "process": {
+            "app-building-ui": { "total": 69, "by_week": { "2026-W45": 11, "2026-W46": 14 } },
+            "messaging-support": { "total": 33, "by_week": { "2026-W45": 5, "2026-W46": 2 } } } });
+        let b = leads_trends_briefing(&tr).unwrap();
+        assert!(b.blurb.starts_with("App building ui is climbing: 14 this week against 11"), "{}", b.blurb);
+        assert_eq!(b.rows.len(), 2);
+        assert!(b.rows[1].text.contains("down 3"));
+        assert!(leads_trends_briefing(&json!({ "weeks": ["2026-W46"], "process": {} })).is_none());
+        let u = unread_news_briefing(&[("Europe".into(), 10, "A".into(), "https://x/a".into()), ("Ukraine War".into(), 4443, "B".into(), "https://x/b".into()), ("Africa".into(), 0, "".into(), "".into())]).unwrap();
+        assert_eq!(u.blurb, "4453 unread; most in Ukraine War (4443)");
+        assert_eq!(u.rows.len(), 2);
     }
 
     #[test]

@@ -1702,13 +1702,16 @@ impl Core {
         let mark = crate::home_cache::HomeCache::mark();
         // Cards that need this server's own state or tools.
         let weather = async { crate::needs_you::fetch_weather().await.and_then(|w| crate::needs_you::weather_briefing(&w, &crate::profile::get().location.name)) };
-        let (mut v, workflows, zotero, weather, status, mail) = tokio::join!(
+        let trends = async { crate::needs_you::leads_trends().await.and_then(|t| crate::needs_you::leads_trends_briefing(&t)) };
+        let (mut v, workflows, zotero, weather, status, mail, unread, trends) = tokio::join!(
             crate::needs_you::build(&self.obsidian),
             self.n8n_briefing(),
             self.zotero_briefing(),
             weather,
             self.loki_status_briefing(),
-            self.mail_briefing(asked_for)
+            self.mail_briefing(asked_for),
+            self.unread_news_briefing(),
+            trends
         );
         // hidden on a Depleted day like the other briefings
         if v["state"]["mode"] != "low" {
@@ -1722,6 +1725,15 @@ impl Core {
                 if let Some(w) = weather.and_then(|b| serde_json::to_value(b).ok()) {
                     let at = place(list, &["week"]).unwrap_or(list.len());
                     list.insert(at, w);
+                }
+                // unread news right after the digest; lead trends right after the leads card
+                if let Some(u) = unread.and_then(|b| serde_json::to_value(b).ok()) {
+                    let at = place(list, &["news"]).unwrap_or(list.len());
+                    list.insert(at, u);
+                }
+                if let Some(t) = trends.and_then(|b| serde_json::to_value(b).ok()) {
+                    let at = place(list, &["leads"]).unwrap_or(list.len());
+                    list.insert(at, t);
                 }
                 if let Some(x) = workflows.and_then(|b| serde_json::to_value(b).ok()) {
                     let at = place(list, &["leads"]).unwrap_or(list.len());
@@ -1760,6 +1772,23 @@ impl Core {
         let execs = ny::parse_n8n_executions(&execs.unwrap_or_default());
         let schedules: std::collections::HashMap<_, _> = details.into_iter().flatten().collect();
         ny::n8n_briefing(&workflows, &execs, &schedules, ny::now_unix())
+    }
+
+    /// Unread news from Miniflux (through Loki's own MCP connection): a count and the newest headline per category.
+    async fn unread_news_briefing(&self) -> Option<crate::needs_you::Briefing> {
+        use crate::needs_you as ny;
+        let timeout = std::time::Duration::from_secs(8);
+        let cats = tokio::time::timeout(timeout, self.mcp.call("mcp__miniflux__listCategories", &serde_json::json!({}))).await.ok()?.ok()?;
+        let cats: serde_json::Value = serde_json::from_str(&ny::unwrap_result(&cats)).ok()?;
+        let wanted: Vec<(i64, String)> = cats["categories"].as_array()?.iter().filter_map(|c| Some((c["id"].as_i64()?, c["title"].as_str()?.to_string()))).filter(|(_, t)| t != "All" && t != "Automation Leads").collect();
+        let found = futures_util::future::join_all(wanted.into_iter().map(|(id, title)| async move {
+            let t = tokio::time::timeout(timeout, self.mcp.call("mcp__miniflux__searchEntries", &serde_json::json!({ "status": "unread", "limit": 1, "category_id": id }))).await.ok()?.ok()?;
+            let v: serde_json::Value = serde_json::from_str(&ny::unwrap_result(&t)).ok()?;
+            let first = &v["entries"][0];
+            Some((title, v["total"].as_u64().unwrap_or(0), first["title"].as_str().unwrap_or("").to_string(), first["url"].as_str().unwrap_or("").to_string()))
+        }))
+        .await;
+        ny::unread_news_briefing(&found.into_iter().flatten().collect::<Vec<_>>())
     }
 
     /// Recently added Zotero items, through Loki's own MCP connection.
