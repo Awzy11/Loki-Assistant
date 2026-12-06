@@ -359,6 +359,8 @@ pub fn router(core: Arc<Core>, static_dir: Option<PathBuf>) -> Router {
         .route("/api/v1/speech/status", get(v1_speech_status))
         .route("/api/v1/stt", post(v1_stt).layer(axum::extract::DefaultBodyLimit::max(25 * 1024 * 1024)))
         .route("/api/v1/tts", post(v1_tts))
+        .route("/api/v1/voice/stt", post(v1_voice_stt))
+        .route("/api/v1/voice/tts", post(v1_voice_tts))
         .route("/api/v1/reports", get(v1_reports))
         .route("/api/v1/reports/{id}", get(v1_report))
         .route("/api/v1/reports/{id}/fix-record", post(v1_fix_record))
@@ -1648,6 +1650,29 @@ struct TtsRequest {
 async fn v1_tts(State(core): State<Arc<Core>>, Json(req): Json<TtsRequest>) -> Result<axum::response::Response, (StatusCode, String)> {
     match crate::speech::synthesize(core.speech_config(), &req.text, req.voice.as_deref()).await {
         Ok((bytes, ct)) => Ok(([(axum::http::header::CONTENT_TYPE, ct)], bytes).into_response()),
+        Err(e) if e.contains("isn't set up") => Err((StatusCode::SERVICE_UNAVAILABLE, e)),
+        Err(e) => Err((StatusCode::BAD_GATEWAY, e)),
+    }
+}
+
+/// `POST /api/v1/voice/stt` — live voice mode: one short utterance in the body → `{ "text" }`,
+/// from the worker's resident fast model (sub-second), not the dictation job queue.
+async fn v1_voice_stt(State(core): State<Arc<Core>>, headers: axum::http::HeaderMap, body: axum::body::Bytes) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    if body.is_empty() {
+        return Err((StatusCode::BAD_REQUEST, "empty recording".into()));
+    }
+    let ct = headers.get(axum::http::header::CONTENT_TYPE).and_then(|v| v.to_str().ok()).unwrap_or("audio/wav").to_string();
+    match crate::speech::rt_transcribe(core.speech_config(), body.to_vec(), &ct).await {
+        Ok(text) => Ok(Json(serde_json::json!({ "text": text }))),
+        Err(e) if e.contains("isn't set up") => Err((StatusCode::SERVICE_UNAVAILABLE, e)),
+        Err(e) => Err((StatusCode::BAD_GATEWAY, e)),
+    }
+}
+
+/// `POST /api/v1/voice/tts` — live voice mode: `{ text, voice? }` (one sentence) → WAV.
+async fn v1_voice_tts(State(core): State<Arc<Core>>, Json(req): Json<TtsRequest>) -> Result<axum::response::Response, (StatusCode, String)> {
+    match crate::speech::rt_speak(core.speech_config(), &req.text, req.voice.as_deref()).await {
+        Ok(bytes) => Ok(([(axum::http::header::CONTENT_TYPE, "audio/wav".to_string())], bytes).into_response()),
         Err(e) if e.contains("isn't set up") => Err((StatusCode::SERVICE_UNAVAILABLE, e)),
         Err(e) => Err((StatusCode::BAD_GATEWAY, e)),
     }

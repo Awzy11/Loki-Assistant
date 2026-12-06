@@ -1706,3 +1706,40 @@ option { background-color: #0d1f2b; color: #f3e6d4; }
 .loki-ui-trayitem.on { border-color: var(--accent); background: var(--user); }
 .loki-ui-hint { min-height: 16px; }
 .loki-ui-link { all: unset; color: var(--accent); cursor: pointer; text-decoration: underline; }
+
+/* ── Voice mode (src/VoiceMode.tsx) ── */
+.loki-voice-open { flex: none; min-width: 2.6rem; }
+.loki-voice {
+  position: fixed; inset: 0; z-index: 50; display: flex; flex-direction: column; align-items: center; gap: 14px;
+  padding: 16px 16px 24px; overflow-y: auto;
+  background: radial-gradient(120% 80% at 50% 0%, var(--bg2) 0%, var(--bg1) 45%, var(--bg0) 100%);
+}
+.loki-voice-top { width: 100%; max-width: 760px; display: flex; align-items: center; gap: 14px; font-size: 13px; color: var(--text-dim); flex-wrap: wrap; }
+.loki-voice-top label { display: inline-flex; gap: 5px; align-items: center; }
+.loki-voice-title { font-weight: 600; color: var(--text); font-size: 15px; margin-right: auto; }
+.loki-voice-close { background: none; border: 1px solid var(--line-2); color: var(--text); border-radius: 999px; width: 32px; height: 32px; cursor: pointer; }
+.loki-voice-orb { --lvl: 0; position: relative; width: 168px; height: 168px; margin-top: 4vh; flex: none; }
+.loki-voice-orb .core, .loki-voice-orb .ring { position: absolute; border-radius: 50%; inset: 0; margin: auto; }
+.loki-voice-orb .core { width: 96px; height: 96px; background: radial-gradient(circle at 35% 30%, var(--accent-hi), var(--accent) 60%, #b07a4f); transition: transform 0.08s; transform: scale(calc(1 + var(--lvl) * 0.25)); }
+.loki-voice-orb .ring { width: 150px; height: 150px; border: 2px solid var(--user-line); opacity: 0.6; }
+.loki-voice-orb.listening .ring { animation: loki-voice-breathe 3s ease-in-out infinite; }
+.loki-voice-orb.hearing .core { background: radial-gradient(circle at 35% 30%, #fff, var(--accent-hi) 50%, var(--accent)); }
+.loki-voice-orb.thinking .ring, .loki-voice-orb.transcribing .ring { border-style: dashed; animation: loki-voice-spin 2.4s linear infinite; }
+.loki-voice-orb.speaking .core { background: radial-gradient(circle at 35% 30%, #d7f1f6, #7ec8d6 60%, #4b8f9c); animation: loki-voice-talk 0.9s ease-in-out infinite; }
+.loki-voice-orb.error .core { background: var(--bad); }
+@keyframes loki-voice-breathe { 50% { transform: scale(1.06); opacity: 0.3; } }
+@keyframes loki-voice-spin { to { transform: rotate(360deg); } }
+@keyframes loki-voice-talk { 50% { transform: scale(1.08); } }
+.loki-voice-phase { font-size: 15px; color: var(--text); }
+.loki-voice-heard { font-size: 15px; color: var(--text-dim); max-width: 640px; text-align: center; font-style: italic; }
+.loki-voice-saying { font-size: 17px; max-width: 640px; text-align: center; color: var(--text); }
+.loki-voice-err { color: var(--bad); font-size: 13px; max-width: 640px; text-align: center; }
+.loki-voice-err button { background: none; border: none; color: var(--text-dim); text-decoration: underline; cursor: pointer; }
+.loki-voice-perm { display: flex; gap: 10px; align-items: center; padding: 8px 12px; border: 1px solid var(--warn); border-radius: 10px; }
+.loki-voice-perm button, .loki-voice-controls button {
+  font: inherit; cursor: pointer; border-radius: 999px; padding: 6px 16px; border: 1px solid var(--line-2); background: var(--surface-2); color: var(--text);
+}
+.loki-voice-controls { display: flex; gap: 12px; }
+.loki-voice-controls .loki-voice-ptt { padding: 18px 34px; font-size: 16px; background: var(--accent); color: var(--accent-ink); border-color: var(--accent); touch-action: none; user-select: none; }
+.loki-voice-controls .loki-voice-ptt:active { transform: scale(0.97); filter: brightness(1.1); }
+.loki-voice-reply { width: 100%; max-width: 760px; max-height: 40vh; overflow-y: auto; border-top: 1px solid var(--line); padding-top: 8px; }

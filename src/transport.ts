@@ -269,7 +269,7 @@ export async function login(username: string, password: string): Promise<void> {
 /** `/api/config/*` and `/api/v1/*` share this — returns `{}` rather than throwing when no
  * token is set yet, so Settings/the chat UI can still render their "no token" state instead
  * of crashing on load. */
-function authHeaderIfPresent(): Record<string, string> {
+export function authHeaderIfPresent(): Record<string, string> {
   const token = getStoredApiToken();
   return token ? { Authorization: `Bearer ${token}` } : {};
 }

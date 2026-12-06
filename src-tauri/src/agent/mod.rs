@@ -40,6 +40,9 @@ fn person_block() -> String {
     format!("\n\nThe user is {}.", p.person_intro())
 }
 
+/// Added to a turn spoken in voice mode (the user's message starts with 🎙️).
+const VOICE_HINT: &str = "The user said this out loud in voice mode and will HEAR your reply read aloud, sentence by sentence. Answer in one to four short spoken sentences: no markdown, lists, headings, tables or emoji; say numbers, dates and times the way a person would. If a table, chart, schedule or choice buttons would help, still add the loki-ui block and say in one sentence that it's on screen. Ask at most one question at a time. Speech-to-text can mishear: if the request is unclear, ask.";
+
 const KNOWLEDGE_STORE_NOTE: &str = "\n\nOlder parts of a long conversation may appear as a short retrieved summary rather than the full text; if you need the exact original wording, ask the user.";
 
 /// Minimal parameterization (Phase 2) — was a single static const through Phase 0/1. The
@@ -266,6 +269,10 @@ pub async fn run_turn(
     let mut suffix = format!("[Current date/time: {}]", crate::conversation_log::now_local_weekday());
     if !reminder.is_empty() {
         suffix = format!("{suffix}\n\n[{}]", reminder.trim());
+    }
+    // Voice mode marks spoken turns with 🎙️; the reply will be read aloud.
+    if history.iter().rev().find(|m| m.role == "user").is_some_and(|m| m.content.trim_start().starts_with('🎙')) {
+        suffix = format!("{suffix}\n\n[{VOICE_HINT}]");
     }
     // A paid cloud model is told where the free local one fits, once per request, on the tail (so the cached prefix is untouched).
     if llm.is_cloud() && tools.iter().any(|t| t.function.name == "delegate_local") {

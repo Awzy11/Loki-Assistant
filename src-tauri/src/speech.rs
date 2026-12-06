@@ -191,3 +191,56 @@ mod tests {
         assert!(s.contains("rest of the reply is on screen"));
     }
 }
+
+
+// ---- Live voice: synchronous, low-latency calls to the worker's /rt routes ----------------
+// One utterance in, one sentence out, each well under a second (models stay loaded on the
+// worker). Dictation and read-aloud keep using the job routes above (large-v3, whole replies).
+
+fn rt_client() -> reqwest::Client {
+    reqwest::Client::builder().timeout(Duration::from_secs(30)).build().unwrap_or_default()
+}
+
+/// One spoken utterance (WAV/webm/ogg) → text, via the worker's resident `small.en` model.
+pub async fn rt_transcribe(cfg: &SpeechConfig, audio: Vec<u8>, content_type: &str) -> Result<String, String> {
+    let token = token().ok_or("speech isn't set up: the worker token is missing (see ~/.config/loki/speech_token)")?;
+    let ext = if content_type.contains("wav") { "wav" } else if content_type.contains("ogg") { "ogg" } else if content_type.contains("mp4") { "m4a" } else { "webm" };
+    let part = reqwest::multipart::Part::bytes(audio).file_name(format!("utterance.{ext}")).mime_str("application/octet-stream").map_err(|e| e.to_string())?;
+    let resp = rt_client()
+        .post(format!("{}/rt/stt", cfg.worker_url))
+        .bearer_auth(&token)
+        .multipart(reqwest::multipart::Form::new().part("file", part).text("language", "en"))
+        .send()
+        .await
+        .map_err(|e| format!("couldn't reach the speech worker: {e}"))?;
+    if resp.status() == reqwest::StatusCode::NOT_FOUND {
+        return Err("the speech worker has no live-voice routes yet (update it on the model server)".into());
+    }
+    if !resp.status().is_success() {
+        return Err(format!("speech worker error {}: {}", resp.status(), resp.text().await.unwrap_or_default().chars().take(200).collect::<String>()));
+    }
+    let v: Value = resp.json().await.map_err(|e| e.to_string())?;
+    Ok(v["text"].as_str().unwrap_or_default().trim().to_string())
+}
+
+/// One sentence → WAV audio, via the worker's resident Kokoro pipeline.
+pub async fn rt_speak(cfg: &SpeechConfig, text: &str, voice: Option<&str>) -> Result<Vec<u8>, String> {
+    let token = token().ok_or("speech isn't set up")?;
+    let text = text.trim();
+    if text.is_empty() {
+        return Err("nothing to say".into());
+    }
+    let text: String = text.chars().take(580).collect();
+    let voice = voice.filter(|v| !v.is_empty()).unwrap_or(&cfg.tts_voice).to_string();
+    let resp = rt_client()
+        .post(format!("{}/rt/tts", cfg.worker_url))
+        .bearer_auth(&token)
+        .json(&serde_json::json!({ "text": text, "voice": voice }))
+        .send()
+        .await
+        .map_err(|e| format!("couldn't reach the speech worker: {e}"))?;
+    if !resp.status().is_success() {
+        return Err(format!("speech worker error {}: {}", resp.status(), resp.text().await.unwrap_or_default().chars().take(200).collect::<String>()));
+    }
+    Ok(resp.bytes().await.map_err(|e| e.to_string())?.to_vec())
+}

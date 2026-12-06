@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { BlockList, Markdown } from "./Blocks";
 import { UiSendContext } from "./GenPlan";
+import VoiceMode from "./VoiceMode";
 import {
   streamMessage,
   getHistory,
@@ -153,6 +154,7 @@ function App() {
   const [elapsedSec, setElapsedSec] = useState(0);
   // The turn being streamed right now. `null` when idle.
   const [live, setLive] = useState<Block[] | null>(null);
+  const [voiceOpen, setVoiceOpen] = useState(false);
   const [liveStatus, setLiveStatus] = useState<string | null>(null);
   const [usage, setUsage] = useState<UsageInfo | null>(null);
   const [ctxReport, setCtxReport] = useState<ContextReport | null>(null);
@@ -883,6 +885,21 @@ function App() {
         <div ref={bottomRef} />
       </div>
       </UiSendContext.Provider>
+      {voiceOpen && (
+        <VoiceMode
+          busy={sending || remoteBusy}
+          live={live}
+          historyLength={history.length}
+          lastAssistant={(() => {
+            for (let i = history.length - 1; i >= 0; i--) if (history[i].role === "assistant") return { index: i, text: history[i].content };
+            return null;
+          })()}
+          send={(t) => void send(t)}
+          stop={stop}
+          answer={(id, allow) => answerPermission(id, allow, false)}
+          onClose={() => setVoiceOpen(false)}
+        />
+      )}
 
       {pendingScreenshot && (
         <div className="loki-screenshot-pending">
@@ -979,6 +996,15 @@ function App() {
             {capturing ? "Capturing…" : "📷"}
           </button>
         )}
+        <button
+          type="button"
+          className="loki-voice-open"
+          title="Voice mode: talk with Loki out loud"
+          aria-label="Open voice mode"
+          onClick={() => setVoiceOpen(true)}
+        >
+          🗣️
+        </button>
         <Mic
           disabled={sending || remoteBusy}
           onError={(m) => setError(m)}
