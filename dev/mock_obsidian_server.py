@@ -133,6 +133,21 @@ class Handler(BaseHTTPRequestHandler):
             f.write(body)
         return self._send_text(200, "ok")
 
+    def do_PUT(self):
+        """Create or overwrite a note (ObsidianClient::put_content)."""
+        if not self._authorized():
+            return self._send_json(401, {"error": "unauthorized"})
+        path = urllib.parse.unquote(urllib.parse.urlparse(self.path).path)
+        if not path.startswith("/vault/"):
+            return self._send_json(404, {"error": "not found"})
+        length = int(self.headers.get("Content-Length", 0))
+        body = self.rfile.read(length).decode("utf-8") if length else ""
+        abs_path = os.path.join(ROOT, path[len("/vault/"):])
+        os.makedirs(os.path.dirname(abs_path), exist_ok=True)
+        with open(abs_path, "w", encoding="utf-8") as f:
+            f.write(body)
+        return self._send_text(204, "")
+
     def do_DELETE(self):
         if not self._authorized():
             return self._send_json(401, {"error": "unauthorized"})
