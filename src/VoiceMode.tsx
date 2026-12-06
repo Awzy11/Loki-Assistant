@@ -25,6 +25,10 @@ export interface VoiceModeProps {
   stop: () => void;
   answer: (id: string, allow: boolean) => void;
   onClose: () => void;
+  /** Models the user can talk to; Auto keeps voice on the local model. */
+  engines?: { id: string; label: string; cloud: boolean }[];
+  engine?: string;
+  onEngine?: (id: string) => void;
 }
 
 const liveText = (blocks: Block[] | null) =>
@@ -230,6 +234,13 @@ export default function VoiceMode(p: VoiceModeProps) {
         <span className="loki-voice-title">Voice</span>
         <label><input type="checkbox" checked={handsFree} onChange={(e) => setHandsFree(e.target.checked)} /> Hands-free</label>
         <label><input type="checkbox" checked={bargeIn} disabled={!handsFree} onChange={(e) => setBargeIn(e.target.checked)} /> Talk to interrupt</label>
+        {p.engines && p.engines.length > 0 && p.onEngine && (
+          <select className="loki-voice-engine" value={p.engine ?? "auto"} onChange={(e) => p.onEngine!(e.target.value)} aria-label="Model for voice">
+            {p.engines.map((en) => (
+              <option key={en.id} value={en.id}>{en.id === "auto" ? "Auto (local)" : en.label.replace(" (Loki's loop)", "")}{en.cloud ? " ☁" : ""}</option>
+            ))}
+          </select>
+        )}
         <button type="button" className="loki-voice-close" onClick={p.onClose} aria-label="Leave voice mode">✕</button>
       </div>
       <div className={`loki-voice-orb ${phase}`} style={{ ["--lvl" as string]: String(level) }} aria-live="polite">
@@ -270,7 +281,7 @@ export default function VoiceMode(p: VoiceModeProps) {
           </button>
         )}
       </div>
-      <div className="loki-ui-note">Say “exit voice mode” to leave. Audio stays on your own machines.</div>
+      <div className="loki-ui-note">Say “exit voice mode” to leave. Audio stays on your own machines{p.engine && p.engines?.find((e) => e.id === p.engine)?.cloud ? "; replies come from a cloud model" : ""}.</div>
     </div>
   );
 }

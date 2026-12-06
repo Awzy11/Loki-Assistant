@@ -1743,3 +1743,5 @@ option { background-color: #0d1f2b; color: #f3e6d4; }
 .loki-voice-controls .loki-voice-ptt { padding: 18px 34px; font-size: 16px; background: var(--accent); color: var(--accent-ink); border-color: var(--accent); touch-action: none; user-select: none; }
 .loki-voice-controls .loki-voice-ptt:active { transform: scale(0.97); filter: brightness(1.1); }
 .loki-voice-reply { width: 100%; max-width: 760px; max-height: 40vh; overflow-y: auto; border-top: 1px solid var(--line); padding-top: 8px; }
+
+.loki-voice-engine { max-width: 14rem; font-size: 0.85rem; padding: 0.2rem 0.3rem; border-radius: 6px; }

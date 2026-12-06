@@ -887,6 +887,9 @@ function App() {
       </UiSendContext.Provider>
       {voiceOpen && (
         <VoiceMode
+          engines={(engineList?.engines ?? []).filter((en) => en.id !== "claude-code" && !/ocr/i.test(en.id)).map((en) => ({ id: en.id, label: en.label, cloud: en.cloud }))}
+          engine={engineList?.session ?? "auto"}
+          onEngine={(id) => chooseEngine(id, "session")}
           busy={sending || remoteBusy}
           live={live}
           historyLength={history.length}

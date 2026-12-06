@@ -953,14 +953,12 @@ impl Core {
         }
         // Which engine this conversation uses (the picker); `auto` = normal routing.
         let mut engine = self.effective_engine(session_id);
-        // Voice mode (a turn marked 🎙️) runs on local models only, whatever engine is picked:
-        // the conversation's cloud choice is set aside for this turn and Auto's local chain used.
+        // Voice mode (a turn marked 🎙️): Auto stays on the local model; a model picked for the
+        // conversation (Claude, Gemini, another local one) is used as chosen. Claude Code's own
+        // agent loop is too slow to talk to and can't take the voice hint, so it is set aside.
         let voice_turn = message.trim_start().starts_with('🎙');
-        if voice_turn
-            && (engine == engines::CLAUDE_CODE
-                || (engine != engines::AUTO && self.provider_for_engine(&engine, session_id).is_some_and(|p| p.is_cloud())))
-        {
-            emit(sink, ChatEvent::Status { message: format!("Voice mode stays on the local model (skipping {engine} for this turn).") });
+        if voice_turn && engine == engines::CLAUDE_CODE {
+            emit(sink, ChatEvent::Status { message: "Voice mode doesn't use Claude Code's agent loop; answering with the local model. Pick Claude sonnet in voice mode to talk to Claude.".into() });
             engine = engines::AUTO.to_string();
         }
         // The delegated Claude Code loop runs for `auto` (when `[claude] mode = delegated`) and
@@ -993,10 +991,10 @@ impl Core {
             // the case for the check to mean anything.
             // Voice turns are local by design: no classifier call (it would only add delay before
             // Loki starts speaking) and no "kept local" notice.
-            if voice_turn {
+            if voice_turn && engine == engines::AUTO {
                 local_only = true;
             }
-            if !force_local && !voice_turn {
+            if !force_local && !(voice_turn && engine == engines::AUTO) {
                 local_reason = if cloud_override {
                     content_classifier::hard_category(&message)
                         .map(|c| format!("it contains a {} (never sent to a cloud model, not even with /cloud)", c.label()))
