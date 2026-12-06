@@ -169,7 +169,8 @@ def main():
             print(f"[{name}] turn {i + 1}: {outcome} in {secs}s, {sum(1 for e in events if e.get('type') == 'tool_start')} tools", flush=True)
             if outcome != "done" or i == MAX_FOLLOW_UPS or not looks_like_question(text):
                 break
-            message = case.get("follow_up", FOLLOW_UP)
+            # A case's own answer goes first (the data a real user would give), then the generic nudge.
+            message = case["follow_up"] if i == 0 and case.get("follow_up") else FOLLOW_UP
         record = {
             "name": name,
             "message": case["message"],

@@ -46,6 +46,7 @@ pub mod mcp_manage;
 pub mod needs_you;
 pub mod mcp_server;
 pub mod obsidian;
+pub mod note_ops;
 pub mod activity_log;
 pub mod permission_rules;
 pub mod permissions;

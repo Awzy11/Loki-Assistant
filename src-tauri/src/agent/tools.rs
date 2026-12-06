@@ -258,6 +258,8 @@ impl ToolRegistry {
         r.register(Box::new(ReadFile));
         r.register(Box::new(AppendContent));
         r.register(Box::new(EditNote));
+        r.register(Box::new(SetSection));
+        r.register(Box::new(SetField));
         r.register(Box::new(SetTask));
         r.register(Box::new(CalendarEvents));
         r.register(Box::new(AddCalendarEvent));
@@ -564,10 +566,95 @@ impl Tool for EditNote {
         let get = |k: &str| args.get(k).and_then(|v| v.as_str()).unwrap_or_default();
         let path = get("path");
         let current = ctx.obsidian.read_file(path).await?;
-        let updated = replace_once(&current, get("old_text"), get("new_text")).map_err(anyhow::Error::msg)?;
+        let old = get("old_text");
+        // Small models "edit" by retyping most of the note and drop sections on the way
+        // (scorecard 2026-12-06). Big rewrites go through set_section / set_field instead.
+        if old.len() > 1200 && old.len() * 2 > current.len() {
+            anyhow::bail!("old_text covers most of the note; change one part at a time with set_section (a heading's body) or set_field (one field) instead");
+        }
+        let updated = replace_once(&current, old, get("new_text")).map_err(anyhow::Error::msg)?;
+        if crate::note_ops::activity_lines(&updated) < crate::note_ops::activity_lines(&current) {
+            anyhow::bail!("this edit would delete Loki Activity lines; leave that section alone");
+        }
         ctx.obsidian.put_content(path, &updated).await?;
         spawn_reingest(ctx.knowledge.clone(), path.to_string(), updated);
         Ok(format!("edited {path}"))
+    }
+}
+
+struct SetSection;
+#[async_trait]
+impl Tool for SetSection {
+    fn def(&self) -> ToolDef {
+        ToolDef::function(
+            "set_section",
+            "Write the body under one heading of a note, leaving the rest of the note exactly as it is. Use this to fill or update a section (Weather, Stoic Forecast, Focus Windows, End of Day…). heading: its title, or Parent::Child for a sub-heading (Tasks::Home). mode: replace (default; sub-headings are kept), append or prepend. Do not include the heading line in body.",
+            json!({
+                "type": "object",
+                "properties": {
+                    "path": { "type": "string", "description": "File path relative to vault root" },
+                    "heading": { "type": "string", "description": "Heading title, e.g. \"Weather\" or \"Tasks::Home\"" },
+                    "body": { "type": "string", "description": "The new text under the heading (no heading line)" },
+                    "mode": { "type": "string", "enum": ["replace", "append", "prepend"] }
+                },
+                "required": ["path", "heading", "body"]
+            }),
+        )
+    }
+    fn tier(&self) -> Tier {
+        Tier::FreeWrite
+    }
+    async fn execute(&self, args: &Value, ctx: &ToolCtx<'_>) -> anyhow::Result<String> {
+        let get = |k: &str| args.get(k).and_then(|v| v.as_str()).unwrap_or_default();
+        let path = get("path");
+        let heading = get("heading");
+        if heading.trim().eq_ignore_ascii_case("loki activity") {
+            anyhow::bail!("Loki Activity is written automatically; leave it alone");
+        }
+        let current = ctx.obsidian.read_file(path).await?;
+        let mode = crate::note_ops::SectionMode::parse(get("mode"));
+        let updated = crate::note_ops::set_section(&current, heading, get("body"), mode).map_err(anyhow::Error::msg)?;
+        if updated == current {
+            return Ok(format!("{path}: \"{heading}\" already had that text; nothing changed"));
+        }
+        ctx.obsidian.put_content(path, &updated).await?;
+        spawn_reingest(ctx.knowledge.clone(), path.to_string(), updated);
+        Ok(format!("wrote section \"{heading}\" in {path}"))
+    }
+}
+
+struct SetField;
+#[async_trait]
+impl Tool for SetField {
+    fn def(&self) -> ToolDef {
+        ToolDef::function(
+            "set_field",
+            "Set one field of a note, leaving everything else as it is: a frontmatter key (weight_lbs, depletion_state, estimate…) or an inline **Label:** field (Feeling, Gratitude, Morning Weight). One line of text; empty value clears it. Only use values the user gave or a tool returned; never fill a personal field with a guess.",
+            json!({
+                "type": "object",
+                "properties": {
+                    "path": { "type": "string", "description": "File path relative to vault root" },
+                    "field": { "type": "string", "description": "Frontmatter key or the label of a **Label:** field" },
+                    "value": { "type": "string", "description": "One-line value" }
+                },
+                "required": ["path", "field", "value"]
+            }),
+        )
+    }
+    fn tier(&self) -> Tier {
+        Tier::FreeWrite
+    }
+    async fn execute(&self, args: &Value, ctx: &ToolCtx<'_>) -> anyhow::Result<String> {
+        let get = |k: &str| args.get(k).and_then(|v| v.as_str()).unwrap_or_default();
+        let path = get("path");
+        let current = ctx.obsidian.read_file(path).await?;
+        let updated = crate::note_ops::set_field(&current, get("field"), get("value")).map_err(anyhow::Error::msg)?;
+        if updated == current {
+            return Ok(format!("{path}: {} unchanged", get("field")));
+        }
+        ctx.obsidian.put_content(path, &updated).await?;
+        spawn_reingest(ctx.knowledge.clone(), path.to_string(), updated);
+        Ok(format!("set {} in {path}", get("field")))
     }
 }
 

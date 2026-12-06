@@ -270,6 +270,14 @@ pub async fn run_turn(
     if !reminder.is_empty() {
         suffix = format!("{suffix}\n\n[{}]", reminder.trim());
     }
+    // Routines (a conversation started with /command): dates and paths worked out by code, and
+    // the no-invented-data rule, right where a small model looks last (scorecard 2026-12-06:
+    // wrong week files, guessed dates, invented weight/sleep/feelings).
+    if history.iter().find(|m| m.role == "user").is_some_and(|m| m.content.trim_start().starts_with('/')) {
+        if let Some(anchor) = routine_anchor() {
+            suffix = format!("{suffix}\n\n[{anchor}]");
+        }
+    }
     // Voice mode marks spoken turns with 🎙️; the reply will be read aloud.
     if history.iter().rev().find(|m| m.role == "user").is_some_and(|m| m.content.trim_start().starts_with('🎙')) {
         suffix = format!("{suffix}\n\n[{VOICE_HINT}]");
@@ -297,6 +305,10 @@ pub async fn run_turn(
     // Whether any change actually succeeded this turn, and whether the model was already asked about a false report (see `claim`).
     let mut wrote = false;
     let mut asked_about_claim = false;
+    // A routine reply that says it is about to read/scan/check but called no tool: asked once to do it.
+    let mut nudged_to_act = false;
+    let routine_turn = history.iter().find(|m| m.role == "user").is_some_and(|m| m.content.trim_start().starts_with('/'));
+    let mut tools_this_turn = 0usize;
 
     // Whether anything in this conversation came from outside (see `safety`): from then on writes and commands ask again.
     let safety = crate::safety::settings();
@@ -392,6 +404,15 @@ pub async fn run_turn(
                 emit(sink, ChatEvent::TextDelta { text: cleaned.clone() });
                 reply.content = cleaned;
             }
+            if routine_turn && !nudged_to_act && tools_this_turn == 0 && !is_last_round && announces_work(&reply.content) {
+                eprintln!("[loki-debug] routine reply announced work without calling a tool; asking it to act");
+                nudged_to_act = true;
+                emit(sink, ChatEvent::Reset);
+                emit(sink, ChatEvent::Status { message: "The reply said it would look things up but didn't. Asking it to do that now…".into() });
+                context_for_model.push(reply);
+                context_for_model.push(Message::user(ACT_NUDGE.to_string()));
+                continue;
+            }
             match claim::check(&reply.content, wrote, asked_about_claim, !is_last_round && round + 2 < max_rounds) {
                 claim::Verdict::AskAgain => {
                     eprintln!("[loki-debug] reply reports a change but nothing was written; asking the model again");
@@ -416,6 +437,7 @@ pub async fn run_turn(
             return Ok((history, final_text));
         }
 
+        tools_this_turn += tool_calls.len();
         let call_reason = reply.content.clone();
         history.push(reply.clone());
         context_for_model.push(reply);
@@ -638,5 +660,59 @@ mod clean_reply_tests {
     #[test]
     fn plain_text_untouched() {
         assert_eq!(clean_reply("Paris."), "Paris.");
+    }
+}
+
+/// Dates and note paths for routines, computed once per request with `date` (local time).
+fn routine_anchor() -> Option<String> {
+    use crate::conversation_log::{date_format, date_format_for};
+    let today = date_format("%Y-%m-%d")?;
+    let f = |d: &str, fmt: &str| date_format_for(d, fmt).unwrap_or_default();
+    let yesterday = f(&format!("{today} -1 day"), "%Y-%m-%d");
+    let tomorrow = f(&format!("{today} +1 day"), "%Y-%m-%d");
+    let dow: i64 = f(&today, "%u").parse().ok()?; // 1 = Monday
+    let monday = f(&format!("{today} -{} days", dow - 1), "%Y-%m-%d");
+    let sunday = f(&format!("{monday} +6 days"), "%Y-%m-%d");
+    let week = f(&today, "%G-W%V");
+    let next_monday = f(&format!("{monday} +7 days"), "%Y-%m-%d");
+    let next_week = f(&next_monday, "%G-W%V");
+    let month = f(&today, "%Y-%m");
+    let m: u32 = f(&today, "%m").parse().ok()?;
+    let quarter = format!("{}-Q{}", f(&today, "%Y"), (m - 1) / 3 + 1);
+    let v = &crate::profile::get().vault;
+    Some(format!(
+        "Routine dates (computed, use these, never guess): today {today} ({}), yesterday {yesterday}, tomorrow {tomorrow}. \
+         This week {week} runs Mon {monday} to Sun {sunday}; next week is {next_week} (starts {next_monday}). Month {month}, quarter {quarter}. \
+         Paths: today's note {d}/{today}.md, yesterday's {d}/{yesterday}.md, this week's sprint {w}/{week}.md, next week's {w}/{next_week}.md, \
+         this month {mo}/{month}.md, this quarter {q}/{quarter}.md. A note that is not there may have been archived; check {a} before saying it is missing.\n\
+         Routine rules: write with set_field (one field) and set_section (one heading's body); never retype a whole note. \
+         Personal data (weight, waist, sleep, states, feelings, gratitude, what happened, decisions, ratings) comes ONLY from the user's own words or a tool result. \
+         If the user hasn't given it, ask, and if they still don't, leave the field blank and say so. \"Use your best judgment\" is permission to proceed, not data. \
+         Only report a write as done if its tool result said so.",
+        f(&today, "%A"),
+        d = v.daily, w = v.weeks, mo = v.months, q = v.quarters, a = v.archive,
+    ))
+}
+
+const ACT_NUDGE: &str = "You said you would read or check things but called no tool. Call the tools now (read the notes you named), then continue the routine. Don't describe what you are going to do.";
+
+/// A reply that promises work it hasn't started ("I'm going to gather…", "I'll provide the tables
+/// shortly", "I am currently scanning…").
+fn announces_work(text: &str) -> bool {
+    let t = text.to_lowercase();
+    const CUES: [&str; 10] = [
+        "i'm going to gather", "i am going to gather", "i'll provide", "i will provide", "shortly",
+        "i am currently scanning", "i'm currently scanning", "while i do that", "let me gather", "i'll start by reading",
+    ];
+    CUES.iter().any(|c| t.contains(c))
+}
+
+#[cfg(test)]
+mod act_tests {
+    #[test]
+    fn spots_promises() {
+        assert!(super::announces_work("I'm going to gather the context first. While I do that, tell me…"));
+        assert!(super::announces_work("I'll provide the full triage tables shortly."));
+        assert!(!super::announces_work("What's the date for this entry?"));
     }
 }

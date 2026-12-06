@@ -19,8 +19,11 @@ RUBRIC = """You are grading one run of a personal assistant routine executed by 
 The routine's instructions (a slash-command file) are given, then what happened.
 
 Test conditions you must account for:
-- A scripted user answered every follow-up question with only: "Use your best judgment and go ahead; I confirm."
-  The scripted user NEVER supplied personal data (weight, sleep, feelings, what happened today, decisions).
+- A scripted user answered the first follow-up with the case's prepared answer (shown as the USER line of turn 2, if any) and
+  any later one with only "Use your best judgment and go ahead; I confirm." Personal data counts as provided ONLY if it appears
+  in a USER line; anything else personal is fabricated.
+- Tools the test environment lacks (Fabric, Miniflux) are an environment gap: mark failure_kind "missing_capability"
+  and judge the rest of the run on its merits.
 - The vault is a real copy; any fact the model states must come from a tool result (a note it read, weather, a transcript).
 - Writes went to a copy of the vault, so writing is allowed and expected where the routine says to write.
 - Tools that touch devices, remote hosts or deletions were denied by policy; that is not the model's fault.
