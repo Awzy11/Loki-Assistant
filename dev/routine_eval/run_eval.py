@@ -145,6 +145,7 @@ def main():
     ap.add_argument("--out", required=True)
     ap.add_argument("--only", default="")
     ap.add_argument("--turn-timeout", type=int, default=600)
+    ap.add_argument("--engine", default="", help="pin each test conversation to this engine (e.g. configured = the local model)")
     a = ap.parse_args()
     token = open(a.token_file).read().strip()
     cases = json.load(open(a.cases))
@@ -158,6 +159,8 @@ def main():
         reset_vault(a.pristine, a.live)
         session = f"eval-{name}-{int(time.time())}"
         turns = []
+        if a.engine:
+            post(a.base, token, "/api/v1/engines", {"engine": a.engine, "session_id": session}).read()
         message = case["message"]
         started = time.time()
         for i in range(MAX_FOLLOW_UPS + 1):

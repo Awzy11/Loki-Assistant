@@ -1197,7 +1197,7 @@ impl Core {
             && !local_only
             && self.claude_cfg.enabled
             && self.claude_cooldown.remaining().is_none())
-        .then(|| self.claude_inference(self.claude_cfg.inference_model.clone(), &format!("{session_id}-checker")));
+        .then(|| self.claude_inference(Some(self.agent_cfg.routine_checker_model.clone()), &format!("{session_id}-checker")));
         let outcome = router::first_success(&chain, |provider| {
             let history = history.clone();
             let ctx = &ctx;

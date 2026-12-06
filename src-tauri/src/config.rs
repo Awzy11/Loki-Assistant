@@ -398,6 +398,13 @@ pub struct AgentConfig {
     /// out of usage) or "none" (fully local: code checks only).
     #[serde(default = "default_checker")]
     pub routine_checker: String,
+    /// Claude model for the checker (it reads ~30k tokens of evidence per check). Default "sonnet".
+    #[serde(default = "default_checker_model")]
+    pub routine_checker_model: String,
+}
+
+fn default_checker_model() -> String {
+    "sonnet".to_string()
 }
 
 fn default_true_agent() -> bool {
@@ -422,7 +429,7 @@ fn default_routine_tool_rounds() -> usize {
 
 impl Default for AgentConfig {
     fn default() -> Self {
-        Self { max_tool_rounds: default_max_tool_rounds(), routine_tool_rounds: default_routine_tool_rounds(), local_reasoning: false, approval_timeout_secs: default_approval_timeout(), routine_pipeline: true, pipeline_routines: Vec::new(), routine_checker: default_checker() }
+        Self { max_tool_rounds: default_max_tool_rounds(), routine_tool_rounds: default_routine_tool_rounds(), local_reasoning: false, approval_timeout_secs: default_approval_timeout(), routine_pipeline: true, pipeline_routines: Vec::new(), routine_checker: default_checker(), routine_checker_model: default_checker_model() }
     }
 }
 

@@ -61,14 +61,20 @@ async fn keep_warm_once(http: &reqwest::Client, base: &str, model: &str, preferr
 
 #[derive(Debug, Serialize)]
 struct RequestOptions {
-    num_ctx: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    num_ctx: Option<usize>,
+    /// Hard cap on one reply. A small model that falls into a repetition loop otherwise
+    /// generates until the context is full (a 19k-token routine draft, 2026-12-06). Not a
+    /// load-time setting, so it never makes Ollama reload the model or drop its cache.
+    num_predict: i64,
 }
 
+/// Longest reply Loki accepts from a local model, in tokens.
+pub const MAX_REPLY_TOKENS: i64 = 8192;
+
 fn request_options() -> Option<RequestOptions> {
-    match NUM_CTX.load(std::sync::atomic::Ordering::Relaxed) {
-        0 => None,
-        n => Some(RequestOptions { num_ctx: n }),
-    }
+    let n = NUM_CTX.load(std::sync::atomic::Ordering::Relaxed);
+    Some(RequestOptions { num_ctx: (n != 0).then_some(n), num_predict: MAX_REPLY_TOKENS })
 }
 
 #[derive(Debug, Serialize)]

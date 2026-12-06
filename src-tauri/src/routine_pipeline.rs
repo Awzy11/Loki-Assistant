@@ -250,7 +250,7 @@ async fn read(local: &dyn LlmProvider, registry: &ToolRegistry, ctx: &ToolCtx<'_
     msgs[1].content.push_str(&format!("\n\nAlready read for you (don't read these again):\n{preread}"));
     for round in 0..MAX_READER_ROUNDS {
         let last = round + 1 == MAX_READER_ROUNDS;
-        let reply = local.chat_stream(&msgs, if last { &[] } else { &tools }, &mut |_t: &str| {}).await?;
+        let reply = timed(local.chat_stream(&msgs, if last { &[] } else { &tools }, &mut |_t: &str| {})).await?;
         let calls = reply.tool_calls.clone().unwrap_or_default();
         msgs.push(reply);
         if calls.is_empty() {
@@ -313,7 +313,7 @@ async fn draft(local: &dyn LlmProvider, command: &str, anchor: &str, packet: &st
         Message::system(DRAFT_PROMPT.to_string()),
         Message::user(format!("## Routine instructions\n{command}\n\n## Dates\n{anchor}\n\n## EVIDENCE\n{packet}\n\n## CONVERSATION\n{convo}\n\nReturn the JSON now.")),
     ];
-    let reply = local.chat_stream(&msgs, &[], &mut |_t: &str| {}).await?;
+    let reply = timed(local.chat_stream(&msgs, &[], &mut |_t: &str| {})).await?;
     match parse_plan(&reply.content) {
         Some(p) => Ok(p),
         None => {
@@ -321,7 +321,7 @@ async fn draft(local: &dyn LlmProvider, command: &str, anchor: &str, packet: &st
             let mut msgs = msgs;
             msgs.push(Message::assistant(reply.content.clone()));
             msgs.push(Message::user("That was not a valid JSON object. Return ONLY the JSON object described, nothing else.".to_string()));
-            let again = local.chat_stream(&msgs, &[], &mut |_t: &str| {}).await?;
+            let again = timed(local.chat_stream(&msgs, &[], &mut |_t: &str| {})).await?;
             parse_plan(&again.content).ok_or_else(|| anyhow::anyhow!("the local model didn't return a usable plan"))
         }
     }
@@ -345,8 +345,16 @@ async fn check(checker: &dyn LlmProvider, command: &str, anchor: &str, packet: &
             serde_json::to_string_pretty(plan)?
         )),
     ];
-    let reply = checker.chat(&msgs, &[]).await?;
+    let reply = timed(checker.chat(&msgs, &[])).await?;
     parse_plan(&reply.content).ok_or_else(|| anyhow::anyhow!("the checker's answer wasn't a plan"))
+}
+
+/// One model call, abandoned after 7 minutes (dropping the request makes Ollama stop generating).
+async fn timed<T>(f: impl std::future::Future<Output = anyhow::Result<T>>) -> anyhow::Result<T> {
+    match tokio::time::timeout(std::time::Duration::from_secs(420), f).await {
+        Ok(r) => r,
+        Err(_) => anyhow::bail!("the model took more than 7 minutes on one step and was stopped"),
+    }
 }
 
 /// Finds the JSON object in a model reply (fenced or bare) and parses it as a plan.
