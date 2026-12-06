@@ -722,5 +722,7 @@ mod act_tests {
 /// Called when voice mode opens.
 pub async fn warm(llm: &dyn LlmProvider, registry: &ToolRegistry, local_context: &str) -> anyhow::Result<()> {
     let msgs = vec![Message::system(system_prompt(local_context)), Message::user("Reply with the single word OK.".to_string())];
-    llm.chat(&msgs, &registry.definitions()).await.map(|_| ())
+    // Same call as a real turn (streaming): it sets the same request flags (e.g. Ollama's `think`),
+    // which change how the prompt is rendered and so whether the cache matches.
+    llm.chat_stream(&msgs, &registry.definitions(), &mut |_t: &str| {}).await.map(|_| ())
 }
