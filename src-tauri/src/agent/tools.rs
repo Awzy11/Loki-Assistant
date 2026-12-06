@@ -263,6 +263,7 @@ impl ToolRegistry {
         r.register(Box::new(SetSection));
         r.register(Box::new(SetField));
         r.register(Box::new(WriteNote));
+        r.register(Box::new(RunPattern));
         r.register(Box::new(SetTask));
         r.register(Box::new(CalendarEvents));
         r.register(Box::new(AddCalendarEvent));
@@ -665,6 +666,10 @@ impl Tool for SetField {
 /// `mcp__obsidian__obsidian_patch_content`, …). Loki has no such server, so a local model either
 /// gives up or retypes the note. These names are translated to Loki's own vault tools.
 pub fn obsidian_alias(name: &str, args: Value) -> (String, Value) {
+    if matches!(name, "mcp__fabric__fabric_run_pattern" | "fabric_run_pattern") {
+        let g = |k: &[&str]| k.iter().find_map(|k| args.get(*k).and_then(|v| v.as_str())).unwrap_or_default().to_string();
+        return ("run_fabric_pattern".into(), json!({ "pattern": g(&["pattern_name", "pattern"]), "input": g(&["input_text", "input", "text"]) }));
+    }
     let short = name.strip_prefix("mcp__obsidian__").unwrap_or(name);
     let Some(op) = short.strip_prefix("obsidian_") else { return (name.to_string(), args) };
     let s = |k: &[&str]| k.iter().find_map(|k| args.get(*k).and_then(|v| v.as_str())).unwrap_or_default().to_string();
@@ -728,6 +733,38 @@ impl Tool for WriteNote {
     }
 }
 
+struct RunPattern;
+#[async_trait]
+impl Tool for RunPattern {
+    fn def(&self) -> ToolDef {
+        ToolDef::function(
+            "run_fabric_pattern",
+            "Run a Fabric pattern (extract_wisdom, find_logical_fallacies, identify_cognitive_biases, summarize, …) on some text with the local model and return its output. Pass the full text to analyse as input.",
+            json!({
+                "type": "object",
+                "properties": {
+                    "pattern": { "type": "string", "description": "Fabric pattern name, e.g. extract_wisdom" },
+                    "input": { "type": "string", "description": "The text to run it on" }
+                },
+                "required": ["pattern", "input"]
+            }),
+        )
+    }
+    fn tier(&self) -> Tier {
+        Tier::Ambient
+    }
+    async fn execute(&self, args: &Value, _ctx: &ToolCtx<'_>) -> anyhow::Result<String> {
+        let get = |k: &str| args.get(k).and_then(|v| v.as_str()).unwrap_or_default();
+        let input = get("input");
+        if input.trim().is_empty() {
+            anyhow::bail!("input is empty: pass the text to analyse");
+        }
+        let model = crate::server::gateway_model(None).ok_or_else(|| anyhow::anyhow!("no local model configured"))?;
+        let client = reqwest::Client::builder().timeout(std::time::Duration::from_secs(600)).build()?;
+        crate::server::local_with_pattern(&client, input, get("pattern").trim(), &model, None).await.map_err(anyhow::Error::msg)
+    }
+}
+
 #[cfg(test)]
 mod alias_tests {
     use super::*;
@@ -740,6 +777,8 @@ mod alias_tests {
         assert_eq!((n.as_str(), a["field"].as_str()), ("set_field", Some("pace")));
         assert_eq!(obsidian_alias("obsidian_put_content", json!({"filepath":"b.md","content":"c"})).0, "write_note");
         assert_eq!(obsidian_alias("read_file", json!({"path":"x"})).0, "read_file");
+        let (n, a) = obsidian_alias("mcp__fabric__fabric_run_pattern", json!({"pattern_name":"extract_wisdom","input_text":"t"}));
+        assert_eq!((n.as_str(), a["pattern"].as_str(), a["input"].as_str()), ("run_fabric_pattern", Some("extract_wisdom"), Some("t")));
     }
 }
 

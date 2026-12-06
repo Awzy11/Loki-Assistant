@@ -24,6 +24,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 /// Routines that run through the pipeline (the rest keep the ordinary agent loop).
 pub const DEFAULT_ROUTINES: &[&str] = &[
     "bod", "eod", "bow", "eow", "bom", "boq", "haid", "low-cap", "depth-block", "depth-pause", "batch-block", "batch-pause", "journal", "lc", "align",
+    "inbox-triage", "backlog-triage", "csc-schedule",
 ];
 
 /// Tools the reader may use: reads only.
@@ -287,7 +288,8 @@ Work out the next step of the routine and return ONLY a JSON object, no prose ar
  "edits": [{"op":"set_field","path":"10 - Daily/2026-12-06.md","field":"sleep_h","value":"7.0","source":"user"},
            {"op":"set_section","path":"...","heading":"Weather","value":"...","mode":"replace","source":"tool"},
            {"op":"append","path":"...","value":"text added at the end of the note","source":"derived"},
-           {"op":"create","path":"new/note.md","value":"whole new note","source":"derived"}],
+           {"op":"create","path":"new/note.md","value":"whole new note","source":"derived"},
+           {"op":"move","path":"00 - Inbox/x.md","value":"30 - Backlog/Tech/x.md","field":"optional frontmatter change, e.g. tags: [action]","source":"user"}],
  "done": true or false}
 Rules:
 - Personal data (weight, waist, sleep, states, feelings, gratitude, ratings, what happened, decisions, plans) may ONLY come from the user's words in the CONVERSATION or from the EVIDENCE. Never invent it. If the routine needs it and the user hasn't given it, put the question in "ask" and make no edit for it.
@@ -302,6 +304,7 @@ Rules:
 - When the user has answered, make all the edits the routine calls for in one go and set "done": true.
 - set_field: one frontmatter key or one **Label:** field. set_section: the body under one heading (Parent::Child for sub-headings), no heading line in value. Never retype a whole existing note; "create" is only for notes that don't exist yet.
 - Use exact paths from the dates block and the evidence. Don't touch "Loki Activity".
+- "move" relocates a note (triage, archive). Only move after the user has confirmed the plan; first turn: show the plan and ask.
 - "source": "user" (the user said it), "note:<path>" (copied from a note), "tool" (weather, calendar), or "derived" (your own summary/plan built only from those).
 - The reply says what you did or need; it must not claim a change that is not in "edits"."#;
 
@@ -465,6 +468,31 @@ async fn apply(ctx: &ToolCtx<'_>, e: &Edit) -> anyhow::Result<String> {
             ctx.obsidian.put_content(path, &e.value).await?;
             Ok(format!("created {path}"))
         }
+        "move" => {
+            // value = destination path. Copy first; the original goes only once the copy is there.
+            let dest = e.value.trim().trim_start_matches('/');
+            if dest.is_empty() || !dest.ends_with(".md") || dest.contains("..") {
+                anyhow::bail!("bad destination '{dest}'");
+            }
+            if ctx.obsidian.read_file(dest).await.is_ok() {
+                anyhow::bail!("{dest} already exists, so {path} was not moved");
+            }
+            let body = ctx.obsidian.read_file(path).await?;
+            let body = if e.field.trim().is_empty() { body } else {
+                // Optional frontmatter change on the way (e.g. tags), as "key: value".
+                match e.field.split_once(':') {
+                    Some((k, v)) => crate::note_ops::set_field(&body, k.trim(), v.trim()).unwrap_or(body),
+                    None => body,
+                }
+            };
+            ctx.obsidian.put_content(dest, &body).await?;
+            if ctx.obsidian.read_file(dest).await.map(|b| b == body).unwrap_or(false) {
+                ctx.obsidian.delete_file(path).await?;
+                Ok(format!("moved {path} → {dest}"))
+            } else {
+                anyhow::bail!("couldn't confirm the copy at {dest}; {path} was left in place")
+            }
+        }
         other => anyhow::bail!("unknown edit '{other}'"),
     }
 }
@@ -473,6 +501,7 @@ fn describe(e: &Edit) -> String {
     match e.op.as_str() {
         "set_field" => format!("{}: {}", e.path, e.field),
         "set_section" => format!("{}: \"{}\"", e.path, e.heading),
+        "move" => format!("move {} → {}", e.path, e.value),
         _ => format!("{} {}", e.op, e.path),
     }
 }

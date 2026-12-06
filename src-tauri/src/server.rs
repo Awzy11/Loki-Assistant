@@ -1135,13 +1135,13 @@ fn workflow_done_payload(slug: &str, label: &str, outcome: &Result<(), String>, 
 }
 
 /// One local-model call with a Fabric pattern's prompt as the system message: thinking off, capped output, hard timeout.
-async fn local_with_pattern(client: &reqwest::Client, input: &str, pattern: &str, model: &str, format: Option<serde_json::Value>) -> Result<String, String> {
+pub(crate) async fn local_with_pattern(client: &reqwest::Client, input: &str, pattern: &str, model: &str, format: Option<serde_json::Value>) -> Result<String, String> {
     let mut messages = Vec::new();
     if pattern != "raw_query" {
         if pattern.is_empty() || !pattern.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
             return Err("bad pattern name".into());
         }
-        let p: serde_json::Value = client.get(format!("http://127.0.0.1:8080/patterns/{pattern}")).send().await.map_err(|e| format!("Fabric pattern lookup failed: {e}"))?.json().await.map_err(|e| format!("Fabric pattern lookup failed: {e}"))?;
+        let p: serde_json::Value = client.get(format!("{}/patterns/{pattern}", std::env::var("LOKI_FABRIC_URL").unwrap_or_else(|_| "http://127.0.0.1:8080".into()).trim_end_matches('/'))).send().await.map_err(|e| format!("Fabric pattern lookup failed: {e}"))?.json().await.map_err(|e| format!("Fabric pattern lookup failed: {e}"))?;
         let text = p["Pattern"].as_str().unwrap_or("").trim();
         if text.is_empty() {
             return Err(format!("Fabric has no pattern called {pattern}"));
@@ -1158,7 +1158,7 @@ async fn local_with_pattern(client: &reqwest::Client, input: &str, pattern: &str
 }
 
 /// The local model the gateway uses: the caller's choice, else `LOKI_GATEWAY_MODEL`, else the `[llm]` model of config.toml.
-fn gateway_model(asked: Option<&str>) -> Option<String> {
+pub(crate) fn gateway_model(asked: Option<&str>) -> Option<String> {
     if let Some(m) = asked.map(str::trim).filter(|m| !m.is_empty()) {
         return Some(m.to_string());
     }
