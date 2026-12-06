@@ -90,7 +90,7 @@ def main():
     only = {x for x in a.only.split(",") if x}
     results = {}
     for fn in sorted(os.listdir(a.runs)):
-        if not fn.endswith(".json") or fn.endswith(".grade.json"):
+        if not fn.endswith(".json") or fn.endswith(".grade.json") or fn == "scorecard.json":
             continue
         name = fn[:-5]
         if only and name not in only:
