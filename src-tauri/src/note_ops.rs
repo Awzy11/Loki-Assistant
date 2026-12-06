@@ -104,8 +104,17 @@ pub fn set_section(md: &str, heading: &str, body: &str, mode: SectionMode) -> Re
             body_end -= 1;
         }
     }
-    // Sub-headings stay: Replace only swaps the text before the first sub-heading.
-    let sub = headings(&lines[start..body_end]).first().map(|(_, _, i)| start + i);
+    // A body may carry its own sub-headings, but never a heading at or above this one's level
+    // (that would write into the next section's place).
+    let level = lines[start - 1].chars().take_while(|c| *c == '#').count();
+    let body_lines: Vec<&str> = body.lines().collect();
+    if let Some((l, t, _)) = headings(&body_lines).into_iter().find(|(l, _, _)| *l <= level) {
+        return Err(format!("the text includes the heading \"{} {t}\", which belongs outside this section; write each section separately", "#".repeat(l)));
+    }
+    let body_has_subs = !headings(&body_lines).is_empty();
+    // Sub-headings stay: Replace only swaps the text before the first sub-heading — unless the
+    // new body brings its own sub-headings, in which case it replaces the whole section.
+    let sub = if body_has_subs && mode == SectionMode::Replace { None } else { headings(&lines[start..body_end]).first().map(|(_, _, i)| start + i) };
     let own_end = sub.unwrap_or(body_end);
     let mut own_text_end = own_end;
     while own_text_end > start && lines[own_text_end - 1].trim().is_empty() {
@@ -240,6 +249,14 @@ mod tests {
     fn replace_keeps_subheadings() {
         let out = set_section(NOTE, "Tasks", "Pick two.", SectionMode::Replace).unwrap();
         assert!(out.contains("## Tasks\nPick two.\n\n### School\n- [ ] a"));
+    }
+
+    #[test]
+    fn structured_body_replaces_whole_section_and_foreign_headings_are_refused() {
+        let out = set_section(NOTE, "Tasks", "### School\n- [ ] z", SectionMode::Replace).unwrap();
+        assert!(out.contains("## Tasks\n### School\n- [ ] z\n\n## Loki Activity"));
+        assert!(!out.contains("### Home"));
+        assert!(set_section(NOTE, "Tasks", "- a\n## Captures\nx", SectionMode::Replace).unwrap_err().contains("Captures"));
     }
 
     #[test]

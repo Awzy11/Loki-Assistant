@@ -387,6 +387,25 @@ pub struct AgentConfig {
     /// How long an approval prompt waits for an answer before being denied.
     #[serde(default = "default_approval_timeout")]
     pub approval_timeout_secs: u64,
+    /// Routines run on a local model go through the specialist-worker pipeline
+    /// (`routine_pipeline`): reader → drafter → checker → code writer. Default on.
+    #[serde(default = "default_true_agent")]
+    pub routine_pipeline: bool,
+    /// Which routines use it; empty = `routine_pipeline::DEFAULT_ROUTINES`.
+    #[serde(default)]
+    pub pipeline_routines: Vec<String>,
+    /// The pipeline's checker: "claude" (default; skipped when a turn must stay local or Claude is
+    /// out of usage) or "none" (fully local: code checks only).
+    #[serde(default = "default_checker")]
+    pub routine_checker: String,
+}
+
+fn default_true_agent() -> bool {
+    true
+}
+
+fn default_checker() -> String {
+    "claude".to_string()
 }
 
 fn default_approval_timeout() -> u64 {
@@ -403,7 +422,7 @@ fn default_routine_tool_rounds() -> usize {
 
 impl Default for AgentConfig {
     fn default() -> Self {
-        Self { max_tool_rounds: default_max_tool_rounds(), routine_tool_rounds: default_routine_tool_rounds(), local_reasoning: false, approval_timeout_secs: default_approval_timeout() }
+        Self { max_tool_rounds: default_max_tool_rounds(), routine_tool_rounds: default_routine_tool_rounds(), local_reasoning: false, approval_timeout_secs: default_approval_timeout(), routine_pipeline: true, pipeline_routines: Vec::new(), routine_checker: default_checker() }
     }
 }
 

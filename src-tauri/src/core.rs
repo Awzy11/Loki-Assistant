@@ -1116,16 +1116,28 @@ impl Core {
         if let Some(why) = &claude_skipped {
             emit(sink, ChatEvent::Status { message: format!("{why} — using {} instead", self.llm.name()) });
         }
+        // Routines on a local model run through the specialist workers (see `routine_pipeline`).
+        let routine_name = self.sessions.lock().unwrap().get(session_id).and_then(|s| s.routine_name.clone());
+        let pipeline = self.agent_cfg.routine_pipeline
+            && routine_name.as_deref().is_some_and(|n| {
+                if self.agent_cfg.pipeline_routines.is_empty() {
+                    crate::routine_pipeline::DEFAULT_ROUTINES.contains(&n)
+                } else {
+                    self.agent_cfg.pipeline_routines.iter().any(|r| r == n)
+                }
+            });
         let mut chain: Vec<Arc<dyn LlmProvider>> = Vec::new();
         match engine.as_str() {
             engines::AUTO | engines::CLAUDE_CODE => {
                 // `auto` in inference mode: Claude (as a pure model) first, unless it's out of
                 // usage or this message must stay local; then the usual chain.
+                // Pipeline routines run on the local workers; Claude only checks their draft.
                 if engine == engines::AUTO
                     && self.claude_cfg.enabled
                     && self.claude_cfg.mode == crate::config::ClaudeMode::Inference
                     && !local_only
                     && allow_routines
+                    && !pipeline
                 {
                     match self.claude_cooldown.remaining() {
                         Some(left) => {
@@ -1180,13 +1192,24 @@ impl Core {
         let is_routine = self.sessions.lock().unwrap().get(session_id).map(|s| s.routine_name.is_some()).unwrap_or(false);
         let max_rounds = if is_routine { crate::agent_limits::routine() } else { crate::agent_limits::ordinary() };
         let user_turn_index = router::convo_len(&history).saturating_sub(1);
+        let checker: Option<Arc<dyn LlmProvider>> = (pipeline
+            && self.agent_cfg.routine_checker == "claude"
+            && !local_only
+            && self.claude_cfg.enabled
+            && self.claude_cooldown.remaining().is_none())
+        .then(|| self.claude_inference(self.claude_cfg.inference_model.clone(), &format!("{session_id}-checker")));
         let outcome = router::first_success(&chain, |provider| {
             let history = history.clone();
             let ctx = &ctx;
             let tools = &self.tools;
             let local_context = self.local_context.prompt_block.as_str();
+            let checker = checker.clone();
             async move {
-                let r = agent::run_turn(provider.as_ref(), tools, ctx, session_id, history, local_context, summary_ref, sink, max_rounds, crate::context_window::ContextPolicy { budget_tokens: crate::context_stats::get().budget_tokens(), summarized_upto }).await;
+                let r = if pipeline && !provider.is_cloud() {
+                    crate::routine_pipeline::run_turn(crate::routine_pipeline::Workers { local: provider.as_ref(), checker }, tools, ctx, session_id, history, sink).await
+                } else {
+                    agent::run_turn(provider.as_ref(), tools, ctx, session_id, history, local_context, summary_ref, sink, max_rounds, crate::context_window::ContextPolicy { budget_tokens: crate::context_stats::get().budget_tokens(), summarized_upto }).await
+                };
                 if let Err(e) = &r {
                     emit(sink, ChatEvent::Reset);
                     if provider.name() == "claude-inference" && router::is_limit_error(&e.to_string()) {

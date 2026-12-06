@@ -664,7 +664,7 @@ mod clean_reply_tests {
 }
 
 /// Dates and note paths for routines, computed once per request with `date` (local time).
-fn routine_anchor() -> Option<String> {
+pub(crate) fn routine_anchor() -> Option<String> {
     use crate::conversation_log::{date_format, date_format_for};
     let today = date_format("%Y-%m-%d")?;
     let f = |d: &str, fmt: &str| date_format_for(d, fmt).unwrap_or_default();
