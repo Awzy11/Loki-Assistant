@@ -185,6 +185,15 @@ pub async fn run_turn(
     Ok((history, reply))
 }
 
+/// OpenWeather wants "City,ST,US" with no spaces; "City, ST" returns an empty (all-zero) report.
+fn weather_city(name: &str) -> String {
+    let parts: Vec<&str> = name.split(',').map(str::trim).filter(|p| !p.is_empty()).collect();
+    match parts.as_slice() {
+        [city, st] if st.len() == 2 && st.chars().all(|c| c.is_ascii_uppercase()) => format!("{city},{st},US"),
+        _ => parts.join(","),
+    }
+}
+
 /// Today's and yesterday's daily notes, this week's sprint note and the events file.
 fn standard_reads() -> Vec<String> {
     use crate::conversation_log::{date_format, date_format_for};
@@ -225,7 +234,7 @@ async fn read(local: &dyn LlmProvider, registry: &ToolRegistry, ctx: &ToolCtx<'_
     let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
     // The notes nearly every routine needs, read by code so they're never missed or guessed.
     let mut pre: Vec<(String, Value)> = standard_reads().into_iter().map(|p| ("read_file".to_string(), serde_json::json!({ "path": p }))).collect();
-    let city = crate::profile::get().location.name.trim().to_string();
+    let city = weather_city(&crate::profile::get().location.name);
     if command.to_lowercase().contains("weather") && !city.is_empty() {
         if let Some(t) = registry.definitions().into_iter().find(|t| t.function.name.starts_with("mcp__openweather__")) {
             pre.push((t.function.name.clone(), serde_json::json!({ "city": city })));
@@ -293,7 +302,8 @@ Work out the next step of the routine and return ONLY a JSON object, no prose ar
  "done": true or false}
 Rules:
 - Personal data (weight, waist, sleep, states, feelings, gratitude, ratings, what happened, decisions, plans) may ONLY come from the user's words in the CONVERSATION or from the EVIDENCE. Never invent it. If the routine needs it and the user hasn't given it, put the question in "ask" and make no edit for it.
-- "Use your best judgment" or "go ahead" is permission to continue, not data: leave fields the user never gave blank and say so in the reply.
+- "Use your best judgment" or "go ahead" is permission to continue, not data: leave PERSONAL fields the user never gave blank and say so in the reply.
+- But for PLANNING choices you proposed (which items are Active, which week, statuses you suggested from the notes, schedule placement), a deferral means: adopt your proposal, make the edits, say what you chose, and set "done": true. Don't ask the same planning question twice.
 - Ask everything you still need in ONE turn (several questions are fine), then stop. Don't ask what the user already answered. Questions go ONLY in "ask"; "reply" is then one short lead-in sentence.
 - Weather, calendar and other data: use only what the EVIDENCE shows for today. Don't copy an older note's forecast as today's; if today's weather isn't in the evidence, leave the section alone.
 - Each set_section value holds only that section's text: never include another section's heading.
@@ -313,7 +323,8 @@ async fn draft(local: &dyn LlmProvider, command: &str, anchor: &str, packet: &st
         Message::system(DRAFT_PROMPT.to_string()),
         Message::user(format!("## Routine instructions\n{command}\n\n## Dates\n{anchor}\n\n## EVIDENCE\n{packet}\n\n## CONVERSATION\n{convo}\n\nReturn the JSON now.")),
     ];
-    let reply = timed(local.chat_stream(&msgs, &[], &mut |_t: &str| {})).await?;
+    let schema = plan_schema();
+    let reply = timed(local.chat_json(&msgs, &schema)).await?;
     match parse_plan(&reply.content) {
         Some(p) => Ok(p),
         None => {
@@ -321,7 +332,7 @@ async fn draft(local: &dyn LlmProvider, command: &str, anchor: &str, packet: &st
             let mut msgs = msgs;
             msgs.push(Message::assistant(reply.content.clone()));
             msgs.push(Message::user("That was not a valid JSON object. Return ONLY the JSON object described, nothing else.".to_string()));
-            let again = timed(local.chat_stream(&msgs, &[], &mut |_t: &str| {})).await?;
+            let again = timed(local.chat_json(&msgs, &schema)).await?;
             parse_plan(&again.content).ok_or_else(|| anyhow::anyhow!("the local model didn't return a usable plan"))
         }
     }
@@ -347,6 +358,32 @@ async fn check(checker: &dyn LlmProvider, command: &str, anchor: &str, packet: &
     ];
     let reply = timed(checker.chat(&msgs, &[])).await?;
     parse_plan(&reply.content).ok_or_else(|| anyhow::anyhow!("the checker's answer wasn't a plan"))
+}
+
+/// The plan's JSON schema, given to Ollama so the drafter's reply is valid JSON by construction.
+fn plan_schema() -> Value {
+    serde_json::json!({
+        "type": "object",
+        "properties": {
+            "ask": { "type": "array", "items": { "type": "string" } },
+            "reply": { "type": "string" },
+            "edits": { "type": "array", "items": {
+                "type": "object",
+                "properties": {
+                    "op": { "type": "string", "enum": ["set_field", "set_section", "append", "create", "move"] },
+                    "path": { "type": "string" },
+                    "field": { "type": "string" },
+                    "heading": { "type": "string" },
+                    "value": { "type": "string" },
+                    "mode": { "type": "string" },
+                    "source": { "type": "string" }
+                },
+                "required": ["op", "path", "value"]
+            } },
+            "done": { "type": "boolean" }
+        },
+        "required": ["ask", "reply", "edits", "done"]
+    })
 }
 
 /// One model call, abandoned after 7 minutes (dropping the request makes Ollama stop generating).
@@ -585,6 +622,13 @@ fn clip(s: &str, n: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn weather_city_form() {
+        assert_eq!(weather_city("Springfield, IL"), "Springfield,IL,US");
+        assert_eq!(weather_city("Paris, France"), "Paris,France");
+        assert_eq!(weather_city(""), "");
+    }
 
     #[test]
     fn parses_fenced_json_with_raw_newlines() {

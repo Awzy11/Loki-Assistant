@@ -34,6 +34,12 @@ pub trait LlmProvider: Send + Sync {
     /// in Phase 1, for the primary chat call itself when a cloud provider is the daily driver.
     fn is_cloud(&self) -> bool;
 
+    /// A reply forced to match a JSON schema, where the backend supports it (Ollama's `format`);
+    /// elsewhere a plain call (the caller still parses and validates the text).
+    async fn chat_json(&self, messages: &[Message], _schema: &serde_json::Value) -> anyhow::Result<Message> {
+        self.chat(messages, &[]).await
+    }
+
     /// Short identifier for logging/debugging (e.g. "ollama", "anthropic").
     fn name(&self) -> &str;
 

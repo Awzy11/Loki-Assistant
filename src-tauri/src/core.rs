@@ -1137,7 +1137,7 @@ impl Core {
                     && self.claude_cfg.mode == crate::config::ClaudeMode::Inference
                     && !local_only
                     && allow_routines
-                    && !pipeline
+                    && !(pipeline && self.agent_cfg.pipeline_in_auto)
                 {
                     match self.claude_cooldown.remaining() {
                         Some(left) => {

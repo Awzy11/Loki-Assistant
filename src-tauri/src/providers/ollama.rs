@@ -98,6 +98,9 @@ struct ChatRequest<'a> {
     /// compromise on the path where reasoning quality actually matters.
     #[serde(skip_serializing_if = "Option::is_none")]
     think: Option<bool>,
+    /// A JSON schema the reply must follow (Ollama structured outputs).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    format: Option<&'a serde_json::Value>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -144,7 +147,7 @@ impl OllamaClient {
     ) -> anyhow::Result<Message> {
         use futures_util::StreamExt;
         let url = format!("{}/api/chat", self.config.base_url());
-        let req = ChatRequest { model: &self.config.model, messages, tools, stream: true, keep_alive: -1, think: chat_think(), options: request_options() };
+        let req = ChatRequest { model: &self.config.model, messages, tools, stream: true, keep_alive: -1, think: chat_think(), options: request_options(), format: None };
         let resp = self.http.post(&url).json(&req).send().await?;
         if !resp.status().is_success() {
             let status = resp.status();
@@ -192,7 +195,7 @@ impl OllamaClient {
 
     async fn chat_impl(&self, messages: &[Message], tools: &[ToolDef], think: Option<bool>) -> anyhow::Result<Message> {
         let url = format!("{}/api/chat", self.config.base_url());
-        let req = ChatRequest { model: &self.config.model, messages, tools, stream: false, keep_alive: -1, think, options: request_options() };
+        let req = ChatRequest { model: &self.config.model, messages, tools, stream: false, keep_alive: -1, think, options: request_options(), format: None };
 
         let resp = self.http.post(&url).json(&req).send().await?;
         if !resp.status().is_success() {
@@ -211,6 +214,19 @@ impl LlmProvider for OllamaClient {
     /// (which may itself contain tool_calls the agent loop needs to execute).
     async fn chat(&self, messages: &[Message], tools: &[ToolDef]) -> anyhow::Result<Message> {
         self.chat_impl(messages, tools, None).await
+    }
+
+    async fn chat_json(&self, messages: &[Message], schema: &serde_json::Value) -> anyhow::Result<Message> {
+        let url = format!("{}/api/chat", self.config.base_url());
+        let req = ChatRequest { model: &self.config.model, messages, tools: &[], stream: false, keep_alive: -1, think: Some(false), options: request_options(), format: Some(schema) };
+        let resp = self.http.post(&url).json(&req).send().await?;
+        if !resp.status().is_success() {
+            let status = resp.status();
+            let body = resp.text().await.unwrap_or_default();
+            anyhow::bail!("Ollama returned {status}: {body}");
+        }
+        let parsed: ChatResponse = resp.json().await?;
+        Ok(parsed.message)
     }
 
     async fn chat_stream(

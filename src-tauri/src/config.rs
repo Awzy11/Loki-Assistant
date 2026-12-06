@@ -401,6 +401,11 @@ pub struct AgentConfig {
     /// Claude model for the checker (it reads ~30k tokens of evidence per check). Default "sonnet".
     #[serde(default = "default_checker_model")]
     pub routine_checker_model: String,
+    /// In Auto, run pipeline routines on the local workers (Claude only checks). Off: Auto keeps
+    /// sending routines to Claude when it is available, and the pipeline runs when the turn is on a
+    /// local model (picked, forced local, or Claude out of usage).
+    #[serde(default)]
+    pub pipeline_in_auto: bool,
 }
 
 fn default_checker_model() -> String {
@@ -429,7 +434,7 @@ fn default_routine_tool_rounds() -> usize {
 
 impl Default for AgentConfig {
     fn default() -> Self {
-        Self { max_tool_rounds: default_max_tool_rounds(), routine_tool_rounds: default_routine_tool_rounds(), local_reasoning: false, approval_timeout_secs: default_approval_timeout(), routine_pipeline: true, pipeline_routines: Vec::new(), routine_checker: default_checker(), routine_checker_model: default_checker_model() }
+        Self { max_tool_rounds: default_max_tool_rounds(), routine_tool_rounds: default_routine_tool_rounds(), local_reasoning: false, approval_timeout_secs: default_approval_timeout(), routine_pipeline: true, pipeline_routines: Vec::new(), routine_checker: default_checker(), routine_checker_model: default_checker_model(), pipeline_in_auto: false }
     }
 }
 
