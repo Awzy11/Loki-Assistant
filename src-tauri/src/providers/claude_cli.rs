@@ -789,7 +789,8 @@ mod tests {
         assert_eq!(call.name, "call_tool");
         // What permission and safety checks see is the real tool and its arguments.
         let (name, args) = crate::agent::tools::ToolRegistry::new().resolve(&call.name, &call.arguments);
-        assert_eq!((name.as_str(), args["filepath"].as_str()), ("mcp__obsidian__obsidian_delete_file", Some("a.md")));
+        // With no Obsidian MCP server, the Claude Code name is translated to Loki's own (still gated) delete.
+        assert_eq!((name.as_str(), args["path"].as_str()), ("delete_file", Some("a.md")));
         // Without call_tool on offer, or for a name that isn't an MCP tool, it is still refused.
         assert!(parse_reply(reply, &[tool("a")]).is_err());
         assert!(parse_reply(r#"<<TOOL_CALLS>>[{"name":"rm_rf"}]"#, &tools).is_err());

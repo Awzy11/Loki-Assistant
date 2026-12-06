@@ -172,6 +172,8 @@ impl ToolRegistry {
     /// content classifier, approval prompts and rules all see the real tool name and arguments.
     pub fn resolve(&self, name: &str, args: &Value) -> (String, Value) {
         let (name, args) = self.unwrap_call(name, args);
+        let real = self.tools.contains_key(&name) || self.mcp.as_ref().is_some_and(|h| h.tool(&name).is_some());
+        let (name, args) = if real { (name, args) } else { obsidian_alias(&name, args) };
         if name == WEATHER_TOOL {
             return (name, weather_args(args));
         }
@@ -260,6 +262,7 @@ impl ToolRegistry {
         r.register(Box::new(EditNote));
         r.register(Box::new(SetSection));
         r.register(Box::new(SetField));
+        r.register(Box::new(WriteNote));
         r.register(Box::new(SetTask));
         r.register(Box::new(CalendarEvents));
         r.register(Box::new(AddCalendarEvent));
@@ -655,6 +658,88 @@ impl Tool for SetField {
         ctx.obsidian.put_content(path, &updated).await?;
         spawn_reingest(ctx.knowledge.clone(), path.to_string(), updated);
         Ok(format!("set {} in {path}", get("field")))
+    }
+}
+
+/// Command files written for Claude Code name its Obsidian MCP tools (`obsidian_put_content`,
+/// `mcp__obsidian__obsidian_patch_content`, …). Loki has no such server, so a local model either
+/// gives up or retypes the note. These names are translated to Loki's own vault tools.
+pub fn obsidian_alias(name: &str, args: Value) -> (String, Value) {
+    let short = name.strip_prefix("mcp__obsidian__").unwrap_or(name);
+    let Some(op) = short.strip_prefix("obsidian_") else { return (name.to_string(), args) };
+    let s = |k: &[&str]| k.iter().find_map(|k| args.get(*k).and_then(|v| v.as_str())).unwrap_or_default().to_string();
+    let path = s(&["filepath", "path", "file", "filename"]);
+    match op {
+        "get_file_contents" => ("read_file".into(), json!({ "path": path })),
+        "append_content" => ("append_content".into(), json!({ "path": path, "content": s(&["content", "text"]) })),
+        "put_content" => ("write_note".into(), json!({ "path": path, "content": s(&["content", "text"]) })),
+        "list_files_in_dir" => ("list_files_in_dir".into(), json!({ "path": s(&["dirpath", "path", "dir"]) })),
+        "list_files_in_vault" => ("list_files_in_vault".into(), json!({})),
+        "simple_search" | "complex_search" => ("simple_search".into(), json!({ "query": s(&["query", "q"]) })),
+        "delete_file" => ("delete_file".into(), json!({ "path": path })),
+        "get_periodic_note" => {
+            let today = crate::conversation_log::date_format("%Y-%m-%d").unwrap_or_default();
+            ("read_file".into(), json!({ "path": format!("{}/{today}.md", crate::profile::get().vault.daily) }))
+        }
+        "patch_content" => {
+            let target = s(&["target"]);
+            let content = s(&["content"]);
+            match s(&["target_type"]).as_str() {
+                "frontmatter" => ("set_field".into(), json!({ "path": path, "field": target, "value": content.trim() })),
+                _ => {
+                    let mode = match s(&["operation"]).as_str() { "append" => "append", "prepend" => "prepend", _ => "replace" };
+                    ("set_section".into(), json!({ "path": path, "heading": target, "body": content, "mode": mode }))
+                }
+            }
+        }
+        _ => (name.to_string(), args),
+    }
+}
+
+struct WriteNote;
+#[async_trait]
+impl Tool for WriteNote {
+    fn def(&self) -> ToolDef {
+        ToolDef::function(
+            "write_note",
+            "Create a NEW note with the given full content. Refuses if the note already exists: change an existing note with set_section, set_field or edit_note.",
+            json!({
+                "type": "object",
+                "properties": {
+                    "path": { "type": "string", "description": "File path relative to vault root, ending in .md" },
+                    "content": { "type": "string", "description": "The whole note" }
+                },
+                "required": ["path", "content"]
+            }),
+        )
+    }
+    fn tier(&self) -> Tier {
+        Tier::FreeWrite
+    }
+    async fn execute(&self, args: &Value, ctx: &ToolCtx<'_>) -> anyhow::Result<String> {
+        let get = |k: &str| args.get(k).and_then(|v| v.as_str()).unwrap_or_default();
+        let path = get("path");
+        if ctx.obsidian.read_file(path).await.is_ok() {
+            anyhow::bail!("{path} already exists; change it one part at a time with set_section (a heading's body) or set_field (one field)");
+        }
+        ctx.obsidian.put_content(path, get("content")).await?;
+        spawn_reingest(ctx.knowledge.clone(), path.to_string(), get("content").to_string());
+        Ok(format!("created {path}"))
+    }
+}
+
+#[cfg(test)]
+mod alias_tests {
+    use super::*;
+    #[test]
+    fn maps_obsidian_names() {
+        let (n, a) = obsidian_alias("mcp__obsidian__obsidian_patch_content", json!({"filepath":"a.md","operation":"replace","target_type":"heading","target":"Weather","content":"x\n\n"}));
+        assert_eq!(n, "set_section");
+        assert_eq!(a["heading"], "Weather");
+        let (n, a) = obsidian_alias("obsidian_patch_content", json!({"filepath":"a.md","target_type":"frontmatter","target":"pace","content":"Steady"}));
+        assert_eq!((n.as_str(), a["field"].as_str()), ("set_field", Some("pace")));
+        assert_eq!(obsidian_alias("obsidian_put_content", json!({"filepath":"b.md","content":"c"})).0, "write_note");
+        assert_eq!(obsidian_alias("read_file", json!({"path":"x"})).0, "read_file");
     }
 }
 
