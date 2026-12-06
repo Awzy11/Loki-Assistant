@@ -166,6 +166,35 @@ export default function VoiceMode(p: VoiceModeProps) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // Keep the screen on while voice mode is open (hands-free shouldn't need a tap to stay awake).
+  // The browser drops the lock when the tab is hidden, so take it again when it comes back.
+  const [awake, setAwake] = useState<boolean | null>(null);
+  useEffect(() => {
+    let lock: WakeLockSentinel | null = null;
+    let closed = false;
+    const take = async () => {
+      if (closed || document.visibilityState !== "visible" || !("wakeLock" in navigator)) {
+        if (!("wakeLock" in navigator)) setAwake(false);
+        return;
+      }
+      try {
+        lock = await navigator.wakeLock.request("screen");
+        setAwake(true);
+        lock.addEventListener("release", () => { if (!closed) setAwake(false); });
+      } catch {
+        setAwake(false);
+      }
+    };
+    const onVisible = () => { if (document.visibilityState === "visible") void take(); };
+    void take();
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      closed = true;
+      document.removeEventListener("visibilitychange", onVisible);
+      void lock?.release().catch(() => {});
+    };
+  }, []);
+
   useEffect(() => {
     localStorage.setItem("loki_voice_handsfree", handsFree ? "1" : "0");
     localStorage.setItem("loki_voice_bargein", bargeIn ? "1" : "0");
@@ -283,6 +312,7 @@ export default function VoiceMode(p: VoiceModeProps) {
           </button>
         )}
       </div>
+      {awake === false && <div className="loki-ui-note">This browser won't keep the screen on by itself; set your screen timeout longer while you talk.</div>}
       <div className="loki-ui-note">Say “exit voice mode” to leave. Audio stays on your own machines{p.engine && p.engines?.find((e) => e.id === p.engine)?.cloud ? "; replies come from a cloud model" : ""}.</div>
     </div>
   );
