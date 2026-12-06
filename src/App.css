@@ -1573,3 +1573,59 @@ option { background-color: #0d1f2b; color: #f3e6d4; }
 .loki-home-prev span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; opacity: 0.92; }
 .loki-home-prev li.t-warn b::before { content: "▲ "; color: #e6a04b; }
 @media (max-width: 700px) { .loki-home-prev { font-size: 0.82rem; padding: 0.55rem 0.7rem; } }
+
+/* ── Generative UI (```loki-ui blocks, src/GenUI.tsx) ── */
+.loki-ui {
+  --loki-ui-c1: #f0b98a;
+  --loki-ui-c2: #7ec8d6;
+  --loki-ui-c3: #b6a1e8;
+  --loki-ui-c4: #7ed6a0;
+  margin: 10px 0;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+}
+.loki-ui-head { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }
+.loki-ui-title { font-weight: 600; flex: 1; }
+.loki-ui-src {
+  margin-left: auto; font-size: 11px; color: var(--text-faint); background: none;
+  border: 1px solid var(--line); border-radius: 6px; padding: 1px 7px; cursor: pointer;
+}
+.loki-ui-src:hover { color: var(--text); border-color: var(--line-2); }
+.loki-ui-note { font-size: 12px; color: var(--text-faint); margin: 4px 0; }
+.loki-ui-bad { border-color: var(--warn); }
+.loki-ui-pending { color: var(--text-dim); font-size: 13px; display: flex; gap: 8px; align-items: center; }
+.loki-ui pre { margin: 0; white-space: pre-wrap; font-size: 12px; }
+.loki-ui-filter {
+  width: 100%; margin-bottom: 6px; padding: 5px 8px; border-radius: 6px;
+  border: 1px solid var(--line); background: var(--field); color: var(--text);
+}
+.loki-ui-scroll { overflow-x: auto; max-height: 420px; overflow-y: auto; }
+.loki-ui-table { border-collapse: collapse; width: 100%; font-size: 13px; }
+.loki-ui-table th { position: sticky; top: 0; background: var(--bg1); text-align: left; }
+.loki-ui-table th button {
+  all: unset; cursor: pointer; font-weight: 600; padding: 5px 8px; display: block; white-space: nowrap;
+}
+.loki-ui-table td { padding: 4px 8px; border-top: 1px solid var(--line); }
+.loki-ui-table td.num { text-align: right; font-variant-numeric: tabular-nums; }
+.loki-ui-table tbody tr:hover { background: var(--surface-2); }
+.loki-ui-sort { color: var(--accent); }
+.loki-ui-chart { width: 100%; height: auto; display: block; }
+.loki-ui-chart .grid { stroke: var(--line); }
+.loki-ui-chart .axis { fill: var(--text-faint); font-size: 11px; }
+.loki-ui-legend { font-size: 12px; color: var(--text-dim); display: flex; flex-wrap: wrap; gap: 12px; min-height: 18px; }
+.loki-ui-legend i { display: inline-block; width: 9px; height: 9px; border-radius: 2px; margin-right: 5px; }
+.loki-ui-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 8px; }
+.loki-ui-card { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; background: var(--surface-2); }
+.loki-ui-card-head { display: flex; gap: 6px; align-items: baseline; }
+.loki-ui-card-title { font-weight: 600; flex: 1; }
+.loki-ui-badge {
+  font-size: 11px; padding: 1px 6px; border-radius: 999px; background: var(--user); border: 1px solid var(--user-line);
+}
+.loki-ui-card-sub { font-size: 12px; color: var(--text-dim); }
+.loki-ui-card dl { margin: 6px 0 0; font-size: 12px; }
+.loki-ui-card dl div { display: flex; justify-content: space-between; gap: 8px; }
+.loki-ui-card dt { color: var(--text-faint); }
+.loki-ui-card dd { margin: 0; text-align: right; }
+.loki-ui-card p { font-size: 12px; margin: 6px 0 0; color: var(--text-dim); }

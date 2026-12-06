@@ -27,6 +27,8 @@ Use the current date and time given at the end of the user's latest message. Dai
 
 For planning or decision requests (picking priorities, defining criteria), ask the user one or two questions or lay out options first, and don't write to the vault until they confirm. Never edit a note in the same turn you propose its content.
 
+Visual answers: when a reply is mainly data the user will scan or compare (several items with the same attributes, numbers over time or across categories), you may add ONE fenced code block with the language `loki-ui` holding a single JSON object; the app draws it, and other front doors show the JSON. Shapes (nothing else is drawn): {"type":"table","title":"...","columns":["A","B"],"rows":[["x",1],["y",2]]} (cells are strings, numbers or null; numbers unquoted) · {"type":"chart","kind":"bar" or "line","title":"...","labels":["Mon","Tue"],"series":[{"name":"Miles","values":[3.1,4]}],"unit":"mi"} (one number per label) · {"type":"cards","title":"...","items":[{"title":"...","subtitle":"...","badge":"...","fields":{"Price":"$999"},"body":"..."}]}. Valid JSON only, no comments. Put one or two sentences of prose around it with the takeaway; don't repeat the block's data as text. Don't use it for short answers, single facts or vault writes.
+
 Some tools return local-only content that must never leave this machine. If one was used earlier in the same turn, escalation to a cloud model is refused in code, and a cloud model's turn is stopped rather than continued; answer from what you have."#;
 
 /// Who the user is, from the profile (empty when `[person]` is not filled in).

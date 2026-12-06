@@ -1,6 +1,9 @@
 import { useState } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
+import type { Components } from "react-markdown";
+import { isValidElement, type ReactElement } from "react";
+import { UiBlock, UI_LANG } from "./GenUI";
 import { canAlwaysAllow, grantHost, type Block, type PermissionBlock, type ToolBlock } from "./transport";
 
 /** One-line description of a tool call's arguments for the collapsed card header: the first
@@ -130,10 +133,25 @@ function SafeImage({ src, alt }: { src?: string | Blob; alt?: string }) {
   return <span className="loki-blocked-image">[image not loaded{alt ? `: ${alt}` : ""}] {url}</span>;
 }
 
+/** Fenced ```loki-ui blocks become generative-UI views; every other code block is unchanged. */
+const MD_COMPONENTS: Components = {
+  img: SafeImage,
+  pre({ children, node: _node, ...rest }) {
+    const child = Array.isArray(children) ? children[0] : children;
+    if (isValidElement(child)) {
+      const props = (child as ReactElement<{ className?: string; children?: unknown }>).props;
+      if (props.className?.split(/\s+/).includes(`language-${UI_LANG}`)) {
+        return <UiBlock raw={String(props.children ?? "")} />;
+      }
+    }
+    return <pre {...rest}>{children}</pre>;
+  },
+};
+
 export function Markdown({ text }: { text: string }) {
   return (
     <div className="loki-turn-content">
-      <ReactMarkdown remarkPlugins={[remarkGfm]} components={{ img: SafeImage }}>{text}</ReactMarkdown>
+      <ReactMarkdown remarkPlugins={[remarkGfm]} components={MD_COMPONENTS}>{text}</ReactMarkdown>
     </div>
   );
 }
