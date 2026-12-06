@@ -50,7 +50,7 @@ export default function VoiceMode(p: VoiceModeProps) {
   const mic = useRef<VoiceMic | null>(null);
   const queue = useRef<SpeechQueue | null>(null);
   // The reply being spoken: history index at send time, and how many sentences were queued.
-  const turn = useRef<{ base: number; spoken: number; active: boolean } | null>(null);
+  const turn = useRef<{ base: number; spoken: number; active: boolean; cued?: boolean } | null>(null);
   const announced = useRef<string | null>(null);
   const props = useRef(p);
   props.current = p;
@@ -184,6 +184,18 @@ export default function VoiceMode(p: VoiceModeProps) {
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [p.live, p.busy, p.lastAssistant?.index, p.lastAssistant?.text]);
+
+  // Tools before any words: say so once, so a silent pause doesn't feel broken.
+  useEffect(() => {
+    const t = turn.current;
+    if (!t || !t.active || t.cued || t.spoken > 0 || !p.busy) return;
+    const tool = (p.live ?? []).find((b) => b.kind === "tool");
+    if (tool && !liveText(p.live).trim()) {
+      t.cued = true;
+      say("One moment, checking.");
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [p.live, p.busy]);
 
   // Announce a pending approval once.
   useEffect(() => {

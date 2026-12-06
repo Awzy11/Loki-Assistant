@@ -952,7 +952,17 @@ impl Core {
             }
         }
         // Which engine this conversation uses (the picker); `auto` = normal routing.
-        let engine = self.effective_engine(session_id);
+        let mut engine = self.effective_engine(session_id);
+        // Voice mode (a turn marked 🎙️) runs on local models only, whatever engine is picked:
+        // the conversation's cloud choice is set aside for this turn and Auto's local chain used.
+        let voice_turn = message.trim_start().starts_with('🎙');
+        if voice_turn
+            && (engine == engines::CLAUDE_CODE
+                || (engine != engines::AUTO && self.provider_for_engine(&engine, session_id).is_some_and(|p| p.is_cloud())))
+        {
+            emit(sink, ChatEvent::Status { message: format!("Voice mode stays on the local model (skipping {engine} for this turn).") });
+            engine = engines::AUTO.to_string();
+        }
         // The delegated Claude Code loop runs for `auto` (when `[claude] mode = delegated`) and
         // when explicitly chosen; any other engine runs in Loki's own loop below.
         let delegated = match engine.as_str() {
@@ -981,7 +991,12 @@ impl Core {
             // never whatever this session might otherwise be talking to — see
             // `content_classifier::should_stay_local`'s doc comment for why that has to be
             // the case for the check to mean anything.
-            if !force_local {
+            // Voice turns are local by design: no classifier call (it would only add delay before
+            // Loki starts speaking) and no "kept local" notice.
+            if voice_turn {
+                local_only = true;
+            }
+            if !force_local && !voice_turn {
                 local_reason = if cloud_override {
                     content_classifier::hard_category(&message)
                         .map(|c| format!("it contains a {} (never sent to a cloud model, not even with /cloud)", c.label()))
