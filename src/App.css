@@ -1629,3 +1629,23 @@ option { background-color: #0d1f2b; color: #f3e6d4; }
 .loki-ui-card dt { color: var(--text-faint); }
 .loki-ui-card dd { margin: 0; text-align: right; }
 .loki-ui-card p { font-size: 12px; margin: 6px 0 0; color: var(--text-dim); }
+.loki-ui-plot { position: relative; }
+.loki-ui-chart .cursor { stroke: var(--line-2); stroke-dasharray: 3 3; }
+.loki-ui-chart .trend { stroke: var(--text-dim); stroke-width: 1.5; stroke-dasharray: 6 4; }
+.loki-ui-tip {
+  position: absolute; pointer-events: none; z-index: 2; padding: 6px 9px; border-radius: 8px; font-size: 12px;
+  background: var(--bg0); border: 1px solid var(--line-2); box-shadow: 0 4px 14px rgba(0, 0, 0, 0.4); white-space: nowrap;
+}
+.loki-ui-tip i { display: inline-block; width: 8px; height: 8px; border-radius: 2px; margin-right: 5px; }
+.loki-ui-tabs { display: flex; gap: 4px; margin-bottom: 6px; }
+.loki-ui-tabs button, .loki-ui-tools button, .loki-ui-chip {
+  font: inherit; font-size: 12px; color: var(--text-dim); background: none; cursor: pointer;
+  border: 1px solid var(--line); border-radius: 999px; padding: 2px 10px;
+}
+.loki-ui-tabs button[aria-selected="true"], .loki-ui-tools button.on { color: var(--accent-ink); background: var(--accent); border-color: var(--accent); }
+.loki-ui-chip { display: inline-flex; align-items: center; }
+.loki-ui-chip.off { opacity: 0.45; text-decoration: line-through; }
+.loki-ui-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; font-size: 12px; color: var(--text-dim); margin-bottom: 4px; }
+.loki-ui-tools select { width: auto; font: inherit; color: var(--text); background: var(--field); border: 1px solid var(--line); border-radius: 6px; padding: 1px 4px; }
+.loki-ui-check { display: inline-flex; gap: 4px; align-items: center; }
+.loki-ui-stats { font-size: 12px; color: var(--text-dim); margin-top: 4px; }

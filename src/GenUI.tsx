@@ -1,4 +1,5 @@
 import { useMemo, useState, type ReactNode } from "react";
+import { UiChart, type ChartSpec } from "./GenChart";
 
 /** Generative UI: the model writes a fenced ```loki-ui block holding one JSON object, and the
  * chat draws it with one of a fixed set of components. Anything that doesn't parse or match a
@@ -11,14 +12,6 @@ export interface TableSpec {
   title?: string;
   columns: string[];
   rows: Cell[][];
-}
-export interface ChartSpec {
-  type: "chart";
-  kind?: "bar" | "line";
-  title?: string;
-  labels: string[];
-  series: { name: string; values: number[] }[];
-  unit?: string;
 }
 export interface CardsSpec {
   type: "cards";
@@ -46,6 +39,11 @@ export function parseUiSpec(raw: string): UiSpec | string {
     o.kind = o.type;
     o.type = "chart";
   }
+  // A scatter is a chart opened on its Compare view.
+  if (o.type === "scatter") {
+    o.type = "chart";
+    o.view = "compare";
+  }
   if (o.title !== undefined && !isStr(o.title)) return "title must be a string";
   switch (o.type) {
     case "table": {
@@ -62,10 +60,13 @@ export function parseUiSpec(raw: string): UiSpec | string {
         !Array.isArray(o.series) ||
         o.series.length === 0 ||
         !o.series.every(
-          (s) => s && isStr(s.name) && Array.isArray(s.values) && s.values.length === n && s.values.every(isNum),
+          (s) =>
+            s && isStr(s.name) && Array.isArray(s.values) && s.values.length === n &&
+            s.values.every((x: unknown) => x === null || isNum(x)) && (s.unit === undefined || isStr(s.unit)),
         )
       )
-        return "chart.series must be [{name, values}] with one number per label";
+        return "chart.series must be [{name, values, unit?}] with one number (or null) per label";
+      if (o.lag !== undefined && o.lag !== 0 && o.lag !== 1) return "chart.lag must be 0 or 1";
       return o as unknown as ChartSpec;
     }
     case "cards": {
@@ -140,122 +141,6 @@ function UiTable({ spec }: { spec: TableSpec }) {
         </table>
       </div>
       {filter && <div className="loki-ui-note">{rows.length} of {spec.rows.length} rows</div>}
-    </>
-  );
-}
-
-const SERIES_COLORS = ["var(--loki-ui-c1)", "var(--loki-ui-c2)", "var(--loki-ui-c3)", "var(--loki-ui-c4)"];
-
-function niceMax(v: number): number {
-  if (v <= 0) return 1;
-  const p = 10 ** Math.floor(Math.log10(v));
-  const m = v / p;
-  return (m <= 1 ? 1 : m <= 2 ? 2 : m <= 5 ? 5 : 10) * p;
-}
-
-function UiChart({ spec }: { spec: ChartSpec }) {
-  const [hover, setHover] = useState<number | null>(null);
-  const kind = spec.kind ?? "bar";
-  const all = spec.series.flatMap((s) => s.values);
-  // Bars start at zero; lines zoom to the data so small changes (body weight) stay visible.
-  let lo: number, hi: number;
-  if (kind === "bar") {
-    lo = Math.min(0, ...all);
-    hi = niceMax(Math.max(...all, 0));
-  } else {
-    const mn = Math.min(...all), mx = Math.max(...all);
-    const pad = (mx - mn || Math.abs(mx) || 1) * 0.15;
-    const step = niceMax((mx - mn + 2 * pad) / 4);
-    lo = Math.floor((mn - pad) / step) * step;
-    hi = Math.ceil((mx + pad) / step) * step;
-  }
-  const W = 560, H = 220, L = 44, R = 8, T = 10, B = 34;
-  const pw = W - L - R, ph = H - T - B;
-  const n = spec.labels.length;
-  const band = pw / Math.max(n, 1);
-  const y = (v: number) => T + ph - ((v - lo) / (hi - lo || 1)) * ph;
-  // Gridlines at round steps so labels never read as rounded-off values.
-  const tickStep = niceMax((hi - lo) / 5);
-  const ticks: number[] = [];
-  for (let t = Math.ceil(lo / tickStep) * tickStep; t <= hi + tickStep * 1e-9; t += tickStep) ticks.push(t);
-  const ns = spec.series.length;
-  const bw = Math.max(2, (band * 0.7) / ns);
-  const labelEvery = Math.ceil(n / 10);
-  return (
-    <>
-      <svg className="loki-ui-chart" viewBox={`0 0 ${W} ${H}`} role="img" aria-label={spec.title ?? "chart"}>
-        {ticks.map((t, i) => (
-          <g key={i}>
-            <line x1={L} x2={W - R} y1={y(t)} y2={y(t)} className="grid" />
-            <text x={L - 6} y={y(t) + 4} textAnchor="end" className="axis">
-              {Number(t.toFixed(6)).toLocaleString()}
-            </text>
-          </g>
-        ))}
-        {spec.labels.map((lab, i) =>
-          i % labelEvery === 0 ? (
-            <text key={i} x={L + band * (i + 0.5)} y={H - B + 16} textAnchor="middle" className="axis">
-              {lab.length > 10 ? lab.slice(0, 9) + "…" : lab}
-            </text>
-          ) : null,
-        )}
-        {kind === "bar"
-          ? spec.series.map((s, si) =>
-              s.values.map((v, i) => (
-                <rect
-                  key={`${si}-${i}`}
-                  x={L + band * i + band * 0.15 + bw * si}
-                  y={Math.min(y(v), y(0))}
-                  width={bw}
-                  height={Math.abs(y(0) - y(v))}
-                  fill={SERIES_COLORS[si % SERIES_COLORS.length]}
-                  opacity={hover === null || hover === i ? 1 : 0.45}
-                />
-              )),
-            )
-          : spec.series.map((s, si) => (
-              <g key={si}>
-                <polyline
-                  fill="none"
-                  stroke={SERIES_COLORS[si % SERIES_COLORS.length]}
-                  strokeWidth={2}
-                  points={s.values.map((v, i) => `${L + band * (i + 0.5)},${y(v)}`).join(" ")}
-                />
-                {s.values.map((v, i) => (
-                  <circle key={i} cx={L + band * (i + 0.5)} cy={y(v)} r={hover === i ? 4 : 2.5}
-                    fill={SERIES_COLORS[si % SERIES_COLORS.length]} />
-                ))}
-              </g>
-            ))}
-        {spec.labels.map((_, i) => (
-          <rect key={`hit${i}`} x={L + band * i} y={T} width={band} height={ph} fill="transparent"
-            onMouseEnter={() => setHover(i)} onMouseLeave={() => setHover(null)} onClick={() => setHover(i)} />
-        ))}
-      </svg>
-      <div className="loki-ui-legend">
-        {hover !== null ? (
-          <span>
-            <b>{spec.labels[hover]}</b>
-            {spec.series.map((s, si) => (
-              <span key={si}>
-                {" · "}
-                <i style={{ background: SERIES_COLORS[si % SERIES_COLORS.length] }} />
-                {ns > 1 ? `${s.name}: ` : ""}
-                {s.values[hover].toLocaleString()}
-                {spec.unit ? ` ${spec.unit}` : ""}
-              </span>
-            ))}
-          </span>
-        ) : (
-          spec.series.map((s, si) => (
-            <span key={si}>
-              <i style={{ background: SERIES_COLORS[si % SERIES_COLORS.length] }} />
-              {s.name}
-              {spec.unit ? ` (${spec.unit})` : ""}
-            </span>
-          ))
-        )}
-      </div>
     </>
   );
 }
