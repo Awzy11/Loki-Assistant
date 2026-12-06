@@ -1,5 +1,9 @@
 import { useMemo, useState, type ReactNode } from "react";
 import { UiChart, type ChartSpec } from "./GenChart";
+import {
+  UiChoices, UiDecisions, UiSchedule, UiTimeline, toMin,
+  type ChoicesSpec, type DecisionsSpec, type PlanDay, type ScheduleSpec, type TimelineSpec,
+} from "./GenPlan";
 
 /** Generative UI: the model writes a fenced ```loki-ui block holding one JSON object, and the
  * chat draws it with one of a fixed set of components. Anything that doesn't parse or match a
@@ -18,7 +22,24 @@ export interface CardsSpec {
   title?: string;
   items: { title: string; subtitle?: string; badge?: string; fields?: Record<string, Cell>; body?: string }[];
 }
-export type UiSpec = TableSpec | ChartSpec | CardsSpec;
+export type UiSpec = TableSpec | ChartSpec | CardsSpec | ChoicesSpec | DecisionsSpec | TimelineSpec | ScheduleSpec;
+
+/** Checks a days list for timeline/schedule; times are "HH:MM", omitted start = all day. */
+function badDays(days: unknown): string | null {
+  if (!Array.isArray(days) || days.length === 0) return "days must be a non-empty list";
+  for (const d of days as PlanDay[]) {
+    if (!d || !isStr(d.label)) return "each day needs a label";
+    if (d.date !== undefined && !isStr(d.date)) return "day.date must be a string";
+    if (d.events === undefined) d.events = [];
+    if (!Array.isArray(d.events)) return "day.events must be a list";
+    for (const e of d.events) {
+      if (!e || !isStr(e.title)) return "each event needs a title";
+      if (e.start !== undefined && toMin(e.start) === null) return `bad start time "${e.start}" (use HH:MM)`;
+      if (e.end !== undefined && toMin(e.end) === null) return `bad end time "${e.end}" (use HH:MM)`;
+    }
+  }
+  return null;
+}
 
 const isStr = (v: unknown): v is string => typeof v === "string";
 const isNum = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
@@ -69,12 +90,34 @@ export function parseUiSpec(raw: string): UiSpec | string {
       if (o.lag !== undefined && o.lag !== 0 && o.lag !== 1) return "chart.lag must be 0 or 1";
       return o as unknown as ChartSpec;
     }
+    case "choices": {
+      if (!Array.isArray(o.options) || o.options.length === 0 || !o.options.every((x) => x && isStr(x.label)))
+        return "choices.options must each have a label";
+      return o as unknown as ChoicesSpec;
+    }
+    case "decisions": {
+      if (!Array.isArray(o.actions) || o.actions.length === 0 || !o.actions.every(isStr)) return "decisions.actions must be a list of strings";
+      if (!Array.isArray(o.items) || !o.items.every((x) => x && isStr(x.title))) return "decisions.items must each have a title";
+      return o as unknown as DecisionsSpec;
+    }
+    case "timeline": {
+      const bad = badDays(o.days);
+      return bad ? `timeline: ${bad}` : (o as unknown as TimelineSpec);
+    }
+    case "schedule": {
+      const bad = badDays(o.days);
+      if (bad) return `schedule: ${bad}`;
+      if (o.unscheduled === undefined) o.unscheduled = [];
+      if (!Array.isArray(o.unscheduled) || !o.unscheduled.every((x) => x && isStr(x.title) && (x.minutes === undefined || isNum(x.minutes))))
+        return "schedule.unscheduled must be [{title, minutes?}]";
+      return o as unknown as ScheduleSpec;
+    }
     case "cards": {
       if (!Array.isArray(o.items) || !o.items.every((i) => i && isStr(i.title))) return "cards.items must each have a title";
       return o as unknown as CardsSpec;
     }
     default:
-      return `unknown type ${JSON.stringify(o.type)} (use table, chart or cards)`;
+      return `unknown type ${JSON.stringify(o.type)} (use table, chart, cards, choices, decisions, timeline or schedule)`;
   }
 }
 
@@ -190,6 +233,10 @@ export function UiBlock({ raw }: { raw: string }) {
   let body: ReactNode;
   if (spec.type === "table") body = <UiTable spec={spec} />;
   else if (spec.type === "chart") body = <UiChart spec={spec} />;
+  else if (spec.type === "choices") body = <UiChoices spec={spec} />;
+  else if (spec.type === "decisions") body = <UiDecisions spec={spec} />;
+  else if (spec.type === "timeline") body = <UiTimeline spec={spec} />;
+  else if (spec.type === "schedule") body = <UiSchedule spec={spec} />;
   else body = <UiCards spec={spec} />;
   return (
     <div className={`loki-ui loki-ui-kind-${spec.type}`}>

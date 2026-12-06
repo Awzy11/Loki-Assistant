@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { BlockList, Markdown } from "./Blocks";
+import { UiSendContext } from "./GenPlan";
 import {
   streamMessage,
   getHistory,
@@ -828,6 +829,7 @@ function App() {
           )}
         </div>
       )}
+      <UiSendContext.Provider value={(t: string) => void send(t)}>
       <div className="loki-messages">
         {visibleHistory.length === 0 && clearedCount === 0 && !live && (
           <ChatLanding sessions={sessions} onSuggest={(t) => setInput(t)} />
@@ -880,6 +882,7 @@ function App() {
         {error && <div className="loki-error">Error: {error}</div>}
         <div ref={bottomRef} />
       </div>
+      </UiSendContext.Provider>
 
       {pendingScreenshot && (
         <div className="loki-screenshot-pending">
