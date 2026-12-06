@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Markdown } from "./Blocks";
 import type { Block, PermissionBlock } from "./transport";
-import { SpeechQueue, VOICE_MARK, VoiceMic, sentences, speakableText, voiceTranscribe } from "./voice";
+import { SpeechQueue, VOICE_MARK, VoiceMic, sentences, speakableText, voiceTranscribe, warmVoice } from "./voice";
 
 /** Live voice mode: talk, Loki answers out loud as its reply streams in, talk over it to
  * interrupt. Everything runs on your own machines (browser → your Loki server → a speech box running Whisper and Kokoro).
@@ -120,6 +120,8 @@ export default function VoiceMode(p: VoiceModeProps) {
 
   // Start the mic and the speaker once; tear both down on close.
   useEffect(() => {
+    // Load the local model's prompt cache while the user is still deciding what to say.
+    if ((props.current.engine ?? "auto") === "auto") void warmVoice();
     const q = new SpeechQueue({
       onStart: () => setPhase("speaking"),
       onIdle: () => {

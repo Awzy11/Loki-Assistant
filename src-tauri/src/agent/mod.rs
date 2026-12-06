@@ -716,3 +716,11 @@ mod act_tests {
         assert!(!super::announces_work("What's the date for this entry?"));
     }
 }
+
+/// Loads the model's prompt cache with Loki's system prompt and tool list (a one-word reply),
+/// so the first real turn doesn't pay to process ~16k prompt tokens (~25 s cold on a 12B local model).
+/// Called when voice mode opens.
+pub async fn warm(llm: &dyn LlmProvider, registry: &ToolRegistry, local_context: &str) -> anyhow::Result<()> {
+    let msgs = vec![Message::system(system_prompt(local_context)), Message::user("Reply with the single word OK.".to_string())];
+    llm.chat(&msgs, &registry.definitions()).await.map(|_| ())
+}

@@ -361,6 +361,7 @@ pub fn router(core: Arc<Core>, static_dir: Option<PathBuf>) -> Router {
         .route("/api/v1/tts", post(v1_tts))
         .route("/api/v1/voice/stt", post(v1_voice_stt))
         .route("/api/v1/voice/tts", post(v1_voice_tts))
+        .route("/api/v1/voice/warm", post(v1_voice_warm))
         .route("/api/v1/reports", get(v1_reports))
         .route("/api/v1/reports/{id}", get(v1_report))
         .route("/api/v1/reports/{id}/fix-record", post(v1_fix_record))
@@ -1667,6 +1668,12 @@ async fn v1_voice_stt(State(core): State<Arc<Core>>, headers: axum::http::Header
         Err(e) if e.contains("isn't set up") => Err((StatusCode::SERVICE_UNAVAILABLE, e)),
         Err(e) => Err((StatusCode::BAD_GATEWAY, e)),
     }
+}
+
+/// `POST /api/v1/voice/warm` — voice mode opened: load the local model's prompt cache now.
+async fn v1_voice_warm(State(core): State<Arc<Core>>) -> StatusCode {
+    core.warm_local_model();
+    StatusCode::ACCEPTED
 }
 
 /// `POST /api/v1/voice/tts` — live voice mode: `{ text, voice? }` (one sentence) → WAV.

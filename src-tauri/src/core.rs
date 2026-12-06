@@ -1699,6 +1699,24 @@ impl Core {
     }
 
     /// Keeps the saved home data warm, so opening Loki does not wait for it. These rounds start no model work.
+    /// Warms the local model's prompt cache in the background (voice mode open). At most once a minute.
+    pub fn warm_local_model(self: &Arc<Self>) {
+        static LAST: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mutex::new(None);
+        {
+            let mut last = LAST.lock().unwrap();
+            if last.is_some_and(|t| t.elapsed() < std::time::Duration::from_secs(60)) {
+                return;
+            }
+            *last = Some(std::time::Instant::now());
+        }
+        let core = self.clone();
+        tokio::spawn(async move {
+            let t = std::time::Instant::now();
+            let r = agent::warm(core.llm.as_ref(), &core.tools, &core.local_context.prompt_block).await;
+            eprintln!("[loki-debug] voice warm-up: {:?} in {:.1}s", r.err(), t.elapsed().as_secs_f32());
+        });
+    }
+
     pub fn keep_home_warm(self: &Arc<Self>) {
         let core = self.clone();
         tokio::spawn(async move {

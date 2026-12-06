@@ -333,3 +333,12 @@ export class SpeechQueue {
     });
   }
 }
+
+/** Asks the server to load the local model's prompt cache (voice mode just opened). Best-effort. */
+export async function warmVoice(): Promise<void> {
+  try {
+    await fetch("/api/v1/voice/warm", { method: "POST", headers: { ...authHeaderIfPresent() } });
+  } catch {
+    /* a cold first reply is the only cost */
+  }
+}
