@@ -2016,7 +2016,8 @@ pub async fn build(obs: &ObsidianClient) -> Value {
     }
 
     // Active sprint items, with the backlog note's next action when it is linked.
-    for a in active_items(&week) {
+    // A struck-through item (`~~text~~`) is done: it stays in the sprint note but no longer needs you.
+    for a in active_items(&week).into_iter().filter(|a| !a.trim_start().starts_with("~~")) {
         let title = clean_md(&a);
         let mut it = item("sprint", &title, format!("Active in this week's sprint ({})", now.iso_week), "Week note", &week_path, 50);
         it.link = first_link(&a).or(it.link);
