@@ -1,7 +1,8 @@
+import { useState } from "react";
 import { artUrl } from "./art";
 import { plain } from "./plainTitle";
 import { navigate, slugOf } from "./router";
-import { decideNeedsYou, type Briefing, type BriefingRow, type BriefingSeries, type NeedsYou } from "./transport";
+import { decideNeedsYou, markTask, type Briefing, type BriefingRow, type BriefingSeries, type NeedsYou } from "./transport";
 
 /** Home: a header band, today's timeline, what needs you, what's coming, the week, rhythm trends, then small glance tiles. */
 
@@ -81,6 +82,16 @@ export default function HomeDashboard({ data, now, onAsk, refresh }: { data: Nee
   const network = find(data, "network"), saved = find(data, "saved"), mail = find(data, "mail"), training = find(data, "training");
   type Sec = { name: string; done: number; total: number; items: { done: boolean; text: string }[] };
   const sections = ((shape?.data as { sections?: Sec[] } | undefined)?.sections ?? []).filter((x) => x.total > 0);
+  const [ticked, setTicked] = useState<Record<string, boolean>>({});
+  const isDone = (sec: string, t: { done: boolean; text: string }) => ticked[`${sec}|${t.text}`] ?? t.done;
+  const toggle = (sec: string, t: { done: boolean; text: string }) => {
+    const k = `${sec}|${t.text}`, next = !isDone(sec, t);
+    setTicked((m) => ({ ...m, [k]: next }));
+    if (!shape?.source_path) return;
+    void markTask(shape.source_path, t.text, sec, next, "")
+      .then(refresh)
+      .catch(() => setTicked((m) => ({ ...m, [k]: !next })));
+  };
   const taskTotal = sections.reduce((n, x) => n + x.total, 0), taskDone = sections.reduce((n, x) => n + x.done, 0);
   const mailAction = (mail?.rows ?? []).filter((r) => r.status === "warn");
   const tWeek = ((training?.data as { week?: { date: string; type: string; logged: boolean }[] } | undefined)?.week ?? []);
@@ -136,7 +147,7 @@ export default function HomeDashboard({ data, now, onAsk, refresh }: { data: Nee
                 <h4>{sec.name}</h4>
                 <ul className="hd-list">
                   {sec.items.filter((t) => !t.done).map((t, i) => (
-                    <li key={i}><i className="hd-box" aria-hidden="true" /><span>{plain(t.text)}</span></li>
+                    <li key={i} className={isDone(sec.name, t) ? "done" : ""}><button type="button" role="checkbox" aria-checked={isDone(sec.name, t)} aria-label={plain(t.text)} className={`hd-box ${isDone(sec.name, t) ? "on" : ""}`} onClick={() => toggle(sec.name, t)} /><span>{plain(t.text)}</span></li>
                   ))}
                 </ul>
                 {sec.done > 0 && (
@@ -144,7 +155,7 @@ export default function HomeDashboard({ data, now, onAsk, refresh }: { data: Nee
                     <summary>✓ {sec.done} done</summary>
                     <ul className="hd-list">
                       {sec.items.filter((t) => t.done).map((t, i) => (
-                        <li key={i} className="done"><i className="hd-box on" aria-hidden="true" /><span>{plain(t.text)}</span></li>
+                        <li key={i} className={isDone(sec.name, t) ? "done" : ""}><button type="button" role="checkbox" aria-checked={isDone(sec.name, t)} aria-label={plain(t.text)} title="Reopen" className={`hd-box ${isDone(sec.name, t) ? "on" : ""}`} onClick={() => toggle(sec.name, t)} /><span>{plain(t.text)}</span></li>
                       ))}
                     </ul>
                   </details>

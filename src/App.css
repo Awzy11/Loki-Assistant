@@ -1969,3 +1969,9 @@ option { background-color: #0d1f2b; color: #f3e6d4; }
 .hd-done summary::-webkit-details-marker { display: none; }
 .hd-done .hd-list { margin-top: 0.3rem; }
 @media (max-width: 700px) { .hd-hero-weather { display: none; } .hd-hero-line { margin-bottom: 0.1rem; } }
+button.hd-box { padding: 0; cursor: pointer; background: transparent; width: 1.25rem; height: 1.25rem; position: relative; }
+button.hd-box::before { content: ""; position: absolute; inset: -0.5rem; }
+button.hd-box:hover { border-color: var(--accent); }
+button.hd-box.on::after { content: "✓"; position: absolute; inset: 0; display: grid; place-items: center; font-size: 0.8rem; color: var(--bg, #0b1418); font-weight: 700; }
+/* Home scrolls on its own (the app shell clips overflow) */
+.loki-home { height: 100vh; height: 100dvh; min-height: 0; overflow-x: hidden; overflow-y: auto; -webkit-overflow-scrolling: touch; overscroll-behavior: contain; }
