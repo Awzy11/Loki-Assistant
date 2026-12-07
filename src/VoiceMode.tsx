@@ -268,7 +268,7 @@ export default function VoiceMode(p: VoiceModeProps) {
         {p.engines && p.engines.length > 0 && p.onEngine && (
           <select className="loki-voice-engine" value={p.engine ?? "auto"} onChange={(e) => p.onEngine!(e.target.value)} aria-label="Model for voice">
             {p.engines.map((en) => (
-              <option key={en.id} value={en.id}>{en.id === "auto" ? "Auto (local)" : en.label.replace(" (Loki's loop)", "")}{en.cloud ? " ☁" : ""}</option>
+              <option key={en.id} value={en.id}>{en.id === "auto" ? "Auto (Chief of Staff)" : en.label.replace(" (Loki's loop)", "")}{en.cloud ? " ☁" : ""}</option>
             ))}
           </select>
         )}

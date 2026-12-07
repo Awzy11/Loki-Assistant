@@ -989,12 +989,8 @@ impl Core {
             // never whatever this session might otherwise be talking to — see
             // `content_classifier::should_stay_local`'s doc comment for why that has to be
             // the case for the check to mean anything.
-            // Voice turns are local by design: no classifier call (it would only add delay before
-            // Loki starts speaking) and no "kept local" notice.
-            if voice_turn && engine == engines::AUTO {
-                local_only = true;
-            }
-            if !force_local && !(voice_turn && engine == engines::AUTO) {
+            // Voice turns in Auto go to Claude (Chief of Staff) like typed ones, through the same privacy check.
+            if !force_local {
                 local_reason = if cloud_override {
                     content_classifier::hard_category(&message)
                         .map(|c| format!("it contains a {} (never sent to a cloud model, not even with /cloud)", c.label()))
