@@ -248,7 +248,7 @@ impl ToolRegistry {
     /// Drops everything that writes, escalates or needs the client, leaving read-only (Ambient and
     /// LocalOnly) tools. Used for `delegate_local`'s sub-turn.
     pub fn retain_read_only(&mut self) {
-        self.tools.retain(|name, t| matches!(t.tier(), Tier::Ambient | Tier::LocalOnly) && !t.is_client_executed() && name != "escalate_to_claude" && name != "delegate_local");
+        self.tools.retain(|name, t| matches!(t.tier(), Tier::Ambient | Tier::LocalOnly) && !t.is_client_executed() && name != "escalate_to_claude" && name != "delegate_local" && name != "ask_staff");
         self.mcp = None;
     }
 
@@ -1625,6 +1625,122 @@ impl Tool for DelegateLocal {
             }
         }
         Ok(if private { scrub_summary(&reply, 1200) } else { scrub_summary(&reply, 6000) })
+    }
+}
+
+// ask_staff — Claude is the Chief of Staff; named local staff members do the token-heavy work and report back. Staff can read, never
+// write: a clerk proposes edits and the Chief of Staff makes them with its own (approved) write tools. The Chief of Staff can send a job
+// back with a correction up to STAFF_MAX_RETURNS times; the staff member keeps its earlier work for that.
+
+const STAFF_MAX_RETURNS: u8 = 2;
+const STAFF_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(300);
+
+struct StaffJob {
+    role: &'static str,
+    history: Vec<Message>,
+    returns: u8,
+}
+
+static STAFF_JOBS: std::sync::LazyLock<std::sync::Mutex<std::collections::HashMap<String, StaffJob>>> = std::sync::LazyLock::new(Default::default);
+
+pub(crate) const STAFF_ROLES: &[(&str, &str)] = &[
+    ("researcher", "You are the Researcher on the user's staff. Find and read what the job needs in the vault, or public web pages when asked. Report the facts that answer the job, each followed by the note path or web address it came from. If something is not there, write 'not found: ...'. Never fill a gap with a guess."),
+    ("analyst", "You are the Analyst on the user's staff. Analyse the material the job names: run a Fabric pattern with run_fabric_pattern when one fits (extract_wisdom, summarize, find_logical_fallacies, identify_cognitive_biases, ...), otherwise analyse it yourself. Give the findings with where each comes from. Do not add facts that are not in the material."),
+    ("drafter", "You are the Drafter on the user's staff. Write the draft the job asks for in the user's voice: plain, direct, first person, no hype or filler. Use only facts given in the job or found in notes you read. Where a fact is missing, write [needs: what is missing] instead of inventing it. Return the draft, then one line listing the notes you used."),
+    ("planner", "You are the Planner on the user's staff. Work out dates, weeks and schedules. Take every date, weekday and ISO week from the date anchor below; never work one out yourself beyond it. Keep to the fixed commitments and rules the job gives. Return the plan as a short list: date, start-end, item."),
+    ("clerk", "You are the Clerk on the user's staff. You cannot write anything: you propose note edits for the Chief of Staff to approve and make. Read the note first. For each edit give: op (set_field for a frontmatter or **Label:** field, set_section for the body under a heading), path, field or heading, the exact value, and the user's words it comes from. Never propose a personal value (sleep, weight, mood, energy, pace, depletion, masking, feelings) the user did not state; list those under 'Left blank'."),
+];
+
+fn staff_role(name: &str) -> Option<(&'static str, &'static str)> {
+    STAFF_ROLES.iter().find(|(r, _)| r.eq_ignore_ascii_case(name.trim())).copied()
+}
+
+pub struct AskStaff;
+
+#[async_trait]
+impl Tool for AskStaff {
+    fn def(&self) -> ToolDef {
+        ToolDef::function(
+            "ask_staff",
+            "Give a job to one of the user's local staff (free to run, unlike you). Staff: researcher (find and read notes or web pages, report facts with paths), analyst (Fabric patterns, analysis of material), drafter (first drafts in the user's voice), planner (dates, weeks, schedules), clerk (reads a note and proposes edits; never writes). Staff can read the vault and public web pages but cannot write: you check their work and make every write yourself. Give a complete job, including the form you want back. To send work back, call again with `job` (the id from the result) and `correction` saying exactly what is wrong; the staff member keeps its earlier work. At most 2 returns per job, then do it yourself.",
+            json!({"type":"object","properties":{
+                "role":{"type":"string","enum":["researcher","analyst","drafter","planner","clerk"],"description":"Which staff member. Not needed with job."},
+                "task":{"type":"string","description":"The complete job, including the form of the result."},
+                "job":{"type":"string","description":"To return earlier work: the job id from its result."},
+                "correction":{"type":"string","description":"With job: what is wrong or missing and what to do instead."}}}),
+        )
+    }
+    fn tier(&self) -> Tier {
+        Tier::Ambient
+    }
+    async fn execute(&self, args: &Value, ctx: &ToolCtx<'_>) -> anyhow::Result<String> {
+        let get = |k: &str| args.get(k).and_then(|v| v.as_str()).map(str::trim).unwrap_or_default().to_string();
+        let Some(local) = LOCAL_PROVIDER.get() else { anyhow::bail!("no local model is configured, so there is no staff: do the job yourself") };
+        let (job_id, correction) = (get("job"), get("correction"));
+        let key = |id: &str| format!("{}#{id}", ctx.session_id);
+        let (job_id, role, mut history, returns) = if !job_id.is_empty() {
+            let Some(job) = STAFF_JOBS.lock().unwrap().remove(&key(&job_id)) else { anyhow::bail!("no staff job '{job_id}' in this conversation: give a new job with role and task") };
+            if correction.is_empty() {
+                STAFF_JOBS.lock().unwrap().insert(key(&job_id), job);
+                anyhow::bail!("say what to correct in `correction`");
+            }
+            if job.returns >= STAFF_MAX_RETURNS {
+                anyhow::bail!("job {job_id} was already returned {STAFF_MAX_RETURNS} times: do the rest yourself");
+            }
+            let mut h = job.history;
+            h.push(Message::user(format!("The Chief of Staff returned your work: {correction}\nFix it and reply with the complete corrected result.")));
+            (job_id, job.role, h, job.returns + 1)
+        } else {
+            let task = get("task");
+            let Some((role, brief)) = staff_role(&get("role")) else { anyhow::bail!("role must be one of: researcher, analyst, drafter, planner, clerk") };
+            if task.is_empty() {
+                anyhow::bail!("task is empty");
+            }
+            let anchor = crate::agent::routine_anchor().map(|a| format!("\n\n{a}")).unwrap_or_default();
+            let id = format!("{role}-{}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() % 1_000_000).unwrap_or(0));
+            let job = format!(
+                "[{brief}{anchor}]\n\nJOB FROM THE CHIEF OF STAFF:\n{task}\n\n[Use the tools you need, then reply with the result only. Keep it under 400 words unless the job asks for a full draft. Leave out email addresses, phone numbers and account numbers.]"
+            );
+            (id, role, vec![Message::user(job)], 0)
+        };
+        let mut reg = ToolRegistry::default_registry();
+        if crate::mail::load_config().is_some() {
+            reg.register(Box::new(MailInbox));
+            reg.register(Box::new(MailRead));
+            reg.register(Box::new(MailCount));
+        }
+        reg.retain_read_only();
+        reg.register(Box::new(WebFetch));
+        let sid = format!("staff-{}-{job_id}", ctx.session_id);
+        let policy = crate::context_window::ContextPolicy { budget_tokens: crate::context_stats::get().budget_tokens(), summarized_upto: 0 };
+        let run = crate::agent::run_turn(local.as_ref(), &reg, ctx, &sid, history.clone(), &ctx.context.prompt_block, None, None, crate::agent_limits::ordinary(), policy);
+        let (mut new_history, mut reply) = match tokio::time::timeout(STAFF_TIMEOUT, Box::pin(run)).await {
+            Ok(r) => r?,
+            Err(_) => anyhow::bail!("the {role} ran out of time (5 min): do the job yourself or give a smaller one"),
+        };
+        // Local models sometimes stop with an empty reply after a run of tool calls. Ask once for the result from what was read.
+        if reply.trim().is_empty() {
+            let mut h = new_history.clone();
+            h.push(Message::user("You stopped without replying. Using what you have already read, reply now with the result for the job, in the form it asked for.".to_string()));
+            let again = crate::agent::run_turn(local.as_ref(), &reg, ctx, &sid, h, &ctx.context.prompt_block, None, None, 4, policy);
+            if let Ok(Ok((h2, r2))) = tokio::time::timeout(std::time::Duration::from_secs(120), Box::pin(again)).await {
+                new_history = h2;
+                reply = r2;
+            }
+        }
+        let private = new_history.iter().any(|m| m.role == "tool" && m.tool_name.as_deref().is_some_and(|n| reg.tier_of(n) == Tier::LocalOnly));
+        let chars_read: usize = new_history.iter().filter(|m| m.role == "tool").map(|m| m.content.chars().count()).sum();
+        crate::usage_ledger::record_offload(&format!("staff-{role}"), chars_read, reply.chars().count());
+        history = new_history;
+        let left = STAFF_MAX_RETURNS - returns;
+        STAFF_JOBS.lock().unwrap().insert(key(&job_id), StaffJob { role, history, returns });
+        let body = if private { scrub_summary(&reply, 1200) } else { scrub_summary(&reply, 8000) };
+        let body = if body.trim().is_empty() { "(the staff member returned nothing)".to_string() } else { body };
+        Ok(format!(
+            "[Staff work · {role} · job {job_id}{}]\n{body}\n\n[Check this before relying on it: open a cited note when a fact matters. To send it back: ask_staff with job \"{job_id}\" and a correction ({left} return{} left).]",
+            if returns > 0 { format!(" · return {returns}") } else { String::new() },
+            if left == 1 { "" } else { "s" }
+        ))
     }
 }
 

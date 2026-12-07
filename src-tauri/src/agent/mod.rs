@@ -175,9 +175,12 @@ async fn build_context_window(
 }
 
 /// Shown to cloud models so the free local model does the reading. Kept short: it is re-sent with every request.
-const DELEGATION_HINT: &str = "Cost note: you run on a paid cloud model. delegate_local runs a free local model for reading-heavy work: \
-summarizing or scanning notes and pages, fetching and digesting web pages, searching, counting, sorting. Hand that off and ask for file paths \
-or addresses in its answer; do the judging, deciding and every write yourself. Read a file directly only when you will edit it or must quote it exactly.";
+const DELEGATION_HINT: &str = "You are the user's Chief of Staff, on a paid cloud model. Your staff are free local models (ask_staff): \
+a researcher (find and read notes or web pages), an analyst (Fabric patterns, analysis), a drafter (first drafts), a planner (dates and \
+schedules) and a clerk (proposes note edits). Hand them the token-heavy work: any job that means reading more than three notes or a long page, summaries, first drafts. \
+You talk to the user, judge, decide and make every write. Spot-check staff work: open a cited note when a fact matters, and send work back \
+with a precise correction when it is wrong or thin. Read a file yourself when you will edit it or must quote it exactly; for one short note, \
+just read it.";
 
 /// Fewest recent messages ever sent verbatim, however small the token budget.
 pub(crate) const MIN_WINDOW_MESSAGES: usize = 4;
@@ -232,7 +235,7 @@ pub async fn run_turn(
     max_rounds: usize,
     policy: ContextPolicy,
 ) -> anyhow::Result<(Vec<Message>, String)> {
-    let tools = registry.definitions();
+    let tools = tools_for(llm, registry);
 
     // Ensure the system prompt is present exactly once, at the front.
     if history.first().map(|m| m.role.as_str()) != Some("system") {
@@ -283,7 +286,7 @@ pub async fn run_turn(
         suffix = format!("{suffix}\n\n[{VOICE_HINT}]");
     }
     // A paid cloud model is told where the free local one fits, once per request, on the tail (so the cached prefix is untouched).
-    if llm.is_cloud() && tools.iter().any(|t| t.function.name == "delegate_local") {
+    if llm.is_cloud() && tools.iter().any(|t| t.function.name == "ask_staff" || t.function.name == "delegate_local") {
         suffix = format!("{suffix}\n\n[{DELEGATION_HINT}]");
     }
     if let Some(pos) = context_for_model.iter().rposition(|m| m.role == "user") {
@@ -724,5 +727,15 @@ pub async fn warm(llm: &dyn LlmProvider, registry: &ToolRegistry, local_context:
     let msgs = vec![Message::system(system_prompt(local_context)), Message::user("Reply with the single word OK.".to_string())];
     // Same call as a real turn (streaming): it sets the same request flags (e.g. Ollama's `think`),
     // which change how the prompt is rendered and so whether the cache matches.
-    llm.chat_stream(&msgs, &registry.definitions(), &mut |_t: &str| {}).await.map(|_| ())
+    llm.chat_stream(&msgs, &tools_for(llm, registry), &mut |_t: &str| {}).await.map(|_| ())
+}
+
+/// The tools a model is offered. Handing work to the local staff only makes sense from a cloud model; a local model would only be
+/// calling itself.
+fn tools_for(llm: &dyn LlmProvider, registry: &ToolRegistry) -> Vec<crate::providers::ToolDef> {
+    let mut tools = registry.definitions();
+    if !llm.is_cloud() {
+        tools.retain(|t| t.function.name != "ask_staff" && t.function.name != "delegate_local");
+    }
+    tools
 }

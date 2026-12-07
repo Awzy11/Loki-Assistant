@@ -67,7 +67,7 @@ fn path_is_outside(c: &SafetyConfig, args: &Value) -> bool {
 /// Whether the result of this call can carry text written by someone other than the user.
 pub fn from_outside(c: &SafetyConfig, name: &str, args: &Value) -> bool {
     match name {
-        "web_fetch" | "delegate_local" | "mail_inbox" | "mail_read" => true,
+        "web_fetch" | "delegate_local" | "ask_staff" | "mail_inbox" | "mail_read" => true,
         "read_file" => path_is_outside(c, args),
         "remote_run_command" | "device_run_command" => args["command"]
             .as_str()
@@ -132,7 +132,7 @@ pub async fn check(c: &SafetyConfig, name: &str, tier: Tier, args: &Value, histo
             (false, true) => Decision::AskAgain,
         };
     }
-    if tainted && (matches!(tier, Tier::FreeWrite | Tier::ConfirmRequired) || is_lookup(name) || name == "delegate_local") {
+    if tainted && (matches!(tier, Tier::FreeWrite | Tier::ConfirmRequired) || is_lookup(name) || name == "delegate_local" || name == "ask_staff") {
         return Decision::AskAgain;
     }
     Decision::Normal

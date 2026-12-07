@@ -354,7 +354,7 @@ impl Core {
             tools.register(Box::new(crate::agent::tools::MailAct("archive")));
             tools.register(Box::new(crate::agent::tools::MailDraft));
         }
-        tools.register(Box::new(crate::agent::tools::DelegateLocal));
+        tools.register(Box::new(crate::agent::tools::AskStaff));
         tools.register(Box::new(crate::agent::tools::McpServers));
         tools.register(Box::new(crate::agent::tools::McpManage));
         let routine_working_dir = config.claude.routine_working_dir.clone();
