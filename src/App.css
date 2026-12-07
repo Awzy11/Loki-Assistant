@@ -1745,3 +1745,60 @@ option { background-color: #0d1f2b; color: #f3e6d4; }
 .loki-voice-reply { width: 100%; max-width: 760px; max-height: 40vh; overflow-y: auto; border-top: 1px solid var(--line); padding-top: 8px; }
 
 .loki-voice-engine { max-width: 14rem; font-size: 0.85rem; padding: 0.2rem 0.3rem; border-radius: 6px; }
+
+/* Chat input bar (2026-12-06): one rounded field in the theme colours. The text box takes the row; tools are small round
+   line icons and Send is a round accent arrow, so on a phone the box stays wide and short. */
+.loki-input-row {
+  align-items: flex-end;
+  gap: 0.15rem;
+  margin: 0.5rem 0 0.75rem;
+  padding: 0.3rem 0.35rem;
+  border: 1px solid var(--line-2);
+  border-radius: 1.4rem;
+  background: var(--field);
+}
+.loki-input-row:focus-within { border-color: var(--accent); }
+.loki-input-row textarea,
+.loki-input-row textarea:focus {
+  min-width: 0;
+  border: none;
+  background: transparent;
+  padding: 0.45rem 0.4rem;
+  border-radius: 0;
+}
+.loki-input-row button {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 2.1rem;
+  min-width: 2.1rem;
+  height: 2.1rem;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--text-dim);
+  font-size: 0.8rem;
+}
+.loki-input-row button:hover:not(:disabled) { background: var(--surface-2); color: var(--text); }
+.loki-input-row button.loki-send,
+.loki-input-row button.loki-send:hover:not(:disabled) { background: var(--accent); color: var(--accent-ink); }
+.loki-input-row button.loki-send:disabled { background: var(--surface-2); color: var(--text-faint); opacity: 1; }
+.loki-input-row button.loki-stop { background: #3a1f1f; color: #f0a8a4; border: none; }
+.loki-input-row .loki-queue-btn { background: transparent; border: none; color: var(--text-dim); }
+.loki-input-row .loki-mic-on { width: auto; padding: 0 0.6rem; border-radius: 1rem; }
+@media (max-width: 700px) {
+  .loki-input-row { margin: 0.35rem 0 0.4rem; gap: 0; }
+  .loki-input-row button { width: 1.95rem; min-width: 1.95rem; height: 1.95rem; }
+  .loki-input-row textarea { font-size: 16px; /* stops iOS/Android zooming on focus */ }
+}
+/* While typing, the tool icons step aside so the text gets the whole row; they come back when the box is empty. */
+.loki-input-row.has-text .loki-icon-btn:not(.loki-mic-on) { display: none; }
+@media (max-width: 700px) {
+  /* The floating Capture tab sits above the chat bar instead of on it. */
+  /* A small round ✎ on the right, above the chat bar and the model picker. */
+  .nd:not(.open) { left: auto; right: 12px; bottom: 9.5rem; }
+  .nd-tab { width: 2.6rem; height: 2.6rem; padding: 0; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; font-size: 1.05rem; opacity: 0.9; }
+  .nd-tab-label { display: none; }
+}

@@ -118,7 +118,7 @@ export default function CaptureDock() {
       </div>
       {!open && (
         <button type="button" className="nd-tab" {...drag.handle} onClick={() => { if (!drag.wasDragged()) setOpen(true); }} aria-label="Open capture" title="Capture (drag to move)">
-          ✎ Capture{waiting && <i className="nd-dot" title="Unsaved text" />}
+          ✎<span className="nd-tab-label"> Capture</span>{waiting && <i className="nd-dot" title="Unsaved text" />}
         </button>
       )}
     </div>

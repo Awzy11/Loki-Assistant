@@ -48,6 +48,7 @@ import BriefingPage from "./BriefingPage";
 import MailReviewPage from "./MailReviewPage";
 import MailDashboard from "./MailDashboard";
 import CaptureDock from "./CaptureDock";
+import { IconCamera, IconQueue, IconSend, IconStop, IconVoice } from "./ComposerIcons";
 import NewsDashboard from "./NewsDashboard";
 import LeadsDashboard from "./LeadsDashboard";
 import { RunContext, RoutinesPage } from "./routines";
@@ -983,7 +984,7 @@ function App() {
       )}
 
       <form
-        className="loki-input-row"
+        className={`loki-input-row ${input.trim() ? "has-text" : ""}`}
         onSubmit={(e) => {
           e.preventDefault();
           send();
@@ -992,21 +993,23 @@ function App() {
         {screenCaptureAvailable && (
           <button
             type="button"
+            className="loki-icon-btn"
+            aria-label="Attach a screenshot"
             title="Attach a screenshot of your screen to the next message"
             disabled={capturing || sending}
             onClick={captureForNextMessage}
           >
-            {capturing ? "Capturing…" : "📷"}
+            {capturing ? "…" : <IconCamera />}
           </button>
         )}
         <button
           type="button"
-          className="loki-voice-open"
+          className="loki-voice-open loki-icon-btn"
           title="Voice mode: talk with Loki out loud"
           aria-label="Open voice mode"
           onClick={() => setVoiceOpen(true)}
         >
-          🗣️
+          <IconVoice />
         </button>
         <Mic
           disabled={sending || remoteBusy}
@@ -1062,22 +1065,22 @@ function App() {
               : forceLocal
               ? `Local-only — type /exit to go back to Claude, or /clear for a new conversation...${isTouchDevice() ? "" : " (Shift+Enter for a new line)"}`
               : isTouchDevice()
-                ? "Message Loki… (type / for commands)"
+                ? "Message Loki…"
                 : "Message Loki, or type /exit to force local-only, /clear to start over... (Shift+Enter for a new line)"
           }
         />
         {sending && (
-          <button type="submit" className="loki-queue-btn" disabled={!input.trim()} title="Send this after the current reply finishes">
-            Queue
+          <button type="submit" className="loki-queue-btn" disabled={!input.trim()} title="Send this after the current reply finishes" aria-label="Queue message">
+            <IconQueue />
           </button>
         )}
         {sending ? (
-          <button type="button" className="loki-stop" onClick={stop} title="Stop this reply (Esc)">
-            ■ Stop
+          <button type="button" className="loki-stop" onClick={stop} title="Stop this reply (Esc)" aria-label="Stop">
+            <IconStop />
           </button>
         ) : (
-          <button type="submit" disabled={!input.trim()}>
-            {remoteBusy ? "Queue" : "Send"}
+          <button type="submit" className="loki-send" disabled={!input.trim()} title={remoteBusy ? "Queue" : "Send"} aria-label={remoteBusy ? "Queue message" : "Send"}>
+            {remoteBusy ? <IconQueue /> : <IconSend />}
           </button>
         )}
       </form>

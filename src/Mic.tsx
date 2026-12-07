@@ -1,3 +1,4 @@
+import { IconMic } from "./ComposerIcons";
 import { useEffect, useRef, useState } from "react";
 import { transcribeAudio } from "./transport";
 
@@ -73,13 +74,13 @@ export default function Mic({ onText, onError, disabled }: { onText: (text: stri
   return (
     <button
       type="button"
-      className={`loki-mic ${state === "recording" ? "loki-mic-on" : ""}`}
+      className={`loki-mic loki-icon-btn ${state === "recording" ? "loki-mic-on" : ""}`}
       onClick={state === "recording" ? stop : start}
       disabled={disabled || state === "working"}
       title={state === "recording" ? "Stop recording and transcribe" : "Record a voice message (transcribed on your speech server)"}
       aria-label={state === "recording" ? "Stop recording" : "Record a voice message"}
     >
-      {state === "working" ? "…" : state === "recording" ? `■ ${mmss}` : "🎤"}
+      {state === "working" ? "…" : state === "recording" ? `■ ${mmss}` : <IconMic />}
     </button>
   );
 }
