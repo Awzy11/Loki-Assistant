@@ -9,6 +9,8 @@ cd "$(dirname "$0")/.."
 mkdir -p "$OUT"
 git ls-files -z | grep -zv -x -f <(sed -e 's/[][\.*^$]/\\&/g' -e 's/^/^/' -e 's/\/$/\//' ops/private-paths.txt | sed 's/$/.*/' | tr '\n' '\n') | xargs -0 -I{} cp --parents {} "$OUT"
 cp -r ops/public-overrides/. "$OUT"/   # public stand-ins for files that hold private hosts
+# Generic stand-ins for personal names in comments, fixtures and labels (ops/public-replace.sed)
+(cd "$OUT" && grep -rIl . --exclude-dir=node_modules | while IFS= read -r f; do sed -E -i -f "$OLDPWD/ops/public-replace.sed" "$f"; done)
 cd "$OUT"
 if grep -rIn -E -f "$OLDPWD/ops/leak-patterns.txt" . --exclude-dir=node_modules --exclude=package-lock.json --exclude=Cargo.lock; then
   echo "LEAK SCAN: the lines above must be removed or moved to the private layer." >&2
