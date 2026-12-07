@@ -975,6 +975,42 @@ fn avg(v: &[f64]) -> Option<f64> {
     (!v.is_empty()).then(|| v.iter().sum::<f64>() / v.len() as f64)
 }
 
+/// Training sessions from the training folder: this week's sessions, which have a filled-in assessment, and the last logged one.
+pub fn training_briefing(files: &[(String, String)], today: &str, monday: &str, folder: &str) -> Option<Briefing> {
+    // files: (file name, text), newest last.
+    let mut sessions: Vec<(String, String, bool, String)> = files
+        .iter()
+        .filter_map(|(name, text)| {
+            let stem = name.trim_end_matches(".md");
+            let (date, kind) = stem.split_once(" — ").or_else(|| stem.split_once(" - "))?;
+            if date.len() != 10 || !date.chars().next()?.is_ascii_digit() || date > today {
+                return None;
+            }
+            let after = text.split("**Completed:**").nth(1).unwrap_or("");
+            let completed = after.lines().take(3).map(str::trim).find(|l| !l.is_empty() && !l.starts_with("**")).unwrap_or("").to_string();
+            let flags = text.split("**Flags:**").nth(1).unwrap_or("").lines().take(3).map(str::trim).find(|l| !l.is_empty() && !l.starts_with("**")).unwrap_or("").to_string();
+            Some((date.to_string(), kind.trim_end_matches(" Day").to_string(), !completed.is_empty(), if flags.is_empty() { completed } else { flags }))
+        })
+        .collect();
+    sessions.sort();
+    if sessions.is_empty() {
+        return None;
+    }
+    let week: Vec<_> = sessions.iter().filter(|s| s.0.as_str() >= monday).collect();
+    let logged = week.iter().filter(|s| s.2).count();
+    let mut rows = Vec::new();
+    for s in week.iter().rev().take(6) {
+        rows.push(row(&s.0[5..], &format!("{}{}", s.1, if s.2 { " · logged" } else { "" }), None));
+    }
+    if let Some(last) = sessions.iter().rev().find(|s| s.2) {
+        rows.push(row("Last logged", &format!("{} · {}{}", &last.0[5..], last.1, if last.3.is_empty() { String::new() } else { format!(" — {}", first_sentence(&last.3, 90)) }), None));
+    }
+    let pill = format!("{} this week", week.len());
+    let mut b = briefing("training", "Training", &format!("{} sessions this week, {logged} with a logged assessment", week.len()), &pill, None, folder, rows);
+    b.data = Some(json!({ "week": week.iter().map(|s| json!({"date": s.0, "type": s.1, "logged": s.2})).collect::<Vec<_>>(), "logged": logged, "last": sessions.last().map(|s| json!({"date": s.0, "type": s.1})) }));
+    Some(b)
+}
+
 /// The last two weeks of the tracked daily-note properties as sparklines and a few plain rows, built from the profile's property list.
 pub fn rhythm_briefing(days: &[DayProps]) -> Option<Briefing> {
     let props = &crate::profile::get().daily.properties;
@@ -1762,6 +1798,17 @@ pub async fn build_briefings(obs: &ObsidianClient, now: &Clock, day: &str, week:
         card
     };
     let rhythm = async { rhythm_briefing(&recent_days(obs, &now.date, 14).await) };
+    let training = async {
+        let folder = crate::profile::get().vault.training.clone()?;
+        let mut names: Vec<String> = obs.list_files(Some(&folder)).await.ok()?.into_iter().filter(|f| f.ends_with(".md") && f.chars().next().is_some_and(|c| c.is_ascii_digit())).collect();
+        names.sort();
+        let recent: Vec<String> = names.into_iter().rev().take(10).collect();
+        let paths: Vec<String> = recent.iter().map(|n| format!("{folder}/{n}")).collect();
+        let texts = futures_util::future::join_all(paths.iter().map(|p| obs.read_file(p))).await;
+        let files: Vec<(String, String)> = recent.into_iter().zip(texts).map(|(n, t)| (n, t.unwrap_or_default())).collect();
+        let dow = crate::conversation_log::date_format_for(&now.date, "%u").and_then(|d| d.parse::<i64>().ok()).unwrap_or(1);
+        training_briefing(&files, &now.date, &add_days(&now.date, -(dow - 1)), &folder)
+    };
     let news = async {
         let path = latest_dated(obs, &crate::profile::get().news_dir(), "").await?;
         let text = obs.read_file(&path).await.ok()?;
@@ -1773,9 +1820,10 @@ pub async fn build_briefings(obs: &ObsidianClient, now: &Clock, day: &str, week:
         let text = obs.read_file(&path).await.ok()?;
         leads_briefing(&text, &path, leads_stats().await.as_ref())
     };
-    let (shape, sprint, countdowns, backlog, rhythm, news, leads, home) = tokio::join!(shape, sprint, countdowns, backlog, rhythm, news, leads, crate::homelab::briefings());
+    let (shape, sprint, countdowns, backlog, rhythm, news, leads, home, training) = tokio::join!(shape, sprint, countdowns, backlog, rhythm, news, leads, crate::homelab::briefings(), training);
     let mut out: Vec<Briefing> = [shape, sprint, countdowns, backlog].into_iter().flatten().collect();
     out.extend(rhythm);
+    out.extend(training);
     if let Some((digest, signals)) = news {
         out.extend(digest);
         out.extend(signals);
@@ -2442,5 +2490,26 @@ mod tests {
         assert!(hidden_by(&[d("defer", Some("2026-10-30"), "2026-10-27")], "x", "2026-10-29"));
         assert!(!hidden_by(&[d("defer", Some("2026-10-30"), "2026-10-27")], "x", "2026-10-30"));
         assert!(!hidden_by(&[d("done", None, "2026-10-27")], "y", "2026-10-27"));
+    }
+}
+
+#[cfg(test)]
+mod training_tests {
+    use super::training_briefing;
+
+    #[test]
+    fn counts_week_and_finds_last_logged() {
+        let f = |n: &str, t: &str| (n.to_string(), t.to_string());
+        let files = vec![
+            f("2026-11-28 — Pull Day.md", "## Session Assessment\n**Completed:**\nAll sets, felt strong\n**Flags:**\nnone\n"),
+            f("2026-11-30 — Mile Time Trial Day.md", "## Session Assessment\n**Completed:**\n6:58 mile\n"),
+            f("2026-12-02 — Easy Aerobic Day.md", "## Session Assessment\n**Completed:**\n\n**Loads summary:**\n"),
+            f("2026-12-09 — Future Day.md", "**Completed:**\nnot yet\n"),
+        ];
+        let b = training_briefing(&files, "2026-12-06", "2026-11-30", "Training").unwrap();
+        assert_eq!(b.pill, "2 this week");
+        let last = b.rows.iter().find(|r| r.head == "Last logged").unwrap();
+        assert!(last.text.contains("Mile Time Trial") && last.text.contains("6:58"), "{}", last.text);
+        assert!(!b.rows.iter().any(|r| r.text.contains("Future")));
     }
 }

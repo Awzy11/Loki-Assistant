@@ -48,7 +48,7 @@ import BriefingPage from "./BriefingPage";
 import MailReviewPage from "./MailReviewPage";
 import MailDashboard from "./MailDashboard";
 import CaptureDock from "./CaptureDock";
-import { IconCamera, IconQueue, IconSend, IconStop, IconVoice } from "./ComposerIcons";
+import { IconAuto, IconCamera, IconCloud, IconLock, IconQueue, IconSend, IconStop, IconVoice } from "./ComposerIcons";
 import NewsDashboard from "./NewsDashboard";
 import LeadsDashboard from "./LeadsDashboard";
 import { RunContext, RoutinesPage } from "./routines";
@@ -916,8 +916,12 @@ function App() {
 
       {engineList && (
         <div className="loki-engine-row">
-          <label>
-            Model{" "}
+          <label className="loki-engine-chip" title="Model for this conversation">
+            <span className="loki-sr">Model</span>
+            {(() => {
+              const cur = engineList.engines.find((en) => en.id === (engineList.session ?? engineList.default));
+              return cur?.id === "auto" ? <IconAuto /> : cur?.cloud ? <IconCloud /> : <IconLock />;
+            })()}
             <select
               value={engineList.session ?? engineList.default}
               onChange={(e) => chooseEngine(e.currentTarget.value, "session")}
@@ -926,8 +930,7 @@ function App() {
             >
               {engineList.engines.map((en) => (
                 <option key={en.id} value={en.id}>
-                  {en.cloud ? "☁ " : engineList.warning ? "⚠ 🔒 " : "🔒 "}
-                  {en.label}
+                  {en.label}{en.id === "auto" ? "" : en.cloud ? " · cloud" : " · local"}{!en.cloud && engineList.warning ? " (busy)" : ""}
                 </option>
               ))}
             </select>

@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { plain } from "./plainTitle";
 import type { PreviewLine } from "./Carousel";
 import { Icon } from "./Icons";
+import HomeDashboard from "./HomeDashboard";
 import MainNav from "./MainNav";
 import { BRIEF_NAMES } from "./NavStrip";
 import { briefingPrompt } from "./askPrompts";
@@ -80,7 +81,9 @@ export default function HomePage({ data, error, onAsk, refresh }: { data: NeedsY
       {data?.state.note && <p className="loki-home-note">{data.state.note}</p>}
       {error && <p className="loki-home-err">{error}</p>}
 
-      <section className="loki-dash" aria-label="Today">
+      <HomeDashboard data={data} now={now} onAsk={onAsk} refresh={refreshNow} />
+
+      {showAll && <section className="loki-dash" aria-label="All briefings">
         {(data?.focus.current || data?.focus.next) && (
           <div className="loki-dash-now">
             {data?.focus.current && <span><b>Now</b> {data.focus.current.start}–{data.focus.current.end} · {data.focus.current.what}</span>}
@@ -130,11 +133,11 @@ export default function HomePage({ data, error, onAsk, refresh }: { data: NeedsY
         })}
         {!data && <p className="loki-home-foot">Loading…</p>}
         {data && briefs.length === 0 && <p className="loki-home-foot">No briefings today</p>}
-      </section>
+      </section>}
 
-      {all.length > everyday.length && everyday.length > 0 && (
+      {all.length > 0 && (
         <p className="loki-home-foot">
-          <button type="button" className="loki-home-all" onClick={toggleAll}>{showAll ? "Show everyday cards" : `Show all cards (${all.length})`}</button>
+          <button type="button" className="loki-home-all" onClick={toggleAll}>{showAll ? "Hide all briefings" : `All briefings (${all.length})`}</button>
         </p>
       )}
 

@@ -37,6 +37,8 @@ pub struct Vault {
     pub news: Option<String>,
     /// Where the lead scans are written. Default: `<backlog>/Leads`.
     pub leads: Option<String>,
+    /// Where training session notes live (`YYYY-MM-DD — <Type>.md`). Unset: no training card.
+    pub training: Option<String>,
     /// Your note of current priorities by life area. Default: `<mocs>/Current Priorities.md`.
     pub priorities: Option<String>,
     /// The log of estimates against actuals. Default: `<reference>/Estimation Log.md`.
@@ -74,6 +76,7 @@ impl Default for Vault {
             events: None,
             news: None,
             leads: None,
+            training: None,
             priorities: None,
             estimation_log: None,
             daily_template: None,
