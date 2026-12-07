@@ -1975,3 +1975,7 @@ button.hd-box:hover { border-color: var(--accent); }
 button.hd-box.on::after { content: "✓"; position: absolute; inset: 0; display: grid; place-items: center; font-size: 0.8rem; color: var(--bg, #0b1418); font-weight: 700; }
 /* Home scrolls on its own (the app shell clips overflow) */
 .loki-home { height: 100vh; height: 100dvh; min-height: 0; overflow-x: hidden; overflow-y: auto; -webkit-overflow-scrolling: touch; overscroll-behavior: contain; }
+.loki-ui-writein { display: inline-flex; align-items: center; gap: 0.3rem; flex: 1 1 14rem; min-width: 12rem; }
+.loki-ui-writein input { flex: 1; min-width: 0; background: var(--field, rgba(255,255,255,0.05)); border: 1px dashed var(--line-2); border-radius: 99px; padding: 0.35rem 0.75rem; color: var(--text); font: inherit; font-size: 0.85rem; }
+.loki-ui-writein input:focus { outline: none; border-style: solid; border-color: var(--accent); }
+.loki-ui-wi { color: var(--accent); }

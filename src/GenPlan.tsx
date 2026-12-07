@@ -195,6 +195,7 @@ const kindColor = (k?: string) => KIND_COLORS[(k ?? "").toLowerCase()] ?? "var(-
 
 /** Placed block in the grid (start/end in minutes). */
 interface Placed {
+  writeIn?: boolean;
   id: number;
   title: string;
   start: number;
@@ -373,7 +374,20 @@ export function UiTimeline({ spec }: { spec: TimelineSpec }) {
 
 /* ── schedule: place items on the grid, Apply sends the plan ─────────────── */
 
-interface TrayItem { id: number; title: string; minutes: number; detail?: string }
+interface TrayItem { id: number; title: string; minutes: number; detail?: string; writeIn?: boolean }
+
+/** "Call the plumber 20m", "Grocery run 1h", "Gym 1.5h", "Read 45" → title + minutes (default 60). */
+export function parseWriteIn(raw: string): { title: string; minutes: number } | null {
+  const t = raw.trim();
+  if (!t) return null;
+  const m = t.match(/^(.*?)[\s,]+(\d+(?:\.\d+)?)\s*(h|hr|hrs|hours?|m|min|mins|minutes?)?$/i);
+  if (m && m[1].trim()) {
+    const n = parseFloat(m[2]);
+    const mins = m[3] && /^h/i.test(m[3]) ? n * 60 : n;
+    return { title: m[1].trim(), minutes: Math.min(Math.max(Math.round(mins / 5) * 5, 5), 12 * 60) };
+  }
+  return { title: t, minutes: 60 };
+}
 
 export function UiSchedule({ spec }: { spec: ScheduleSpec }) {
   const s = useSend();
@@ -384,6 +398,15 @@ export function UiSchedule({ spec }: { spec: ScheduleSpec }) {
   );
   // What's "picked up": a tray item or a movable block (tap it, then tap a slot).
   const [sel, setSel] = useState<{ from: "tray" | number; id: number } | null>(null);
+  const [writeIn, setWriteIn] = useState("");
+  const addWriteIn = () => {
+    const w = parseWriteIn(writeIn);
+    if (!w || locked) return;
+    const it = { id: nextId++, title: w.title, minutes: w.minutes, writeIn: true };
+    setTray((t) => [...t, it]);
+    setSel({ from: "tray", id: it.id });
+    setWriteIn("");
+  };
   const [from, to] = span(days, 7 * 60, 21 * 60);
   const locked = !!s.sent;
 
@@ -394,7 +417,7 @@ export function UiSchedule({ spec }: { spec: ScheduleSpec }) {
       if (!it) return;
       const end = Math.min(minute + it.minutes, 24 * 60);
       setTray((t) => t.filter((x) => x.id !== it.id));
-      setDays((ds) => ds.map((d, i) => (i === day ? { ...d, placed: [...d.placed, { id: it.id, title: it.title, detail: it.detail, start: minute, end, added: true, kind: "focus" }] } : d)));
+      setDays((ds) => ds.map((d, i) => (i === day ? { ...d, placed: [...d.placed, { id: it.id, title: it.title, detail: it.detail, start: minute, end, added: true, kind: "focus", writeIn: it.writeIn }] } : d)));
     } else {
       const p = days[src.from].placed.find((x) => x.id === src.id);
       if (!p || p.fixed) return;
@@ -416,7 +439,7 @@ export function UiSchedule({ spec }: { spec: ScheduleSpec }) {
     const p = days[day].placed.find((x) => x.id === id);
     if (!p || p.fixed || locked) return;
     setDays((ds) => ds.map((d, i) => (i === day ? { ...d, placed: d.placed.filter((x) => x.id !== id) } : d)));
-    setTray((t) => [...t, { id: p.id, title: p.title, minutes: p.end - p.start, detail: p.detail }]);
+    setTray((t) => [...t, { id: p.id, title: p.title, minutes: p.end - p.start, detail: p.detail, writeIn: p.writeIn }]);
     setSel(null);
   };
 
@@ -428,15 +451,15 @@ export function UiSchedule({ spec }: { spec: ScheduleSpec }) {
       for (const p of [...d.placed].sort((a, b) => a.start - b.start)) {
         if (p.fixed) continue;
         const when = `${d.label}${d.date ? ` (${d.date})` : ""} ${compact(p.start)}–${compact(p.end)}`;
-        const tag = p.added ? " [added]" : p.moved ? ` [moved from ${p.orig}]` : "";
+        const tag = p.writeIn ? " [write-in]" : p.added ? " [added]" : p.moved ? ` [moved from ${p.orig}]` : "";
         lines.push(`- ${when}: ${p.title}${tag}`);
       }
     });
-    const left = tray.map((t) => `- ${t.title}`);
+    const left = tray.map((t) => `- ${t.title}${t.writeIn ? " [write-in]" : ""}`);
     const text =
       `Apply schedule${spec.title ? ` — ${spec.title}` : ""}:\n${lines.join("\n") || "- (nothing placed)"}` +
       (left.length ? `\nNot scheduled:\n${left.join("\n")}` : "");
-    const n = lines.filter((l) => l.includes("[added]") || l.includes("[moved")).length;
+    const n = lines.filter((l) => l.includes("[added]") || l.includes("[write-in]") || l.includes("[moved")).length;
     s.send(text, `schedule (${n} change${n === 1 ? "" : "s"})`);
   };
 
@@ -461,9 +484,15 @@ export function UiSchedule({ spec }: { spec: ScheduleSpec }) {
             className={`loki-ui-trayitem${sel?.from === "tray" && sel.id === it.id ? " on" : ""}`}
             onClick={() => setSel((cur) => (cur?.from === "tray" && cur.id === it.id ? null : { from: "tray", id: it.id }))}
             title={it.detail}>
-            {it.title} <small>{it.minutes >= 60 ? `${+(it.minutes / 60).toFixed(1)}h` : `${it.minutes}m`}</small>
+            {it.writeIn && <span className="loki-ui-wi" aria-label="write-in">✎ </span>}{it.title} <small>{it.minutes >= 60 ? `${+(it.minutes / 60).toFixed(1)}h` : `${it.minutes}m`}</small>
           </button>
         ))}
+        {!locked && (
+          <form className="loki-ui-writein" onSubmit={(e) => { e.preventDefault(); addWriteIn(); }}>
+            <input type="text" value={writeIn} onChange={(e) => setWriteIn(e.target.value)} placeholder="Write in… e.g. Call the plumber 20m" aria-label="Write in an item" enterKeyHint="done" />
+            <button type="submit" className="loki-chipbtn" disabled={!writeIn.trim()} aria-label="Add write-in">+</button>
+          </form>
+        )}
       </div>
       <div className="loki-ui-note loki-ui-hint">
         {locked
