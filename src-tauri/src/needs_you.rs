@@ -1968,7 +1968,9 @@ pub async fn build(obs: &ObsidianClient) -> Value {
         items.push(it);
     }
     if mit_count == 0 {
-        for (i, t) in todays_three(&day).iter().enumerate() {
+        // Struck-through entries (`~~text~~`) are done.
+        let open: Vec<String> = todays_three_raw(&day).iter().filter(|r| !r.trim_start().starts_with("~~")).map(|r| clean_md(r)).filter(|t| !t.is_empty()).collect();
+        for (i, t) in open.iter().enumerate() {
             items.push(item("task", t, "From today's 3 (the note doesn't mark which are done)".into(), "Today's note", &day_path, 85 - i as i32));
         }
     }
