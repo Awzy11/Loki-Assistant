@@ -779,7 +779,7 @@ function App() {
       {showCtx && ctxReport && currentId && (
         <ContextPanel sessionId={currentId} report={ctxReport} onClose={() => setShowCtx(false)} onChanged={setCtxReport} onCompact={() => void send("/compact")} />
       )}
-      {route.name === "home" && <HomePage data={needs.data} error={needs.error} onAsk={askLoki} />}
+      {route.name === "home" && <HomePage data={needs.data} error={needs.error} onAsk={askLoki} refresh={needs.refresh} />}
       {route.name === "routine" && <Form key={route.kind} name={route.kind} />}
       {route.name === "routines" && <RoutinesPage />}
       {route.name === "day" && <DayPage date={route.date} today={needs.data?.date ?? ""} onAsk={askLoki} />}

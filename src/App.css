@@ -1802,3 +1802,31 @@ option { background-color: #0d1f2b; color: #f3e6d4; }
   .nd-tab { width: 2.6rem; height: 2.6rem; padding: 0; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; font-size: 1.05rem; opacity: 0.9; }
   .nd-tab-label { display: none; }
 }
+
+/* Dashboard grid (Home and Needs you, 2026-12-06): replaces the carousels. One column on a phone, more on a wider screen. */
+.loki-dash { display: grid; grid-template-columns: repeat(auto-fill, minmax(290px, 1fr)); gap: 0.8rem; width: 100%; max-width: 1200px; margin: 0.6rem auto 1.2rem; padding: 0 0.9rem; box-sizing: border-box; }
+.loki-dash-now { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 0.4rem 1.2rem; padding: 0.55rem 0.9rem; border: 1px solid var(--user-line); border-radius: 12px; background: var(--user); color: var(--text); font-size: 0.9rem; }
+.loki-dash-now b { color: var(--accent); font-weight: 600; margin-right: 0.25rem; }
+.loki-tile { display: flex; flex-direction: column; gap: 0.45rem; padding: 0.85rem 0.95rem; border: 1px solid var(--line); border-radius: 14px; background: var(--surface); min-width: 0; }
+.loki-tile header { display: flex; justify-content: space-between; align-items: center; gap: 0.5rem; }
+.loki-tile-pill { font-size: 0.72rem; letter-spacing: 0.04em; text-transform: uppercase; color: var(--text-faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.loki-tile h3 { margin: 0; font-size: 1.02rem; line-height: 1.3; }
+.loki-tile h3 button { all: unset; cursor: pointer; color: var(--text); }
+.loki-tile h3 button:hover { color: var(--accent-hi); }
+.loki-tile p { margin: 0; color: var(--text-dim); font-size: 0.88rem; line-height: 1.45; }
+.loki-tile-next { color: var(--text) !important; }
+.loki-tile ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 0.3rem; }
+.loki-tile li { display: flex; align-items: center; gap: 0.5rem; font-size: 0.87rem; color: var(--text-dim); border-top: 1px solid var(--line); padding-top: 0.3rem; }
+.loki-tile li:first-child { border-top: none; padding-top: 0; }
+.loki-tile-row-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.loki-tile-row-text b { color: var(--text); font-weight: 600; }
+.loki-tile-row-text small { color: var(--text-faint); }
+.loki-tile footer { display: flex; flex-wrap: wrap; gap: 0.4rem; margin-top: auto; padding-top: 0.2rem; }
+.loki-tile footer button, .loki-tile footer a, .loki-tile-more { padding: 0.28rem 0.7rem; border-radius: 999px; border: 1px solid var(--line-2); background: transparent; color: var(--text-dim); font: inherit; font-size: 0.8rem; cursor: pointer; text-decoration: none; }
+.loki-tile footer button:hover, .loki-tile footer a:hover, .loki-tile-more:hover { color: var(--text); border-color: var(--accent); }
+.loki-tile footer button.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
+.loki-tile-done { flex: none; width: 1.8rem; height: 1.8rem; border-radius: 50%; border: 1px solid var(--line-2); background: transparent; color: var(--good); cursor: pointer; }
+.loki-tile-done:hover { background: var(--surface-2); }
+.loki-tile-needs { border-color: var(--user-line); }
+@media (max-width: 700px) { .loki-dash { padding: 0 0.6rem; gap: 0.6rem; } .loki-tile { padding: 0.75rem 0.8rem; } }
+.loki-home .loki-dash { padding-bottom: 6rem; }

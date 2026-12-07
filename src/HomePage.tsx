@@ -1,11 +1,12 @@
 import { useEffect, useState } from "react";
-import Carousel, { type CardData, type PreviewLine } from "./Carousel";
+import { plain } from "./plainTitle";
+import type { PreviewLine } from "./Carousel";
 import { Icon } from "./Icons";
 import MainNav from "./MainNav";
 import { BRIEF_NAMES } from "./NavStrip";
 import { briefingPrompt } from "./askPrompts";
 import { navigate, parseRoute, slugOf } from "./router";
-import type { Briefing, NeedsYou } from "./transport";
+import { decideNeedsYou, type Briefing, type NeedsYou } from "./transport";
 
 function useClock() {
   const [now, setNow] = useState(() => new Date());
@@ -38,8 +39,9 @@ const previewOf = (b: Briefing): PreviewLine[] | undefined => {
 
 const pageOf = (b: Briefing, today: string) => (b.kind === "shape" ? `/day/${today}` : `/b/${slugOf(b.kind)}`);
 
-/** `/` — the landing page: a carousel of briefing cards (art, a one-line title, actions), with the week and every page along the top. */
-export default function HomePage({ data, error, onAsk }: { data: NeedsYou | null; error: string | null; onAsk: (prompt: string) => void }) {
+/** `/` — the landing page: a dashboard grid (focus now, top items that need you, briefing tiles) that reflows from one column on a phone to several on a computer. */
+export default function HomePage({ data, error, onAsk, refresh }: { data: NeedsYou | null; error: string | null; onAsk: (prompt: string) => void; refresh?: () => void }) {
+  const refreshNow = () => refresh?.();
   const now = useClock();
   const [showAll, setShowAll] = useState(() => readShowAll());
   const all = data?.briefings ?? [];
@@ -55,7 +57,6 @@ export default function HomePage({ data, error, onAsk }: { data: NeedsYou | null
     }
   };
   const today = data?.date ?? "";
-  const cards: CardData[] = briefs.map((b) => ({ id: b.id, kind: b.kind, title: b.title, blurb: b.blurb, pill: `${BRIEF_NAMES[b.kind] ?? "Briefing"} · ${b.pill}`, preview: previewOf(b) }));
   const time = now.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
   const dateLabel = now.toLocaleDateString([], { weekday: "long", month: "long", day: "numeric" });
 
@@ -79,29 +80,57 @@ export default function HomePage({ data, error, onAsk }: { data: NeedsYou | null
       {data?.state.note && <p className="loki-home-note">{data.state.note}</p>}
       {error && <p className="loki-home-err">{error}</p>}
 
-      <Carousel
-        cards={cards}
-        emptyText={data ? "No briefings today" : "Loading…"}
-        onOpen={(c) => {
-          const b = briefs.find((x) => x.id === c.id);
-          if (b) navigate(pageOf(b, today));
-        }}
-        actions={(c) => {
-          const b = briefs.find((x) => x.id === c.id);
-          if (!b) return null;
+      <section className="loki-dash" aria-label="Today">
+        {(data?.focus.current || data?.focus.next) && (
+          <div className="loki-dash-now">
+            {data?.focus.current && <span><b>Now</b> {data.focus.current.start}–{data.focus.current.end} · {data.focus.current.what}</span>}
+            {data?.focus.next && <span><b>Next</b> {data.focus.next.start} · {data.focus.next.what}</span>}
+          </div>
+        )}
+        {(data?.items.length ?? 0) > 0 && (
+          <article className="loki-tile loki-tile-needs">
+            <header>
+              <span className="loki-tile-pill">Needs you · {data!.items.length}</span>
+              <button type="button" className="loki-tile-more" onClick={() => navigate("/needs")}>All ›</button>
+            </header>
+            <ul>
+              {data!.items.slice(0, 3).map((it) => (
+                <li key={it.id}>
+                  <span className="loki-tile-row-text">{plain(it.title)}{it.when ? <small> · {it.when}</small> : null}</span>
+                  <button type="button" className="loki-tile-done" title="Done" aria-label={`Done: ${it.title}`} onClick={() => void decideNeedsYou(it, "done").then(refreshNow).catch(() => {})}>✓</button>
+                </li>
+              ))}
+            </ul>
+          </article>
+        )}
+        {briefs.map((b) => {
+          const lines = previewOf(b);
           return (
-            <>
-              <button type="button" className="primary" onClick={() => navigate(pageOf(b, today))}>Open</button>
-              {b.kind !== "finance" && b.kind !== "mail" && (
-                <button type="button" onClick={() => onAsk(briefingPrompt(b))}>Ask Loki</button>
+            <article className="loki-tile" key={b.id}>
+              <header>
+                <span className="loki-tile-pill">{BRIEF_NAMES[b.kind] ?? "Briefing"} · {b.pill}</span>
+              </header>
+              <h3><button type="button" onClick={() => navigate(pageOf(b, today))}>{b.title}</button></h3>
+              {lines ? (
+                <ul>
+                  {lines.map((l, i) => (
+                    <li key={i}><span className="loki-tile-row-text">{l.head ? <b>{l.head} </b> : null}{l.text}</span></li>
+                  ))}
+                </ul>
+              ) : (
+                b.blurb && <p>{b.blurb}</p>
               )}
-              {b.link && (
-                <a className="loki-card-link" href={b.link} target="_blank" rel="noreferrer">{b.link.replace(/^https?:\/\//, "").replace(/\/$/, "")} ↗</a>
-              )}
-            </>
+              <footer>
+                <button type="button" onClick={() => navigate(pageOf(b, today))}>Open</button>
+                {b.kind !== "finance" && b.kind !== "mail" && <button type="button" onClick={() => onAsk(briefingPrompt(b))}>Ask Loki</button>}
+                {b.link && <a href={b.link} target="_blank" rel="noreferrer">Source ↗</a>}
+              </footer>
+            </article>
           );
-        }}
-      />
+        })}
+        {!data && <p className="loki-home-foot">Loading…</p>}
+        {data && briefs.length === 0 && <p className="loki-home-foot">No briefings today</p>}
+      </section>
 
       {all.length > everyday.length && everyday.length > 0 && (
         <p className="loki-home-foot">
