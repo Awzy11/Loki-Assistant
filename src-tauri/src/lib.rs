@@ -60,6 +60,7 @@ pub mod secrets;
 pub mod server;
 pub mod skills;
 pub mod speech;
+pub mod recordings;
 pub mod tool_policy;
 pub mod session_store;
 

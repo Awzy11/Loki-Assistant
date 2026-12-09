@@ -370,6 +370,8 @@ pub fn router(core: Arc<Core>, static_dir: Option<PathBuf>) -> Router {
         .route("/api/v1/push/test", post(v1_push_test))
         .route("/api/v1/notify", post(v1_notify))
         .route("/api/v1/speech/status", get(v1_speech_status))
+        .route("/api/v1/recordings", get(v1_recordings_list).post(v1_recordings_add).layer(axum::extract::DefaultBodyLimit::max(600 * 1024 * 1024)))
+        .route("/api/v1/recordings/{id}", post(v1_recordings_act))
         .route("/api/v1/stt", post(v1_stt).layer(axum::extract::DefaultBodyLimit::max(25 * 1024 * 1024)))
         .route("/api/v1/tts", post(v1_tts))
         .route("/api/v1/voice/stt", post(v1_voice_stt))
@@ -1958,4 +1960,71 @@ mod workflow_done_tests {
         assert_eq!(p["title"], "X hit a problem");
         assert_eq!(p["body"], "n8n reported an error (500)");
     }
+}
+
+
+// ---------- recordings (Echo in Loki) ----------
+
+async fn v1_recordings_list() -> Json<serde_json::Value> {
+    Json(serde_json::json!({ "recordings": crate::recordings::list(), "worker": crate::speech::configured() }))
+}
+
+/// `POST /api/v1/recordings` — multipart: `file` (audio), optional `title`, `recorded_at`
+/// (`YYYY-MM-DD HH:MM`, local), `duration` (seconds), `source`, and `transcribe` ("1" starts now; otherwise held).
+async fn v1_recordings_add(State(core): State<Arc<Core>>, mut multipart: Multipart) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    let (mut bytes, mut ext, mut title, mut at, mut dur, mut source, mut now) = (None, String::from("bin"), None, None, None, String::from("upload"), false);
+    while let Some(field) = multipart.next_field().await.map_err(|e| (StatusCode::BAD_REQUEST, format!("malformed upload: {e}")))? {
+        let name = field.name().unwrap_or("").to_string();
+        if name == "file" {
+            if let Some(f) = field.file_name() {
+                ext = f.rsplit('.').next().unwrap_or("bin").to_lowercase();
+            }
+            bytes = Some(field.bytes().await.map_err(|e| (StatusCode::BAD_REQUEST, format!("couldn't read the audio: {e}")))?.to_vec());
+        } else {
+            let v = field.text().await.unwrap_or_default();
+            match name.as_str() {
+                "title" => title = Some(v),
+                "recorded_at" => at = Some(v),
+                "duration" => dur = v.trim().parse::<f64>().ok(),
+                "source" => source = v.chars().take(40).collect(),
+                "transcribe" => now = matches!(v.trim(), "1" | "true" | "yes"),
+                _ => {}
+            }
+        }
+    }
+    let bytes = bytes.filter(|b| !b.is_empty()).ok_or((StatusCode::BAD_REQUEST, "no audio in the upload".to_string()))?;
+    let rec = crate::recordings::add(core.clone(), bytes, &ext, title, at, dur, &source, now).await.map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
+    Ok(Json(serde_json::json!({ "recording": rec })))
+}
+
+#[derive(Deserialize)]
+struct RecordingAction {
+    /// transcribe | rename | accept_suggestion | reject_suggestion | dismiss
+    action: String,
+    #[serde(default)]
+    title: String,
+}
+
+async fn v1_recordings_act(State(core): State<Arc<Core>>, axum::extract::Path(id): axum::extract::Path<String>, Json(req): Json<RecordingAction>) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    let nf = || (StatusCode::NOT_FOUND, "no such recording".to_string());
+    match req.action.as_str() {
+        "transcribe" => crate::recordings::start(core, &id).map_err(|e| (StatusCode::BAD_REQUEST, e))?,
+        "rename" => {
+            crate::recordings::rename(&id, &req.title).ok_or_else(nf)?;
+        }
+        "accept_suggestion" => {
+            let s = crate::recordings::get(&id).and_then(|r| r.suggested_title).ok_or_else(nf)?;
+            crate::recordings::rename(&id, &s).ok_or_else(nf)?;
+        }
+        "reject_suggestion" => {
+            crate::recordings::reject_suggestion(&id).ok_or_else(nf)?;
+        }
+        "dismiss" => {
+            if !crate::recordings::remove(&id) {
+                return Err(nf());
+            }
+        }
+        _ => return Err((StatusCode::BAD_REQUEST, "unknown action".into())),
+    }
+    Ok(Json(serde_json::json!({ "recording": crate::recordings::get(&id) })))
 }

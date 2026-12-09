@@ -1139,3 +1139,28 @@ export const draftRoutineField = async (kind: RoutineKind, date: string, field: 
 export const getForm = async <T,>(name: string, query = ""): Promise<T> => (await authed(`/api/v1/forms/${name}${query ? `?${query}` : ""}`)).json();
 export const postForm = async <T,>(name: string, body: object): Promise<T> => (await sendForm(`/api/v1/forms/${name}`, body)).json();
 export const uploadSchedule = async (file: File): Promise<{ items: unknown[]; text?: string }> => (await authed("/api/v1/forms/csc/pdf", { method: "POST", headers: { "Content-Type": "application/pdf" }, body: file })).json();
+
+export interface Recording {
+  id: string;
+  title: string;
+  suggested_title?: string | null;
+  recorded_at: string;
+  duration_s?: number | null;
+  bytes: number;
+  status: "held" | "queued" | "transcribing" | "done" | "failed";
+  vault_path?: string | null;
+  error?: string | null;
+  source: string;
+  finished_at?: number | null;
+}
+
+/** Recordings waiting for (or going through) transcription. */
+export async function getRecordings(): Promise<{ recordings: Recording[]; worker: boolean }> {
+  return (await authed("/api/v1/recordings")).json();
+}
+
+/** transcribe | rename (with title) | accept_suggestion | reject_suggestion | dismiss */
+export async function recordingAction(id: string, action: string, title = ""): Promise<void> {
+  const r = await authed(`/api/v1/recordings/${encodeURIComponent(id)}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action, title }) });
+  if (!r.ok) throw new Error(await r.text());
+}

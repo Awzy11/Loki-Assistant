@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { artUrl } from "./art";
+import RecordingsCard from "./RecordingsCard";
 import { plain } from "./plainTitle";
 import { navigate, slugOf } from "./router";
 import { decideNeedsYou, markTask, type Briefing, type BriefingRow, type BriefingSeries, type NeedsYou } from "./transport";
@@ -140,6 +141,7 @@ export default function HomeDashboard({ data, now, onAsk, refresh }: { data: Nee
       </section>
 
       <div className="hd-grid">
+        <RecordingsCard onAsk={onAsk} />
         <Card title={`Today's tasks${taskTotal ? ` · ${taskDone}/${taskTotal}` : ""}`} more={data ? `/day/${data.date}` : undefined} className="hd-tasks">
           {sections.length ? (
             sections.map((sec) => (
