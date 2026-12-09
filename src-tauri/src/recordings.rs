@@ -131,7 +131,14 @@ async fn suggest(core: &crate::core::Core, recorded_at: &str) -> Option<String> 
     let (date, time) = recorded_at.split_once(' ')?;
     let (h, m) = time.split_once(':')?;
     let minute = h.parse::<u32>().ok()? * 60 + m.get(..2)?.parse::<u32>().ok()?;
-    let text = core.obsidian.read_file(&crate::profile::get().daily_path(date)).await.ok()?;
+    // Today's notes live in the daily folder; closed weeks move to the archive.
+    let text = match core.obsidian.read_file(&crate::profile::get().daily_path(date)).await {
+        Ok(t) => t,
+        Err(_) => {
+            let week = crate::conversation_log::date_format_for(date, "%G-W%V")?;
+            core.obsidian.read_file(&crate::profile::get().archived_daily_path(&week, date)).await.ok()?
+        }
+    };
     suggest_from_windows(&crate::needs_you::focus_windows(&text), minute)
 }
 
@@ -180,6 +187,13 @@ pub fn rename(id: &str, title: &str) -> Option<Recording> {
         }
         r.title = t;
     })
+}
+
+/// Looks the title up again from the schedule (for recordings added before a suggestion was possible).
+pub async fn resuggest(core: &crate::core::Core, id: &str) -> Option<Recording> {
+    let r = get(id)?;
+    let s = suggest(core, &r.recorded_at).await.filter(|s| *s != r.title);
+    update(id, |r| r.suggested_title = s)
 }
 
 pub fn reject_suggestion(id: &str) -> Option<Recording> {

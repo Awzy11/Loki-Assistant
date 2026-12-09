@@ -2016,6 +2016,9 @@ async fn v1_recordings_act(State(core): State<Arc<Core>>, axum::extract::Path(id
             let s = crate::recordings::get(&id).and_then(|r| r.suggested_title).ok_or_else(nf)?;
             crate::recordings::rename(&id, &s).ok_or_else(nf)?;
         }
+        "suggest" => {
+            crate::recordings::resuggest(&core, &id).await.ok_or_else(nf)?;
+        }
         "reject_suggestion" => {
             crate::recordings::reject_suggestion(&id).ok_or_else(nf)?;
         }
