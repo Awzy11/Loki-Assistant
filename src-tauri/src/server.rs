@@ -188,7 +188,19 @@ async fn webhook_voice_note(State(core): State<Arc<Core>>, mut multipart: Multip
     eprintln!("[loki-debug] voice-note webhook: client={client:?} recordedAt={recorded_at:?}");
 
     let session_id = core.new_session();
-    chat_turn(&core, session_id, message).await
+    let result = chat_turn(&core, session_id.clone(), message).await;
+    // The ring has no screen: the answer (or the error) goes to the phone, and tapping it opens the conversation.
+    if crate::push::configured() {
+        let payload = match &result {
+            Ok(Json(r)) => {
+                let body = if core.last_turn_private(&session_id) { "Done (kept local, so the text isn't shown here).".to_string() } else { crate::push::preview(&r.reply) };
+                serde_json::json!({ "title": "Loki · voice note", "body": body, "url": format!("/?session={session_id}"), "tag": session_id })
+            }
+            Err((_, e)) => serde_json::json!({ "title": "Loki · voice note failed", "body": e.chars().take(120).collect::<String>(), "url": format!("/?session={session_id}"), "tag": session_id }),
+        };
+        crate::push::send_in_background(payload);
+    }
+    result
 }
 
 #[derive(Deserialize)]

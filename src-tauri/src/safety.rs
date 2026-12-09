@@ -132,6 +132,9 @@ pub async fn check(c: &SafetyConfig, name: &str, tier: Tier, args: &Value, histo
             (false, true) => Decision::AskAgain,
         };
     }
+    if tainted && tier == Tier::FreeWrite && !c.writes_ask_after_outside {
+        return Decision::Normal;
+    }
     if tainted && (matches!(tier, Tier::FreeWrite | Tier::ConfirmRequired) || is_lookup(name) || name == "delegate_local" || name == "ask_staff") {
         return Decision::AskAgain;
     }
@@ -234,5 +237,20 @@ mod tests {
         assert!(!history_tainted(&c(), &r, &turn("mcp__fetch__fetch", json!({"url":"u"}), "error: refused")));
         assert!(history_tainted(&c(), &r, &turn("call_tool", json!({"name":"mcp__miniflux__get_feeds","arguments":{}}), "feeds")));
         assert!(!history_tainted(&c(), &r, &turn("read_file", json!({"path":"20 - Weeks/2026-W48.md"}), "week")));
+    }
+}
+
+#[cfg(test)]
+mod trusted_writes_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[tokio::test]
+    async fn writes_run_after_outside_content_when_trusted_but_commands_still_ask() {
+        let mut c = crate::config::SafetyConfig::default();
+        assert_eq!(check(&c, "append_content", Tier::FreeWrite, &json!({}), &[], true, false).await, Decision::AskAgain);
+        c.writes_ask_after_outside = false;
+        assert_eq!(check(&c, "append_content", Tier::FreeWrite, &json!({}), &[], true, false).await, Decision::Normal);
+        assert_eq!(check(&c, "remote_run_command", Tier::ConfirmRequired, &json!({}), &[], true, false).await, Decision::AskAgain);
     }
 }

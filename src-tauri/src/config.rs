@@ -200,6 +200,10 @@ pub struct SafetyConfig {
     /// While a cloud model is answering, every remote or desktop command asks, read-only ones included: their output goes to that model.
     #[serde(default = "default_true")]
     pub cloud_commands_ask: bool,
+    /// Vault writes (FreeWrite tools) ask again after outside content. Off: they run like any other
+    /// turn (commands, deletes and lookups still ask). Notes are versioned, so a bad write can be undone.
+    #[serde(default = "default_true")]
+    pub writes_ask_after_outside: bool,
     /// Hosts that may be fetched without asking, including ones on this network (exact host names).
     #[serde(default)]
     pub fetch_allow_hosts: Vec<String>,
@@ -221,7 +225,7 @@ fn default_outside_folders() -> Vec<String> {
 
 impl Default for SafetyConfig {
     fn default() -> Self {
-        Self { after_outside_content: true, cloud_commands_ask: true, fetch_allow_hosts: Vec::new(), trusted_servers: default_trusted_servers(), outside_folders: default_outside_folders() }
+        Self { after_outside_content: true, cloud_commands_ask: true, writes_ask_after_outside: true, fetch_allow_hosts: Vec::new(), trusted_servers: default_trusted_servers(), outside_folders: default_outside_folders() }
     }
 }
 
