@@ -368,6 +368,7 @@ pub fn router(core: Arc<Core>, static_dir: Option<PathBuf>) -> Router {
         .route("/api/v1/push/subscribe", post(v1_push_subscribe))
         .route("/api/v1/push/unsubscribe", post(v1_push_unsubscribe))
         .route("/api/v1/push/test", post(v1_push_test))
+        .route("/api/v1/notify", post(v1_notify))
         .route("/api/v1/speech/status", get(v1_speech_status))
         .route("/api/v1/stt", post(v1_stt).layer(axum::extract::DefaultBodyLimit::max(25 * 1024 * 1024)))
         .route("/api/v1/tts", post(v1_tts))
@@ -1631,6 +1632,34 @@ async fn v1_push_unsubscribe(Json(req): Json<PushUnsubscribeRequest>) -> StatusC
 async fn v1_push_test() -> StatusCode {
     crate::push::send_in_background(serde_json::json!({ "title": "Loki", "body": "Notifications are working on this device.", "url": "/", "tag": "loki-test" }));
     StatusCode::OK
+}
+
+#[derive(Deserialize)]
+struct NotifyRequest {
+    title: String,
+    #[serde(default)]
+    body: String,
+    #[serde(default)]
+    url: String,
+}
+
+/// `POST /api/v1/notify` — lets an n8n workflow send a notification with its own text, the same way the `[proactive]` nudges go
+/// out: kept for the desktop app (`proactive::remember`) and pushed to the phone. Plain text only: no model runs, nothing is written
+/// to the vault. Title up to 80 characters, body up to 240; the link must be http(s) or an in-app path, otherwise it opens Loki.
+async fn v1_notify(Json(req): Json<NotifyRequest>) -> Result<StatusCode, (StatusCode, String)> {
+    let clean = |s: &str, n: usize| -> String { s.chars().filter(|c| !c.is_control() || *c == '\n').take(n).collect::<String>().trim().to_string() };
+    let title = clean(&req.title, 80);
+    if title.is_empty() {
+        return Err((StatusCode::BAD_REQUEST, "a title is needed".to_string()));
+    }
+    let body = clean(&req.body, 240);
+    let url = clean(&req.url, 500);
+    let url = if url.starts_with("https://") || url.starts_with("http://") || (url.starts_with('/') && !url.starts_with("//")) { url } else { "/".to_string() };
+    let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0);
+    let message = serde_json::json!({ "title": title, "body": body, "url": url, "tag": format!("n8n-{stamp}") });
+    crate::proactive::remember(&message, &crate::needs_you::clock().date);
+    crate::push::send_in_background(message);
+    Ok(StatusCode::OK)
 }
 
 async fn v1_speech_status(State(core): State<Arc<Core>>) -> Json<serde_json::Value> {

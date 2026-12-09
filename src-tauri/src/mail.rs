@@ -76,8 +76,10 @@ fn token_cache() -> &'static Mutex<HashMap<String, (Instant, String)>> {
     C.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
+/// One client for every Gmail call, so connections (and their DNS lookups) are reused instead of opened per request.
 fn http() -> reqwest::Client {
-    reqwest::Client::builder().timeout(Duration::from_secs(15)).build().unwrap_or_default()
+    static C: OnceLock<reqwest::Client> = OnceLock::new();
+    C.get_or_init(|| reqwest::Client::builder().timeout(Duration::from_secs(15)).pool_idle_timeout(Duration::from_secs(300)).build().unwrap_or_default()).clone()
 }
 
 /// A short-lived access token for the account (refreshed from the stored refresh token, cached ~50 min).
@@ -611,23 +613,97 @@ fn data_cache() -> &'static Mutex<Option<(Instant, Vec<(String, Option<u64>, Vec
     C.get_or_init(|| Mutex::new(None))
 }
 
-/// Per account: unread count and the newest unread primary-inbox messages. Cached 3 minutes.
-pub async fn dashboard_data() -> Option<Vec<(String, Option<u64>, Vec<MsgMeta>)>> {
-    if let Some((at, d)) = data_cache().lock().unwrap().as_ref() {
-        if at.elapsed() < Duration::from_secs(180) {
-            return Some(d.clone());
+type AccountData = (String, Option<u64>, Vec<MsgMeta>);
+
+/// Per account, the mailbox's history id when its dashboard data was last built (Gmail bumps it on any change).
+fn history_ids() -> &'static Mutex<HashMap<String, String>> {
+    static C: OnceLock<Mutex<HashMap<String, String>>> = OnceLock::new();
+    C.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// Metadata of messages already fetched for the dashboard, by `account:id`, so a rebuild only downloads new mail.
+fn meta_cache() -> &'static Mutex<HashMap<String, MsgMeta>> {
+    static C: OnceLock<Mutex<HashMap<String, MsgMeta>>> = OnceLock::new();
+    C.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// A `history.list` reply that lists no changes: the mailbox is exactly as it was.
+fn no_changes(v: &Value) -> bool {
+    v["history"].as_array().is_none_or(|a| a.is_empty())
+}
+
+/// Per account: unread count and the newest unread primary-inbox messages. Cached 3 minutes; after that one small
+/// `history` call per account asks Gmail whether anything changed, and only a changed mailbox is read again.
+pub async fn dashboard_data() -> Option<Vec<AccountData>> {
+    let prev = {
+        let c = data_cache().lock().unwrap();
+        if let Some((at, d)) = c.as_ref() {
+            if at.elapsed() < Duration::from_secs(180) {
+                return Some(d.clone());
+            }
         }
-    }
+        c.as_ref().map(|(_, d)| d.clone())
+    };
     let cfg = load_config()?;
     let mut out = Vec::new();
     for acct in &cfg.accounts {
-        let count = unread_count(&cfg, acct).await;
-        let mut msgs = sample(&cfg, acct, "in:inbox is:unread", 40).await;
-        msgs.sort_by_key(|m| std::cmp::Reverse(m.at_ms));
-        out.push((acct.email.clone(), count, msgs));
+        let before = prev.as_ref().and_then(|p| p.iter().find(|x| x.0 == acct.email).cloned());
+        out.push(account_data(&cfg, acct, before).await);
     }
     *data_cache().lock().unwrap() = Some((Instant::now(), out.clone()));
     Some(out)
+}
+
+async fn account_data(cfg: &MailConfig, acct: &Account, before: Option<AccountData>) -> AccountData {
+    use futures_util::StreamExt;
+    let keep = |b: Option<AccountData>| b.unwrap_or_else(|| (acct.email.clone(), None, Vec::new()));
+    let Ok(token) = access_token(cfg, acct).await else { return keep(before) };
+    let known = history_ids().lock().unwrap().get(&acct.email).cloned();
+    if let (Some(h), Some(b)) = (&known, &before) {
+        let q = [("startHistoryId", h.clone()), ("maxResults", "1".to_string()), ("fields", "history/id,historyId".to_string())];
+        // An error (an expired id is a 404) falls through to a full read.
+        if api_get(&token, "history", &q).await.is_ok_and(|v| no_changes(&v)) {
+            return b.clone();
+        }
+    }
+    // Take the history id before reading, so a change that lands mid-read is seen next time.
+    let hid = api_get(&token, "profile", &[("fields", "historyId".to_string())]).await.ok().and_then(|v| v["historyId"].as_str().map(String::from));
+    let Ok(list) = api_get(&token, "messages", &[("q", "in:inbox is:unread".to_string()), ("maxResults", "40".to_string()), ("fields", "messages/id".to_string())]).await else { return keep(before) };
+    let count = unread_count(cfg, acct).await;
+    let ids: Vec<String> = list["messages"].as_array().into_iter().flatten().filter_map(|m| m["id"].as_str().map(String::from)).collect();
+    let key = |id: &str| format!("{}:{id}", acct.email);
+    let missing: Vec<String> = {
+        let c = meta_cache().lock().unwrap();
+        ids.iter().filter(|id| !c.contains_key(&key(id))).cloned().collect()
+    };
+    let hdrs = [("format", "metadata".to_string()), ("metadataHeaders", "From".to_string()), ("metadataHeaders", "Subject".to_string()), ("metadataHeaders", "List-Unsubscribe".to_string()), ("metadataHeaders", "List-Id".to_string()), ("metadataHeaders", "Precedence".to_string())];
+    let fetched: Vec<MsgMeta> = futures_util::stream::iter(missing)
+        .map(|id| {
+            let (token, hdrs, email) = (token.clone(), hdrs.clone(), acct.email.clone());
+            async move { api_get(&token, &format!("messages/{id}"), &hdrs).await.ok().and_then(|m| parse_meta(&email, &m)) }
+        })
+        .buffer_unordered(6)
+        .filter_map(|x| async move { x })
+        .collect()
+        .await;
+    let mut msgs: Vec<MsgMeta> = {
+        let mut c = meta_cache().lock().unwrap();
+        if c.len() > 2000 {
+            c.clear();
+        }
+        for m in fetched {
+            c.insert(key(&m.id), m);
+        }
+        ids.iter().filter_map(|id| c.get(&key(id)).cloned()).map(|mut m| {
+            m.unread = true; // it came from an is:unread search just now
+            m
+        }).collect()
+    };
+    msgs.sort_by_key(|m| std::cmp::Reverse(m.at_ms));
+    if let Some(h) = hid {
+        history_ids().lock().unwrap().insert(acct.email.clone(), h);
+    }
+    (acct.email.clone(), count, msgs)
 }
 
 #[cfg(test)]
@@ -648,6 +724,13 @@ mod tests {
         assert_eq!(t, "Hello there\n\nLine two\nLine three");
         assert!(!t.contains("@type") && !t.contains("color"));
         assert!(super::looks_like_json("{\"a\":1}") && !super::looks_like_json("Hi {there}"));
+    }
+
+    #[test]
+    fn history_reply_with_no_entries_means_unchanged() {
+        assert!(super::no_changes(&serde_json::json!({ "historyId": "123" })));
+        assert!(super::no_changes(&serde_json::json!({ "history": [], "historyId": "123" })));
+        assert!(!super::no_changes(&serde_json::json!({ "history": [{ "id": "124" }], "historyId": "124" })));
     }
 
     #[test]
