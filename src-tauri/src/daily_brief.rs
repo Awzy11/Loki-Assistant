@@ -115,7 +115,7 @@ const PROMPT: &str = "You write the owner's daily brief: a rundown he reads on h
 Write it from the facts below only; never invent events, numbers or headlines. Plain, direct, warm but not chatty; no hype, no alarm. \
 Use these sections, each as a `## ` heading, skipping any with nothing in the facts: \
 Today (the schedule in time order, and where the open time is), Deadlines (what is due today and in the next few days), \
-Coming up (events in the next week), Mail (how many new and which need a reply; sender and subject only, never message text), \
+Coming up (events in the next week), Mail (one line with the unread count, then at most three messages that look like they need him, such as school, family or money; sender and subject only, never message text; skip receipts, newsletters and notifications), \
 Headlines (four to six, one line each), Trends (two or three patterns the headlines and signals point to, and why they matter to him: a student interested in strategy, technology and markets), \
 Systems (anything down, unhealthy, failed or noisy; one line if all is quiet), Weather, Health and fitness (sleep, weight trend, training this week). \
 Open with one or two sentences that say what kind of day it is. Keep it under 450 words. Write times as 0900-style military time. \
