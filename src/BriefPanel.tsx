@@ -14,18 +14,6 @@ const OPEN = ["Today", "Deadlines"];
 
 /** Home's daily brief: the morning rundown the local model writes at 0530, with its audio. */
 
-// The desktop app's WebKitGTK aborts its renderer when an <audio> element exists and GStreamer has no audio sink
-// (gst-plugins-good missing, 2026-12-10). So in the desktop app the brief plays in the system's player instead.
-const inDesktopApp = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
-async function playOutside(rel: string) {
-  const url = new URL(rel, window.location.href).toString();
-  try {
-    const { openUrl } = await import("@tauri-apps/plugin-opener");
-    await openUrl(url);
-  } catch {
-    window.open(url, "_blank");
-  }
-}
 
 export default function BriefPanel({ today }: { today: string }) {
   const [b, setB] = useState<DailyBrief | null | undefined>(undefined);
@@ -58,12 +46,7 @@ export default function BriefPanel({ today }: { today: string }) {
         {b === null && <p className="mx-meta">No brief yet. It's written each morning at 0530, or press ↻.</p>}
         {doc && (
           <>
-            {b?.audio_url &&
-              (inDesktopApp ? (
-                <button type="button" className="loki-chipbtn brief-play" onClick={() => playOutside(b.audio_url!)}>▶ Play audio brief</button>
-              ) : (
-                <audio className="brief-audio" controls preload="none" src={b.audio_url} />
-              ))}
+            {b?.audio_url && <audio className="brief-audio" controls preload="none" src={b.audio_url} />}
             {doc.lede && <p className="brief-lede">{doc.lede}</p>}
             <div className="brief-parts">
               {doc.parts.map((p) => (
