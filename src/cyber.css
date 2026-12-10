@@ -44,7 +44,7 @@ body {
 }
 .edge-art::before { left: var(--rail-w); }
 .edge-art::after { right: 0; transform: scaleX(-1); }
-.loki-app > *:not(.edge-art):not(.rail):not(.tabbar):not(.tab-sheet) { position: relative; z-index: 1; }
+.loki-app > *:not(.edge-art):not(.rail):not(.tabbar):not(.tab-sheet):not(.nd) { position: relative; z-index: 1; }
 
 /* ---------- icon rail (desktop) ---------- */
 .loki-app.has-rail { padding-left: var(--rail-w); }
