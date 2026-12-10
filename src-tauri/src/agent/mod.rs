@@ -544,6 +544,7 @@ pub async fn run_turn(
                     let approved = match other {
                         crate::safety::Decision::AskAgain => ctx.bridge.request_permission_fresh(ctx.session_id, &name, &shown_for_approval).await,
                         crate::safety::Decision::Ask => ctx.bridge.request_permission(ctx.session_id, &name, &effective_args).await,
+                        crate::safety::Decision::Allow => true,
                         _ if tier == Tier::ConfirmRequired => ctx.bridge.request_permission(ctx.session_id, &name, &effective_args).await,
                         _ => true,
                     };

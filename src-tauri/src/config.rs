@@ -204,6 +204,18 @@ pub struct SafetyConfig {
     /// turn (commands, deletes and lookups still ask). Notes are versioned, so a bad write can be undone.
     #[serde(default = "default_true")]
     pub writes_ask_after_outside: bool,
+    /// Trusted mode (like Claude Code's auto mode): commands, writes, fetches and other tools run without asking.
+    /// Only `sensitive` and `outward` tools ask, plus commands after outside content (planted-instruction guard).
+    #[serde(default)]
+    pub trusted: bool,
+    /// Tools that read private data (email, health, finance); in trusted mode they always ask. Trailing `*` and
+    /// leading `*` wildcards; empty means the built-in list.
+    #[serde(default)]
+    pub sensitive: Vec<String>,
+    /// Tools with outside or hard-to-undo effects (sending, calendar changes, deletes, pushes); in trusted mode
+    /// they ask. Empty means the built-in list.
+    #[serde(default)]
+    pub outward: Vec<String>,
     /// Hosts that may be fetched without asking, including ones on this network (exact host names).
     #[serde(default)]
     pub fetch_allow_hosts: Vec<String>,
@@ -225,7 +237,7 @@ fn default_outside_folders() -> Vec<String> {
 
 impl Default for SafetyConfig {
     fn default() -> Self {
-        Self { after_outside_content: true, cloud_commands_ask: true, writes_ask_after_outside: true, fetch_allow_hosts: Vec::new(), trusted_servers: default_trusted_servers(), outside_folders: default_outside_folders() }
+        Self { after_outside_content: true, cloud_commands_ask: true, writes_ask_after_outside: true, trusted: false, sensitive: Vec::new(), outward: Vec::new(), fetch_allow_hosts: Vec::new(), trusted_servers: default_trusted_servers(), outside_folders: default_outside_folders() }
     }
 }
 

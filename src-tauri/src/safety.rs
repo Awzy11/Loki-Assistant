@@ -39,6 +39,8 @@ pub enum Decision {
     Ask,
     /// Ask the user now, whatever was saved earlier.
     AskAgain,
+    /// Run without asking, whatever the tier says (trusted mode).
+    Allow,
     /// Never run; the reason goes back to the model.
     Refuse(String),
 }
@@ -107,12 +109,65 @@ fn host_allowed(c: &SafetyConfig, url: &reqwest::Url) -> bool {
     url.host_str().is_some_and(|h| c.fetch_allow_hosts.iter().any(|a| a.eq_ignore_ascii_case(h)))
 }
 
+const SENSITIVE: &[&str] = &["mail_*", "*gmail*", "*Gmail*", "*samsung*", "*health*", "*firefly*", "*finance*", "*bank*", "*transaction*"];
+const OUTWARD: &[&str] = &[
+    "*send_message*", "*send_to_channel*", "*send_email*", "*forward*", "*reply*", "*create_draft*",
+    "*create_event*", "*update_event*", "*delete_event*", "*respond_to_event*",
+    "delete_file", "*delete*", "*trash*", "device_write_file",
+    "*create_pull_request*", "*merge_pull_request*", "*push_files*", "*create_or_update_file*", "*create_branch*", "*create_repository*",
+    "*create_workflow*", "*update_workflow*", "*delete_workflow*",
+    "*share_file*", "*create_checkout*",
+];
+
+fn matches_any(name: &str, pats: &[String], default: &[&str]) -> bool {
+    let check = |p: &str| match (p.strip_prefix('*'), p.strip_suffix('*')) {
+        (Some(_), Some(_)) if p.len() > 1 => name.contains(&p[1..p.len() - 1]),
+        (Some(rest), _) => name.ends_with(rest),
+        (_, Some(rest)) => name.starts_with(rest),
+        _ => name == p,
+    };
+    if pats.is_empty() { default.iter().any(|p| check(p)) } else { pats.iter().any(|p| check(p)) }
+}
+
+pub fn is_sensitive(c: &SafetyConfig, name: &str) -> bool { matches_any(name, &c.sensitive, SENSITIVE) }
+pub fn is_outward(c: &SafetyConfig, name: &str) -> bool { matches_any(name, &c.outward, OUTWARD) }
+
+fn is_command(name: &str) -> bool {
+    matches!(short(name), "remote_run_command" | "device_run_command")
+}
+
+/// Trusted mode: everything runs except private-data reads and outward or hard-to-undo actions, which ask
+/// (a saved "always allow" can answer); commands ask again once outside content is in the conversation.
+async fn check_trusted(c: &SafetyConfig, name: &str, args: &Value, tainted: bool) -> Decision {
+    if is_fetch(name) {
+        let Some(raw) = args["url"].as_str() else { return Decision::Refuse("the fetch call has no 'url'".into()) };
+        let ok = reqwest::Url::parse(raw.trim()).ok().filter(|u| matches!(u.scheme(), "http" | "https") && u.username().is_empty() && u.password().is_none());
+        let Some(url) = ok else { return Decision::Refuse("only plain http or https addresses can be fetched".into()) };
+        if !host_allowed(c, &url) {
+            if let Err(why) = check_public_url(url.as_str()).await {
+                return Decision::Refuse(why);
+            }
+        }
+        return Decision::Allow;
+    }
+    if is_sensitive(c, name) || is_outward(c, name) {
+        return if tainted { Decision::AskAgain } else { Decision::Ask };
+    }
+    if tainted && c.after_outside_content && is_command(name) {
+        return Decision::AskAgain;
+    }
+    Decision::Allow
+}
+
 /// The extra check for one call, made before the tier gate.
 pub async fn check(c: &SafetyConfig, name: &str, tier: Tier, args: &Value, history: &[Message], tainted: bool, cloud: bool) -> Decision {
     // A command's output goes to whichever model is answering. The permission model keeps private data off cloud models, and a command
     // can read anything, so saved rules, trusted hosts and the read-only allowance do not answer for a cloud model.
     if cloud && c.cloud_commands_ask && matches!(short(name), "remote_run_command" | "device_run_command") {
         return Decision::AskAgain;
+    }
+    if c.trusted {
+        return check_trusted(c, name, args, tainted).await;
     }
     let tainted = tainted && c.after_outside_content;
     if is_fetch(name) {
@@ -252,5 +307,22 @@ mod trusted_writes_tests {
         c.writes_ask_after_outside = false;
         assert_eq!(check(&c, "append_content", Tier::FreeWrite, &json!({}), &[], true, false).await, Decision::Normal);
         assert_eq!(check(&c, "remote_run_command", Tier::ConfirmRequired, &json!({}), &[], true, false).await, Decision::AskAgain);
+    }
+
+    #[tokio::test]
+    async fn trusted_mode_runs_most_things_but_asks_for_private_and_outward() {
+        let mut c = SafetyConfig::default();
+        c.trusted = true;
+        c.cloud_commands_ask = false;
+        let run = |n: &'static str| (n, Tier::ConfirmRequired);
+        for (n, t) in [run("remote_run_command"), run("mcp__n8n__activate_workflow"), ("append_content", Tier::FreeWrite)] {
+            assert_eq!(check(&c, n, t, &json!({"command":"uptime"}), &[], false, true).await, Decision::Allow, "{n}");
+        }
+        for n in ["mail_search", "mcp__claude_ai_Gmail__get_thread", "mcp__samsung-health__get_sleep", "delete_file", "mcp__claude_ai_Google_Calendar__create_event", "mcp__github__push_files", "mcp__n8n__update_workflow"] {
+            assert_eq!(check(&c, n, Tier::ConfirmRequired, &json!({}), &[], false, true).await, Decision::Ask, "{n}");
+        }
+        assert_eq!(check(&c, "remote_run_command", Tier::ConfirmRequired, &json!({}), &[], true, false).await, Decision::AskAgain);
+        assert_eq!(check(&c, "append_content", Tier::FreeWrite, &json!({}), &[], true, false).await, Decision::Allow);
+        assert!(matches!(check(&c, "mcp__fetch__fetch", Tier::Ambient, &json!({"url":"http://127.0.0.1/"}), &[], false, false).await, Decision::Refuse(_)));
     }
 }
