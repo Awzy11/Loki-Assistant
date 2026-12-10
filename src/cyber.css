@@ -32,15 +32,15 @@ body {
   background:
     radial-gradient(900px 420px at 75% -8%, rgba(53, 224, 161, 0.07), transparent 70%),
     radial-gradient(700px 380px at 10% 110%, rgba(43, 217, 232, 0.05), transparent 70%),
-    repeating-linear-gradient(0deg, rgba(255, 255, 255, 0.012) 0 1px, transparent 1px 3px),
-    var(--bg0) fixed;
+    var(--bg0);
 }
 
 /* ---------- edge art: circuits that grow into roots, both sides ---------- */
-.edge-art { position: fixed; inset: 0; pointer-events: none; z-index: 0; }
+/* A pre-rendered PNG on its own compositing layer: the SVG's live blur filter was redrawn on every scroll (2026-12-10). */
+.edge-art { position: fixed; inset: 0; pointer-events: none; z-index: 0; transform: translateZ(0); will-change: transform; }
 .edge-art::before, .edge-art::after {
   content: ""; position: absolute; top: 0; bottom: 0; width: 230px;
-  background: url("/art/edge.svg") left center / auto 100% no-repeat; opacity: 0.55;
+  background: url("/art/edge.png") left center / auto 100% no-repeat; opacity: 0.55;
 }
 .edge-art::before { left: var(--rail-w); }
 .edge-art::after { right: 0; transform: scaleX(-1); }
@@ -176,7 +176,7 @@ a { color: var(--accent-2); }
   .tabbar {
     display: flex; position: fixed; left: 0; right: 0; bottom: 0; z-index: 70; justify-content: space-around;
     padding: 6px 4px calc(8px + env(safe-area-inset-bottom)); background: rgba(10, 12, 14, 0.96);
-    border-top: 1px solid var(--line); backdrop-filter: blur(10px); box-shadow: 0 -1px 0 rgba(53, 224, 161, 0.08);
+    border-top: 1px solid var(--line); box-shadow: 0 -1px 0 rgba(53, 224, 161, 0.08);
   }
   .tabbar .rail-btn { width: 52px; height: 42px; }
   .tabbar .rail-btn.on { box-shadow: inset 0 -2px 0 var(--accent); }

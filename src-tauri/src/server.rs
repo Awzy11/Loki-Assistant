@@ -437,7 +437,9 @@ pub fn router(core: Arc<Core>, static_dir: Option<PathBuf>) -> Router {
         );
 
     // gzip for pages, app files and large replies. Its defaults leave event streams (chat) and images alone.
-    with_app_shell(combined, static_dir).layer(CompressionLayer::new())
+    // Audio is already compressed, and gzipping it breaks the byte ranges media players ask for.
+    use tower_http::compression::predicate::{DefaultPredicate, NotForContentType, Predicate};
+    with_app_shell(combined, static_dir).layer(CompressionLayer::new().compress_when(DefaultPredicate::new().and(NotForContentType::const_new("audio/"))))
 }
 
 /// Adds the built web app (and its caching rules) behind `routes`. Unknown `/api/` paths stay a real 404; every other path gets the app shell.
@@ -976,14 +978,52 @@ async fn v1_brief_generate(State(core): State<Arc<Core>>, body: Option<Json<serd
     Json(serde_json::json!({ "started": date }))
 }
 
-async fn v1_brief_audio(axum::extract::Path(date): axum::extract::Path<String>, Query(q): Query<HashMap<String, String>>) -> Result<axum::response::Response, StatusCode> {
+async fn v1_brief_audio(axum::extract::Path(date): axum::extract::Path<String>, Query(q): Query<HashMap<String, String>>, headers: axum::http::HeaderMap) -> Result<axum::response::Response, StatusCode> {
+    use axum::http::header;
     use axum::response::IntoResponse;
     let b = crate::daily_brief::load(&date).ok_or(StatusCode::NOT_FOUND)?;
     if b.key.is_empty() || q.get("k").map(String::as_str) != Some(b.key.as_str()) || !b.audio {
         return Err(StatusCode::NOT_FOUND);
     }
     let bytes = std::fs::read(crate::daily_brief::audio_path(&date).ok_or(StatusCode::NOT_FOUND)?).map_err(|_| StatusCode::NOT_FOUND)?;
-    Ok(([(axum::http::header::CONTENT_TYPE, "audio/mpeg".to_string()), (axum::http::header::CONTENT_DISPOSITION, format!("inline; filename=\"brief-{date}.mp3\""))], bytes).into_response())
+    let disp = format!("inline; filename=\"brief-{date}.mp3\"");
+    // Answer Range requests with 206: WebKit and phone browsers won't play media from a server that ignores
+    // ranges (the desktop app's "error" on play, 2026-12-10).
+    match headers.get(header::RANGE).and_then(|v| v.to_str().ok()).and_then(|r| byte_range(r, bytes.len())) {
+        Some((start, end)) => Ok((
+            StatusCode::PARTIAL_CONTENT,
+            [(header::CONTENT_TYPE, "audio/mpeg".to_string()), (header::CONTENT_DISPOSITION, disp), (header::ACCEPT_RANGES, "bytes".into()), (header::CONTENT_RANGE, format!("bytes {start}-{end}/{}", bytes.len()))],
+            bytes[start..=end].to_vec(),
+        ).into_response()),
+        None => Ok(([(header::CONTENT_TYPE, "audio/mpeg".to_string()), (header::CONTENT_DISPOSITION, disp), (header::ACCEPT_RANGES, "bytes".into())], bytes).into_response()),
+    }
+}
+
+/// `bytes=a-b`, `bytes=a-` or `bytes=-n` against a body of `len` bytes, as inclusive offsets.
+fn byte_range(spec: &str, len: usize) -> Option<(usize, usize)> {
+    let (a, b) = spec.strip_prefix("bytes=")?.split(',').next()?.trim().split_once('-')?;
+    if len == 0 {
+        return None;
+    }
+    let (start, end) = match (a.parse::<usize>().ok(), b.parse::<usize>().ok()) {
+        (Some(s), Some(e)) => (s, e.min(len - 1)),
+        (Some(s), None) => (s, len - 1),
+        (None, Some(n)) => (len.saturating_sub(n), len - 1),
+        _ => return None,
+    };
+    (start <= end && start < len).then_some((start, end))
+}
+
+#[cfg(test)]
+mod range_tests {
+    #[test]
+    fn parses_ranges() {
+        assert_eq!(super::byte_range("bytes=0-99", 1000), Some((0, 99)));
+        assert_eq!(super::byte_range("bytes=900-", 1000), Some((900, 999)));
+        assert_eq!(super::byte_range("bytes=-100", 1000), Some((900, 999)));
+        assert_eq!(super::byte_range("bytes=0-5000", 1000), Some((0, 999)));
+        assert_eq!(super::byte_range("bytes=2000-", 1000), None);
+    }
 }
 
 #[derive(Deserialize)]
