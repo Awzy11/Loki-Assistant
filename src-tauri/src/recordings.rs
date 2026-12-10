@@ -312,6 +312,9 @@ async fn finish(core: &crate::core::Core, id: &str, job_id: &str) -> Result<Stri
                     return Err("the transcription ran longer than 3 hours".into());
                 }
             }
+            Some("queued") if running_since.is_none() => {
+                update(id, |r| if r.status != "queued" { r.status = "queued".into() });
+            }
             _ => {}
         }
     };
