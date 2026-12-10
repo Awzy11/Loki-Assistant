@@ -344,6 +344,7 @@ pub fn router(core: Arc<Core>, static_dir: Option<PathBuf>) -> Router {
         .route("/api/v1/backlog/item", get(v1_backlog_item).post(v1_backlog_edit))
         .route("/api/v1/captures", get(v1_captures).post(v1_add_capture))
         .route("/api/v1/notes/find", get(v1_notes_find))
+        .route("/api/v1/notes/pdf", get(v1_notes_pdf))
         .route("/api/v1/notes/plan", post(v1_notes_plan))
         .route("/api/v1/notes/apply", post(v1_notes_apply))
         .route("/api/v1/tasks/ensure-routines", post(v1_ensure_routines))
@@ -930,6 +931,26 @@ struct NotesFindQuery {
 /// `GET /api/v1/notes/find?q=` — vault notes matching a search, for choosing where a note is added.
 async fn v1_notes_find(State(core): State<Arc<Core>>, axum::extract::Query(q): axum::extract::Query<NotesFindQuery>) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
     core.notes_find(&q.q).await.map(|p| Json(serde_json::json!({ "paths": p }))).map_err(|e| (StatusCode::BAD_REQUEST, e))
+}
+
+#[derive(Deserialize)]
+struct NotePdfQuery {
+    path: String,
+}
+
+/// `GET /api/v1/notes/pdf?path=` — a vault note as a PDF handout (pandoc + WeasyPrint on this machine).
+async fn v1_notes_pdf(State(core): State<Arc<Core>>, axum::extract::Query(q): axum::extract::Query<NotePdfQuery>) -> Result<axum::response::Response, (StatusCode, String)> {
+    use axum::response::IntoResponse;
+    if !q.path.ends_with(".md") || q.path.contains("..") {
+        return Err((StatusCode::BAD_REQUEST, "not a note path".into()));
+    }
+    let text = core.obsidian.read_file(&q.path).await.map_err(|e| (StatusCode::NOT_FOUND, e.to_string()))?;
+    let pdf = crate::pdf_export::render(&text).await.map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
+    let name = q.path.rsplit('/').next().unwrap_or("note.md").trim_end_matches(".md").replace(['"', '\\'], "");
+    Ok(([
+        (axum::http::header::CONTENT_TYPE, "application/pdf".to_string()),
+        (axum::http::header::CONTENT_DISPOSITION, format!("attachment; filename=\"{name}.pdf\"")),
+    ], pdf).into_response())
 }
 
 #[derive(Deserialize)]

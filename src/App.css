@@ -1400,7 +1400,7 @@ option { background-color: #0d1f2b; color: #f3e6d4; }
 
 /* notes page */
 .nt { display: grid; gap: 12px; align-content: start; }
-.nt-title, .nt-text, .nt-targets input, .nt-prop input[type=text], .nt-prop-text { width: 100%; background: var(--field); border: 1px solid var(--line-2); border-radius: 8px; color: var(--text); padding: 8px 10px; font: inherit; }
+.nt-title, .nt-text, .nt-targets input, .nt-pdf input[type="search"], .nt-prop input[type=text], .nt-prop-text { width: 100%; background: var(--field); border: 1px solid var(--line-2); border-radius: 8px; color: var(--text); padding: 8px 10px; font: inherit; }
 .nt-text, .nt-prop-text { min-height: 42vh; font: 14px/1.55 ui-monospace, monospace; resize: vertical; }
 .nt-prop-text { min-height: 22vh; }
 .nt-tabs, .nt-picked, .nt-targets ul { display: flex; gap: 8px; flex-wrap: wrap; list-style: none; padding: 0; margin: 0; }
@@ -1997,3 +1997,9 @@ button.hd-box.on::after { content: "✓"; position: absolute; inset: 0; display:
 .hd-rec-busy { color: var(--accent); font-size: 0.85rem; }
 .hd-rec-done { color: var(--good); font-size: 0.85rem; }
 .hd-rec-fail { color: var(--warn); font-size: 0.85rem; }
+
+.nt-pdf input[type="search"] { margin: 0.4rem 0; }
+.nt-pdf ul { list-style: none; padding: 0; margin: 0; }
+.nt-pdf li { display: flex; align-items: center; justify-content: space-between; gap: 0.6rem; padding: 0.3rem 0; border-top: 1px solid var(--line-2); }
+.nt-pdf li span { overflow-wrap: anywhere; font-size: 0.85rem; }
+.nt-pdf li button { flex-shrink: 0; }

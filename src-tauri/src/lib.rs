@@ -61,6 +61,7 @@ pub mod server;
 pub mod skills;
 pub mod speech;
 pub mod recordings;
+pub mod pdf_export;
 pub mod tool_policy;
 pub mod session_store;
 

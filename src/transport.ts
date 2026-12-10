@@ -1081,6 +1081,15 @@ export async function ensureRoutines(path: string): Promise<boolean> {
 }
 
 export type NoteProposal = { op: "create" | "append"; path: string; content: string; heading: string; why: string };
+/** Downloads a vault note as a PDF handout. */
+export async function notePdf(path: string): Promise<void> {
+  const blob = await (await authed(`/api/v1/notes/pdf?path=${encodeURIComponent(path)}`)).blob();
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = (path.split("/").pop() ?? "note").replace(/\.md$/, "") + ".pdf";
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 60_000);
+}
 export const notesFind = async (q: string): Promise<string[]> => (await (await authed(`/api/v1/notes/find?q=${encodeURIComponent(q)}`)).json()).paths;
 export const notesPlan = async (req: { title: string; text: string; mode: "new" | "update" | "auto"; targets: string[] }): Promise<{ proposals: NoteProposal[]; looked_at: string[] }> =>
   (await authed("/api/v1/notes/plan", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(req) })).json();

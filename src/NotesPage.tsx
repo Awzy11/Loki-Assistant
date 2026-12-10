@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { Markdown } from "./Blocks";
+import PdfExport from "./PdfExport";
 import { notesApply, notesFind, notesPlan, type NoteProposal } from "./transport";
 
 const KEY = "loki-notes-draft";
@@ -140,6 +141,7 @@ export default function NotesPage({ onDraft }: { onDraft?: (has: boolean) => voi
           <ul>{results.map((r, i) => { const p = r.replace(/^(Created|Added to|Skipped, already exists:) /, ""); return <li key={i}>{r} {!r.startsWith("Skipped") && <a href={url(p)}>Open ↗</a>}</li>; })}</ul>
         </section>
       )}
+      <PdfExport />
     </div>
   );
 }
