@@ -7,6 +7,7 @@ pub mod agent_limits;
 pub mod auth;
 pub mod bridge;
 pub mod bus;
+pub mod breach;
 pub mod captures;
 pub mod claude;
 pub mod commands;

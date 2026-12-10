@@ -52,6 +52,7 @@ import MailDashboard from "./MailDashboard";
 import CaptureDock from "./CaptureDock";
 import { IconAuto, IconCamera, IconCloud, IconLock, IconQueue, IconSend, IconStop, IconVoice } from "./ComposerIcons";
 import NewsDashboard from "./NewsDashboard";
+import BreachWatch from "./BreachWatch";
 import LeadsDashboard from "./LeadsDashboard";
 import { RunContext, RoutinesPage } from "./routines";
 import Form from "./forms";
@@ -141,7 +142,7 @@ function App() {
   routeRef.current = route;
   const queueSid = getCurrentSessionId() ?? "";
   useEffect(() => {
-    const names: Record<string, string> = { home: "Home", needs: "Needs you", needslist: "Needs you", chat: "Chat", improve: "Improve", maildash: "Mail", newsdash: "News", leadsdash: "Leads", mailreview: "Inbox review", reports: "Reports", lessons: "Lessons", settings: "Settings", brief: "Briefing", day: "Day", routine: "Routine" };
+    const names: Record<string, string> = { home: "Home", needs: "Needs you", needslist: "Needs you", chat: "Chat", improve: "Improve", maildash: "Mail", newsdash: "News", leadsdash: "Leads", mailreview: "Inbox review", reports: "Reports", lessons: "Lessons", settings: "Settings", brief: "Briefing", day: "Day", routine: "Routine", breach: "Breach Watch" };
     document.title = route.name === "home" ? "Loki" : `Loki — ${names[route.name] ?? ""}`;
   }, [route.name]);
   const [showTroubleshoot, setShowTroubleshoot] = useState(false);
@@ -787,6 +788,7 @@ function App() {
       {route.name === "home" && <HomePage data={needs.data} error={needs.error} onAsk={askLoki} refresh={needs.refresh} />}
       {route.name === "routine" && <Form key={route.kind} name={route.kind} />}
       {route.name === "routines" && <RoutinesPage />}
+      {route.name === "breach" && <BreachWatch focus={route.id} onBrief={runLoki} />}
       {route.name === "day" && <DayPage date={route.date} today={needs.data?.date ?? ""} onAsk={askLoki} />}
       {route.name === "needs" && <NeedsPage data={needs.data} error={needs.error} refresh={needs.refresh} onAsk={askLoki} />}
       {route.name === "needslist" && <NeedsYouPage onAsk={askLoki} />}

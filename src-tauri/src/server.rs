@@ -377,6 +377,8 @@ pub fn router(core: Arc<Core>, static_dir: Option<PathBuf>) -> Router {
         .route("/api/v1/push/unsubscribe", post(v1_push_unsubscribe))
         .route("/api/v1/push/test", post(v1_push_test))
         .route("/api/v1/notify", post(v1_notify))
+        .route("/api/v1/breaches", get(v1_breaches).post(v1_add_breach))
+        .route("/api/v1/breaches/{id}/seen", post(v1_breach_seen))
         .route("/api/v1/speech/status", get(v1_speech_status))
         .route("/api/v1/recordings", get(v1_recordings_list).post(v1_recordings_add).layer(axum::extract::DefaultBodyLimit::max(600 * 1024 * 1024)))
         .route("/api/v1/recordings/{id}", post(v1_recordings_act))
@@ -1776,6 +1778,23 @@ async fn v1_notify(Json(req): Json<NotifyRequest>) -> Result<StatusCode, (Status
     crate::proactive::remember(&message, &crate::needs_you::clock().date);
     crate::push::send_in_background(message);
     Ok(StatusCode::OK)
+}
+
+/// `GET /api/v1/breaches` — Breach Watch incidents, newest first, with the unread count.
+async fn v1_breaches() -> Json<serde_json::Value> {
+    Json(crate::breach::list_json())
+}
+
+/// `POST /api/v1/breaches` — the n8n Breach Watch workflow reports one hit; Loki merges it into an incident, keeps the week's
+/// vault log, and notifies only for a new incident (the tap opens `/breach/<id>`).
+async fn v1_add_breach(State(core): State<Arc<Core>>, Json(r): Json<crate::breach::Report>) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    let o = crate::breach::record(&core.obsidian, r).await.map_err(|e| (StatusCode::BAD_REQUEST, e))?;
+    Ok(Json(serde_json::json!({ "id": o.incident.id, "new": o.is_new, "sources": o.incident.sources.len() })))
+}
+
+/// `POST /api/v1/breaches/{id}/seen` — marks one incident (or `all`) as seen.
+async fn v1_breach_seen(axum::extract::Path(id): axum::extract::Path<String>) -> Result<StatusCode, (StatusCode, String)> {
+    crate::breach::mark_seen(&id).await.map(|_| StatusCode::OK).map_err(|e| (StatusCode::NOT_FOUND, e))
 }
 
 async fn v1_speech_status(State(core): State<Arc<Core>>) -> Json<serde_json::Value> {

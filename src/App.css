@@ -2024,3 +2024,24 @@ button.hd-box.on::after { content: "✓"; position: absolute; inset: 0; display:
 .bz-cons li { display: grid; grid-template-columns: 1fr auto auto; gap: 8px; font-size: 11.5px; }
 .bz-cons li.off { opacity: .55; }
 .bz-cons li small { color: var(--muted, #8d93a0); white-space: nowrap; }
+
+/* ---------- Breach Watch ---------- */
+.loki-breach { width: 100%; max-width: 820px; margin: 0 auto; padding-left: 0.9rem; padding-right: 0.9rem; box-sizing: border-box; }
+.loki-breach h1 { margin: 0; font-size: 1.35rem; }
+.loki-breach-intro, .loki-breach-muted { margin: 0; color: var(--text-dim); font-size: 0.88rem; }
+.loki-breach-error { margin: 0; color: var(--bad); font-size: 0.88rem; }
+.loki-breach-empty { padding: 1rem; border: 1px dashed var(--line); border-radius: 12px; color: var(--text-dim); font-size: 0.9rem; }
+.loki-breach-day { display: grid; gap: 0.6rem; }
+.loki-breach-day h2 { margin: 0.4rem 0 0; font-size: 0.8rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--text-faint); }
+.loki-breach-card { display: grid; gap: 0.4rem; padding: 0.8rem 0.95rem; border: 1px solid var(--line); border-left: 3px solid var(--line); border-radius: 12px; background: var(--surface); scroll-margin: 5rem; transition: box-shadow 0.4s; }
+.loki-breach-card.is-new { border-left-color: var(--bad); }
+.loki-breach-card.is-focus { box-shadow: 0 0 0 2px var(--accent); }
+.loki-breach-meta { display: flex; flex-wrap: wrap; gap: 0.4rem; align-items: center; font-size: 0.78rem; color: var(--text-faint); }
+.loki-breach-badge { padding: 0.05rem 0.45rem; border-radius: 999px; background: rgba(255, 143, 136, 0.16); color: var(--bad); font-weight: 600; }
+.loki-breach-entity { font-size: 0.78rem; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; color: var(--accent); }
+.loki-breach-card h3 { margin: 0; font-size: 1rem; line-height: 1.35; color: var(--text); }
+.loki-breach-summary { margin: 0; color: var(--text-dim); font-size: 0.9rem; line-height: 1.45; }
+.loki-breach-sources { margin: 0; padding-left: 1.1rem; font-size: 0.85rem; color: var(--text-dim); display: grid; gap: 0.15rem; }
+.loki-breach-sources a { color: var(--accent-hi); }
+.loki-breach-srctitle { color: var(--text-faint); }
+.loki-breach-ask { border-color: var(--user-line); background: var(--user); }

@@ -1180,3 +1180,20 @@ export async function recordingAction(id: string, action: string, title = ""): P
   const r = await authed(`/api/v1/recordings/${encodeURIComponent(id)}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action, title }) });
   if (!r.ok) throw new Error(await r.text());
 }
+
+// ---------- Breach Watch ----------
+export type BreachSource = { outlet: string; title: string; link: string };
+export type Breach = { id: string; headline: string; entity: string; summary: string; sources: BreachSource[]; first_seen: number; last_seen: number; date: string; time: string; week: string; seen: boolean };
+export const BREACH_SEEN_EVENT = "loki:breach-seen";
+
+export async function getBreaches(): Promise<{ incidents: Breach[]; unread: number }> {
+  const res = await fetch("/api/v1/breaches", { headers: authHeaderIfPresent() });
+  if (!res.ok) throw new Error((await res.text()) || `HTTP ${res.status}`);
+  return res.json();
+}
+
+export async function markBreachSeen(id: string): Promise<void> {
+  const res = await fetch(`/api/v1/breaches/${encodeURIComponent(id)}/seen`, { method: "POST", headers: authHeaderIfPresent() });
+  if (!res.ok) throw new Error((await res.text()) || `HTTP ${res.status}`);
+  window.dispatchEvent(new Event(BREACH_SEEN_EVENT));
+}
