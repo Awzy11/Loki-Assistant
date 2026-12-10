@@ -2045,3 +2045,17 @@ button.hd-box.on::after { content: "✓"; position: absolute; inset: 0; display:
 .loki-breach-sources a { color: var(--accent-hi); }
 .loki-breach-srctitle { color: var(--text-faint); }
 .loki-breach-ask { border-color: var(--user-line); background: var(--user); }
+
+/* ---- phone fixes 2026-12-10: keep Send tappable, cut blur lag ---- */
+@media (max-width: 700px), (pointer: coarse) {
+  /* Toasts sat bottom-right on top of the Send button; show them at the top instead. */
+  .loki-toast { top: max(0.8rem, env(safe-area-inset-top)); bottom: auto; left: 0.8rem; right: 0.8rem; max-width: none; }
+}
+@media (max-width: 700px) {
+  /* cyber.css pins .nd to 70px with !important, which dropped the closed Capture button onto Send. Keep it above the chat bar. */
+  .nd:not(.open) { bottom: calc(9.5rem + env(safe-area-inset-bottom)) !important; }
+}
+@media (pointer: coarse) {
+  /* Live blur is very slow in mobile Chrome; use the solid backgrounds instead. */
+  * { backdrop-filter: none !important; -webkit-backdrop-filter: none !important; }
+}
