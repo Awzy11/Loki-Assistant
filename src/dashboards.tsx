@@ -490,7 +490,87 @@ function Workflows({ b, onAsk }: { b: Briefing; onAsk: (p: string) => void }) {
 }
 
 // ---------- Network & security ----------
-type NData = { issues: number; tiles: { label: string; value: string; sub: string; state: string }[]; devices: { name: string; online: boolean; state: string }[] };
+type BzCon = { name: string; status: string; health: number; cpu: number; mem: number; image: string };
+type BzSys = {
+  name: string; host: string; status: string;
+  info: { cpu?: number; mp?: number; dp?: number; u?: number; la?: number[]; t?: number; g?: number; v?: string; bb?: number };
+  details: { hostname?: string; os?: string; kernel?: string; cpu?: string; cores?: number; threads?: number; memory?: number; arch?: string };
+  mem_used_gb?: number; mem_total_gb?: number; swap_used_gb?: number; swap_total_gb?: number; disk_used_gb?: number; disk_total_gb?: number;
+  disk_read_mbs?: number; disk_write_mbs?: number; temps: Record<string, number>; fans: Record<string, number>; load: number[];
+  gpus: Record<string, { n?: string; u?: number; mu?: number; mt?: number; p?: number }>; series: [number, number, number][]; containers: BzCon[];
+};
+type NData = { issues: number; tiles: { label: string; value: string; sub: string; state: string }[]; devices: { name: string; online: boolean; state: string }[]; beszel?: BzSys[] };
+
+const gb = (n?: number) => (n === undefined || n === null ? "–" : n >= 1000 ? `${(n / 1000).toFixed(1)} TB` : `${n.toFixed(n < 10 ? 1 : 0)} GB`);
+const uptime = (s?: number) => { if (!s) return "–"; const d = Math.floor(s / 86400), h = Math.floor((s % 86400) / 3600); return d ? `${d}d ${h}h` : `${h}h ${Math.floor((s % 3600) / 60)}m`; };
+const tone = (pct: number, warn = 75, bad = 90) => (pct >= bad ? "var(--bad, #ff5a6a)" : pct >= warn ? "var(--warn, #e8b84d)" : "var(--good, #35e0a1)");
+
+function Meter({ label, pct, sub }: { label: string; pct?: number; sub?: string }) {
+  const v = Math.max(0, Math.min(100, pct ?? 0));
+  return (
+    <div className="bz-meter">
+      <div className="bz-meter-row"><span>{label}</span><b>{pct === undefined ? "–" : `${v.toFixed(0)}%`}</b></div>
+      <div className="bz-bar"><span style={{ width: `${v}%`, background: tone(v) }} /></div>
+      {sub && <small>{sub}</small>}
+    </div>
+  );
+}
+
+/** 24 h of CPU (solid) and memory (dashed) as one small chart, both 0–100 %. */
+function BzSpark({ series }: { series: [number, number, number][] }) {
+  if (series.length < 2) return <p className="mx-meta">No history yet.</p>;
+  const W = 260, H = 46;
+  const path = (k: 0 | 1) => series.map((p, i) => `${i ? "L" : "M"}${((i / (series.length - 1)) * W).toFixed(1)} ${(H - (Math.min(100, p[k]) / 100) * H).toFixed(1)}`).join(" ");
+  return (
+    <svg className="bz-spark" viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" role="img" aria-label="CPU and memory over 24 hours">
+      <path d={path(1)} stroke="var(--accent-2, #2bd9e8)" strokeDasharray="3 3" />
+      <path d={path(0)} stroke="var(--accent, #35e0a1)" />
+    </svg>
+  );
+}
+
+function BzDevice({ s }: { s: BzSys }) {
+  const up = s.status === "up";
+  const temps = Object.entries(s.temps ?? {}).sort((a, b) => b[1] - a[1]);
+  const hot = temps[0];
+  const cons = s.containers ?? [];
+  const running = cons.filter((c) => c.status?.toLowerCase().startsWith("up")).length;
+  const sick = cons.filter((c) => c.health === 3 || /unhealthy/i.test(c.status ?? ""));
+  const memPct = s.info.mp ?? (s.mem_total_gb ? ((s.mem_used_gb ?? 0) / s.mem_total_gb) * 100 : undefined);
+  return (
+    <article className={`bz-dev ${up ? "" : "down"}`}>
+      <header>
+        <span className={`loki-dot loki-dot-${up ? "ok" : "fail"}`} aria-hidden="true" />
+        <b>{s.name}</b>
+        <em>{up ? `up ${uptime(s.info.u)}` : s.status}</em>
+      </header>
+      <p className="mx-meta bz-hw">{[s.details.cpu && `${s.details.cpu}${s.details.cores ? ` · ${s.details.cores}c/${s.details.threads ?? s.details.cores}t` : ""}`, s.details.os, s.host].filter(Boolean).join(" · ")}</p>
+      <div className="bz-meters">
+        <Meter label="CPU" pct={s.info.cpu} sub={s.load?.length ? `load ${s.load.map((l) => l.toFixed(2)).join(" ")}` : undefined} />
+        <Meter label="Memory" pct={memPct} sub={`${gb(s.mem_used_gb)} of ${gb(s.mem_total_gb)}${s.swap_total_gb ? ` · swap ${gb(s.swap_used_gb)}` : ""}`} />
+        {(s.info.dp || s.disk_used_gb) ? <Meter label="Disk" pct={s.info.dp || undefined} sub={s.disk_total_gb ? `${gb(s.disk_used_gb)} of ${gb(s.disk_total_gb)} · r ${(s.disk_read_mbs ?? 0).toFixed(1)} / w ${(s.disk_write_mbs ?? 0).toFixed(1)} MB/s` : undefined} /> : null}
+        {Object.values(s.gpus ?? {}).map((g, i) => <Meter key={i} label={g.n ?? "GPU"} pct={g.u} sub={g.mt ? `${gb((g.mu ?? 0) / 1024)} of ${gb((g.mt ?? 0) / 1024)} VRAM${g.p ? ` · ${g.p.toFixed(0)} W` : ""}` : undefined} />)}
+      </div>
+      <BzSpark series={s.series ?? []} />
+      <div className="bz-facts">
+        {hot && <span title={temps.map(([k, v]) => `${k} ${v.toFixed(0)}°C`).join("\n")} style={{ color: tone(hot[1], 70, 80) }}>🌡 {hot[1].toFixed(0)}°C</span>}
+        {Object.entries(s.fans ?? {}).filter(([, v]) => v > 0).map(([k, v]) => <span key={k} title={k}>⟳ {v} rpm</span>)}
+        {s.info.bb ? <span title="Network traffic">⇅ {s.info.bb >= 1_000_000 ? `${(s.info.bb / 1_000_000).toFixed(1)} MB/s` : `${(s.info.bb / 1000).toFixed(0)} KB/s`}</span> : null}
+        {s.info.v && <span className="mx-meta">agent {s.info.v}</span>}
+      </div>
+      {cons.length > 0 && (
+        <details className="bz-cons">
+          <summary>{running}/{cons.length} containers{sick.length ? <b className="bz-sick"> · {sick.length} unhealthy</b> : null}</summary>
+          <ul>{[...cons].sort((a, b) => b.cpu - a.cpu).map((c) => (
+            <li key={c.name} className={/up/i.test(c.status ?? "") ? "" : "off"}>
+              <span>{c.name}</span><small>{c.status}</small><small>{c.cpu.toFixed(1)}% · {c.mem >= 1000 ? `${(c.mem / 1000).toFixed(1)} GB` : `${c.mem.toFixed(0)} MB`}</small>
+            </li>
+          ))}</ul>
+        </details>
+      )}
+    </article>
+  );
+}
 
 function Network({ b, onAsk }: { b: Briefing; onAsk: (p: string) => void }) {
   const d = b.data as NData;
@@ -501,6 +581,12 @@ function Network({ b, onAsk }: { b: Briefing; onAsk: (p: string) => void }) {
         { n: d.issues === 0 ? "All quiet" : d.issues, label: d.issues === 0 ? "Nothing to look at" : "Things to look at", tone: d.issues ? "bad" : "" },
         { n: `${online}/${d.devices.length}`, label: "Tailnet devices reachable", tone: online < d.devices.length ? "warn" : "" },
       ]} />
+      {d.beszel && d.beszel.length > 0 && (
+        <section className="mx-card" style={{ marginTop: 14 }}>
+          <h3>Servers (Beszel) <small className="mx-meta">· 24 h: <span style={{ color: "var(--accent, #35e0a1)" }}>CPU</span> / <span style={{ color: "var(--accent-2, #2bd9e8)" }}>memory</span></small></h3>
+          <div className="bz-grid">{d.beszel.map((s) => <BzDevice key={s.name} s={s} />)}</div>
+        </section>
+      )}
       <div className="db-cards" style={{ marginTop: 4 }}>
         {d.tiles.map((t) => (
           <article key={t.label} className="db-card" style={{ ["--c" as string]: t.state === "ok" ? "var(--good)" : t.state === "warn" ? "var(--warn)" : "#6f8fb0" }}>

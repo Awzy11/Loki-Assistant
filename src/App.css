@@ -2003,3 +2003,24 @@ button.hd-box.on::after { content: "✓"; position: absolute; inset: 0; display:
 .nt-pdf li { display: flex; align-items: center; justify-content: space-between; gap: 0.6rem; padding: 0.3rem 0; border-top: 1px solid var(--line-2); }
 .nt-pdf li span { overflow-wrap: anywhere; font-size: 0.85rem; }
 .nt-pdf li button { flex-shrink: 0; }
+
+/* Beszel server cards (Network page) */
+.bz-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(290px, 1fr)); gap: 12px; align-items: start; }
+.bz-dev { border: 1px solid var(--line-2); border-radius: 8px; padding: 10px 12px; display: grid; gap: 8px; background: rgba(255,255,255,.015); }
+.bz-dev.down { border-color: #ff5a6a; }
+.bz-dev header { display: flex; align-items: center; gap: 8px; }
+.bz-dev header em { margin-left: auto; font-style: normal; font-size: 12px; color: var(--muted, #8d93a0); }
+.bz-hw { margin: 0; font-size: 11.5px; }
+.bz-meters { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 14px; }
+.bz-meter-row { display: flex; justify-content: space-between; font-size: 12px; }
+.bz-bar { height: 5px; border-radius: 3px; background: rgba(255,255,255,.08); overflow: hidden; margin: 3px 0 2px; }
+.bz-bar span { display: block; height: 100%; }
+.bz-meter small { font-size: 10.5px; color: var(--muted, #8d93a0); }
+.bz-spark { width: 100%; height: 46px; fill: none; stroke-width: 1.5; }
+.bz-facts { display: flex; flex-wrap: wrap; gap: 10px; font-size: 12px; }
+.bz-cons summary { cursor: pointer; font-size: 12.5px; }
+.bz-sick { color: #ff5a6a; }
+.bz-cons ul { list-style: none; padding: 0; margin: 6px 0 0; display: grid; gap: 3px; max-height: 240px; overflow: auto; }
+.bz-cons li { display: grid; grid-template-columns: 1fr auto auto; gap: 8px; font-size: 11.5px; }
+.bz-cons li.off { opacity: .55; }
+.bz-cons li small { color: var(--muted, #8d93a0); white-space: nowrap; }
