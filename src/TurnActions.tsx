@@ -4,6 +4,27 @@ import ExtractPanel from "./ExtractPanel";
 import { auditTurn, rateTurn, synthesizeSpeech, type EngineList, type Turn } from "./transport";
 
 /** Copy / thumbs / redo / audit row under an assistant message, plus the audit result panel. */
+/** Line icons in the rail's style (emoji ignore the theme). */
+const ACT_ICONS: Record<string, string> = {
+  copy: "M9 9h10v10H9zM5 15V5h10",
+  check: "M5 12l5 5L19 7",
+  speaker: "M4 9h4l5-4v14l-5-4H4zM16.5 8.5a5 5 0 010 7M19 6a8.5 8.5 0 010 12",
+  stop: "M7 7h10v10H7z",
+  wait: "M6 12h.01M12 12h.01M18 12h.01",
+  extract: "M9 6h11M9 12h11M9 18h11M4 6l1 1 2-2M4 12l1 1 2-2M4 18l1 1 2-2",
+  up: "M7 11v9H4v-9zM7 11l4-8a2 2 0 012 2v4h6a2 2 0 012 2l-2 7a2 2 0 01-2 2H7",
+  down: "M7 13V4H4v9zM7 13l4 8a2 2 0 002-2v-4h6a2 2 0 002-2l-2-7a2 2 0 00-2-2H7",
+  redo: "M20 11a8 8 0 10-2.3 5.7M20 4v7h-7",
+  audit: "M11 4a7 7 0 100 14 7 7 0 000-14zM20 20l-4-4",
+};
+function ActIcon({ name }: { name: string }) {
+  return (
+    <svg className="act-ico" width={15} height={15} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d={ACT_ICONS[name]} />
+    </svg>
+  );
+}
+
 export default function TurnActions({
   turn,
   index,
@@ -101,24 +122,24 @@ export default function TurnActions({
     <>
       <div className="loki-actions">
         <button type="button" onClick={copy} title="Copy response" aria-label="Copy response">
-          {copied ? "✓" : "⧉"}
+          <ActIcon name={copied ? "check" : "copy"} />
         </button>
         <button type="button" className={speech !== "idle" ? "loki-act-on" : ""} onClick={toggleSpeech} title={speech === "idle" ? "Read this aloud" : "Stop reading"} aria-label="Read aloud">
-          {speech === "loading" ? "…" : speech === "playing" ? "■" : "🔊"}
+          <ActIcon name={speech === "loading" ? "wait" : speech === "playing" ? "stop" : "speaker"} />
         </button>
         <button type="button" className={extracting ? "loki-act-on" : ""} onClick={() => setExtracting((x) => !x)} title="Pull action items and events out of this reply" aria-label="Extract action items and events">
-          ⤓
+          <ActIcon name="extract" />
         </button>
         <button type="button" className={turn.feedback === "up" ? "loki-act-on" : ""} onClick={() => rate("up")} title="Good response" aria-label="Good response">
-          👍
+          <ActIcon name="up" />
         </button>
         <button type="button" className={turn.feedback === "down" ? "loki-act-on loki-act-down" : ""} onClick={() => rate("down")} title="Bad response" aria-label="Bad response">
-          👎
+          <ActIcon name="down" />
         </button>
         {isLast && (
           <>
             <button type="button" onClick={() => onRedo(null)} disabled={busy} title="Redo this response" aria-label="Redo response">
-              ↻
+              <ActIcon name="redo" />
             </button>
             {engineList && (
               <select
@@ -131,7 +152,7 @@ export default function TurnActions({
                 <option value="">Redo with…</option>
                 {engineList.engines.map((en) => (
                   <option key={en.id} value={en.id}>
-                    {en.cloud ? "☁ " : "🔒 "}
+                    {en.cloud ? "cloud · " : "local · "}
                     {en.label}
                   </option>
                 ))}
@@ -146,7 +167,7 @@ export default function TurnActions({
           disabled={auditing}
           title={a ? "Claude's audit of this response" : "Have Claude audit this response"}
         >
-          {auditing ? "Auditing…" : a ? (a.verdict === "good" ? "✅ Audited" : a.verdict === "minor" ? "⚠️ Audited" : "❌ Audited") : "🔎 Audit"}
+          <ActIcon name="audit" />{auditing ? "Auditing…" : a ? "Audited" : "Audit"}
         </button>
       </div>
       {auditError && <div className="loki-audit-error">{auditError}</div>}

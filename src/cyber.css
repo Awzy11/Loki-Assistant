@@ -218,3 +218,21 @@ a { color: var(--accent-2); }
 .bp-seek::-moz-range-progress { height: 3px; background: var(--accent); }
 .bp-seek::-webkit-slider-thumb { -webkit-appearance: none; width: 11px; height: 11px; margin-top: -4px; border-radius: 50%; background: var(--accent); box-shadow: var(--glow); }
 .bp-seek::-moz-range-thumb { width: 11px; height: 11px; border: 0; border-radius: 50%; background: var(--accent); }
+
+/* ---------- reply action bar (copy, read aloud, extract, rate, redo, audit) ---------- */
+.loki-actions { gap: 4px; margin-top: 8px; padding-top: 6px; border-top: 1px solid var(--line); }
+.loki-actions button, .loki-redo-with {
+  display: inline-flex; align-items: center; gap: 5px; height: 26px; min-width: 28px; padding: 0 7px; justify-content: center;
+  border: 1px solid transparent; border-radius: 4px; background: none; color: var(--text-faint);
+  font: 10.5px var(--mono); letter-spacing: 0.1em; text-transform: uppercase; cursor: pointer;
+}
+.loki-actions button:hover:not(:disabled), .loki-redo-with:hover:not(:disabled) { color: var(--accent); border-color: var(--line-2); background: rgba(53, 224, 161, 0.06); }
+.loki-act-on { color: var(--accent) !important; background: rgba(53, 224, 161, 0.12) !important; border-color: rgba(53, 224, 161, 0.45) !important; }
+.loki-act-on .act-ico { filter: drop-shadow(0 0 4px rgba(53, 224, 161, 0.6)); }
+.loki-act-down { color: var(--bad) !important; background: rgba(255, 90, 106, 0.1) !important; border-color: rgba(255, 90, 106, 0.45) !important; }
+.loki-act-down .act-ico { filter: drop-shadow(0 0 4px rgba(255, 90, 106, 0.55)); }
+.loki-redo-with { border-color: var(--line-2); max-width: 9rem; background: var(--field); text-transform: none; letter-spacing: 0.02em; }
+.loki-audit-btn, .loki-audit-chip { margin-left: auto; border-color: var(--line-2) !important; font-size: 10.5px !important; }
+.loki-audit-good { color: var(--good) !important; border-color: rgba(53, 224, 161, 0.45) !important; }
+.loki-audit-minor { color: var(--warn) !important; border-color: rgba(232, 184, 77, 0.45) !important; }
+.loki-audit-bad, .loki-audit-major { color: var(--bad) !important; border-color: rgba(255, 90, 106, 0.45) !important; }
