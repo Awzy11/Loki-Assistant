@@ -425,6 +425,7 @@ pub fn router(core: Arc<Core>, static_dir: Option<PathBuf>) -> Router {
         .merge(webhook)
         .merge(login_route)
         .layer(CorsLayer::new().allow_origin(Any).allow_methods(Any).allow_headers(Any))
+        .layer(middleware::from_fn(crate::request_watch::middleware))
         .layer(
             // Explicit INFO level on both ends — TraceLayer's own defaults are DEBUG, which
             // the default "info" log level (see bin/server.rs) silently drops. Found the hard

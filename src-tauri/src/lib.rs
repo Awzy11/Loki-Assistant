@@ -63,6 +63,7 @@ pub mod speech;
 pub mod recordings;
 pub mod pdf_export;
 pub mod daily_brief;
+pub mod request_watch;
 pub mod library;
 pub mod tool_policy;
 pub mod session_store;

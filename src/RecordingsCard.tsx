@@ -17,19 +17,20 @@ export default function RecordingsCard({ onAsk }: { onAsk: (prompt: string) => v
   const load = useCallback(() => {
     getRecordings().then((r) => setRecs(r.recordings)).catch(() => setRecs([]));
   }, []);
+  // Poll faster while something is transcribing. Depends on the busy flag, not the list: every fetch makes a new
+  // list, and depending on it refetched immediately in a loop (~23 requests/second, 2026-12-10).
+  const busy = !!recs?.some((r) => r.status === "queued" || r.status === "transcribing");
+  useEffect(() => { load(); }, [load]);
   useEffect(() => {
-    load();
-    const busy = recs?.some((r) => r.status === "queued" || r.status === "transcribing");
     const t = setInterval(load, busy ? 15000 : 60000);
     return () => clearInterval(t);
-  }, [load, recs]);
+  }, [load, busy]);
 
   const act = (id: string, action: string, title = "") => {
     setErr(null);
     recordingAction(id, action, title).then(load).catch((e) => setErr(String(e.message ?? e).slice(0, 160)));
   };
 
-  // Done ones stay for a day so the result can be opened, then drop off the card.
   // Finished recordings live in the Library; Home only shows what still needs a hand.
   const shown = (recs ?? []).filter((r) => r.status !== "done");
   if (recs !== null && shown.length === 0) return null;

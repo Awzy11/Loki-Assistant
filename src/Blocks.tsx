@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { memo, useState } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import type { Components } from "react-markdown";
@@ -148,13 +148,17 @@ const MD_COMPONENTS: Components = {
   },
 };
 
-export function Markdown({ text }: { text: string }) {
+function MarkdownView({ text }: { text: string }) {
   return (
     <div className="loki-turn-content">
       <ReactMarkdown remarkPlugins={[remarkGfm]} components={MD_COMPONENTS}>{text}</ReactMarkdown>
     </div>
   );
 }
+
+/** Memoized: the chat box's text lives at the top of the app, so without this every keystroke re-parsed the
+ *  markdown of every message on screen (the typing lag, 2026-12-10). */
+export const Markdown = memo(MarkdownView);
 
 export function BlockList({
   blocks,
