@@ -1,20 +1,24 @@
-import MainNav from "./MainNav";
-import { navigate, type Route } from "./router";
+import NavStrip from "./NavStrip";
+import { type Route } from "./router";
 import type { NeedsYou } from "./transport";
 
 export { BRIEF_NAMES } from "./NavStrip";
 
-/** Along the top of every page except Home: the logo (→ Home) and app pages, then the week + pages strip. */
-export default function TopNav({ route, data, onTroubleshoot }: { route: Route; data: NeedsYou | null; onTroubleshoot: () => void }) {
+const TITLES: Record<string, string> = {
+  chat: "Chat", day: "Today", routine: "Routine", routines: "Routines", needs: "Needs you", needslist: "Needs you", brief: "Briefing",
+  mailreview: "Mail review", maildash: "Mail", newsdash: "News", leadsdash: "Leads", improve: "Improve", reports: "Reports", lessons: "Lessons",
+  settings: "Settings", library: "Library",
+};
+
+/** Above every page except Home: a breadcrumb, and the week strip on the day and briefing pages. Navigation itself is the rail (`Rail`). */
+export default function TopNav({ route, data }: { route: Route; data: NeedsYou | null; onTroubleshoot?: () => void }) {
+  const week = route.name === "day" || route.name === "brief" || route.name === "routine";
   return (
     <header className="loki-topnav">
-      <div className="loki-topnav-row">
-        <button type="button" className="loki-topnav-brand" onClick={() => navigate("/")} title="Home" aria-label="Home">
-          <img src="/loki.svg?v=2" alt="" width={28} height={28} />
-          <span>Loki</span>
-        </button>
-        <MainNav route={route} data={data} onTroubleshoot={onTroubleshoot} />
+      <div className="loki-topnav-row crumb">
+        <span className="crumb-sys">LOKI</span><span className="crumb-sep">//</span><b>{TITLES[route.name] ?? ""}</b>
       </div>
+      {week && <NavStrip data={data} route={route} />}
     </header>
   );
 }

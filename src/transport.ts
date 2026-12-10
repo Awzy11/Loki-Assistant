@@ -1081,6 +1081,13 @@ export async function ensureRoutines(path: string): Promise<boolean> {
 }
 
 export type NoteProposal = { op: "create" | "append"; path: string; content: string; heading: string; why: string };
+export type LibNote = { path: string; title: string; date: string | null };
+export type LibGroup = { section: string; name: string; path: string; notes: LibNote[] };
+export const libraryList = async (fresh = false): Promise<LibGroup[]> => (await (await authed(`/api/v1/library${fresh ? "?fresh=1" : ""}`)).json()).groups;
+export const libraryNote = async (path: string): Promise<string> => (await (await authed(`/api/v1/library/note?path=${encodeURIComponent(path)}`)).json()).content;
+export type DailyBrief = { date: string; generated_at: number; status: string; markdown: string; audio: boolean; audio_url: string | null; error?: string | null };
+export const getBrief = async (date?: string): Promise<DailyBrief | null> => (await (await authed(`/api/v1/brief${date ? `?date=${date}` : ""}`)).json()).brief;
+export const makeBrief = async (): Promise<void> => void (await authed("/api/v1/brief/generate", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" }));
 /** Downloads a vault note as a PDF handout. */
 export async function notePdf(path: string): Promise<void> {
   const blob = await (await authed(`/api/v1/notes/pdf?path=${encodeURIComponent(path)}`)).blob();

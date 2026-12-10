@@ -1,3 +1,5 @@
+import Rail from "./Rail";
+import LibraryPage from "./LibraryPage";
 import { useEffect, useRef, useState } from "react";
 import { BlockList, Markdown } from "./Blocks";
 import { UiSendContext } from "./GenPlan";
@@ -66,6 +68,7 @@ import Troubleshoot from "./Troubleshoot";
 import TurnActions from "./TurnActions";
 import Login from "./Login";
 import "./App.css";
+import "./cyber.css";
 
 /** Per-provider badge shown on assistant turns that carry `via` (see `Turn`'s doc comment —
  * only turns added this page session have it). `cloud: true` picks the amber cloud styling,
@@ -733,7 +736,9 @@ function App() {
   }
 
   return (
-    <div className="loki-app">
+    <div className="loki-app has-rail">
+      <Rail route={route} data={needs.data} onTroubleshoot={() => setShowTroubleshoot(true)} />
+      <div className="edge-art" aria-hidden="true" />
       {route.name === "chat" && sidebarOpen && <div className="loki-sidebar-backdrop" onClick={closeDrawerIfNarrow} aria-hidden="true" />}
       {route.name === "chat" && sidebarOpen && (
         <aside className="loki-sidebar">
@@ -794,6 +799,7 @@ function App() {
       {route.name === "reports" && <Reports />}
       {route.name === "lessons" && <Lessons />}
       {route.name === "settings" && <Settings />}
+      {route.name === "library" && <LibraryPage path={route.path} onAsk={askLoki} />}
       {route.name === "chat" && (
         <>
       <div className="loki-chat-toolbar">

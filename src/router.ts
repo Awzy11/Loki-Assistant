@@ -43,7 +43,8 @@ export type Route =
   | { name: "improve" }
   | { name: "reports" }
   | { name: "lessons" }
-  | { name: "settings" };
+  | { name: "settings" }
+  | { name: "library"; path?: string };
 
 export function parseRoute(path: string): Route {
   const p = path.replace(/\/+$/, "") || "/";
@@ -64,6 +65,8 @@ export function parseRoute(path: string): Route {
   if (p === "/reports") return { name: "reports" };
   if (p === "/lessons") return { name: "lessons" };
   if (p === "/settings") return { name: "settings" };
+  if (p === "/library") return { name: "library" };
+  if (p.startsWith("/library/")) return { name: "library", path: decodeURIComponent(p.slice(9)) };
   return { name: "home" };
 }
 

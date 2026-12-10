@@ -3,11 +3,19 @@ import { plain } from "./plainTitle";
 import type { PreviewLine } from "./Carousel";
 import { Icon } from "./Icons";
 import HomeDashboard from "./HomeDashboard";
-import MainNav from "./MainNav";
+import BriefPanel from "./BriefPanel";
 import { BRIEF_NAMES } from "./NavStrip";
 import { briefingPrompt } from "./askPrompts";
-import { navigate, parseRoute, slugOf } from "./router";
+import { navigate, slugOf } from "./router";
 import { decideNeedsYou, type Briefing, type NeedsYou } from "./transport";
+
+function isoWeek(d: Date) {
+  const t = new Date(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()));
+  const day = t.getUTCDay() || 7;
+  t.setUTCDate(t.getUTCDate() + 4 - day);
+  const y = new Date(Date.UTC(t.getUTCFullYear(), 0, 1));
+  return `W${String(Math.ceil(((t.getTime() - y.getTime()) / 86400000 + 1) / 7)).padStart(2, "0")}`;
+}
 
 function useClock() {
   const [now, setNow] = useState(() => new Date());
@@ -58,25 +66,29 @@ export default function HomePage({ data, error, onAsk, refresh }: { data: NeedsY
     }
   };
   const today = data?.date ?? "";
-  const time = now.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
-  const dateLabel = now.toLocaleDateString([], { weekday: "long", month: "long", day: "numeric" });
+  const dateLabel = now.toLocaleDateString([], { day: "2-digit", month: "short", year: "numeric" }).toUpperCase();
+  const find = (k: string) => all.find((b) => b.kind === k);
+  const net = find("network");
+  const wx = find("weather")?.blurb.split("·")[0]?.trim();
+  const sleep = find("rhythm")?.blurb.match(/sleep ([\d.]+ h)/)?.[1];
 
   return (
     <div className="loki-home">
-      <header className="loki-home-top">
-        <div className="loki-home-brand">
-          <img src="/loki.svg?v=2" alt="" width={26} height={26} />
-          <span>Loki</span>
-          <span className="loki-home-sep">/</span>
-          <b>Home</b>
+      <header className="hud">
+        <div className="hud-clock">
+          <span className="hud-time">{now.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false })}</span>
+          <span className="hud-date">{dateLabel} · {data?.weekday ?? ""} · {isoWeek(now)}</span>
         </div>
-        <div className="loki-home-clock">
-          <span className="loki-home-time">{time}</span>
-          <span className="loki-home-date">{dateLabel}</span>
+        <div className="hud-chips">
+          {wx && <button type="button" className="hud-chip" onClick={() => navigate("/b/weather")}><b>{wx}</b></button>}
+          {sleep && <button type="button" className="hud-chip" onClick={() => navigate("/b/rhythm")}>sleep <b>{sleep}</b></button>}
+          <button type="button" className={`hud-chip ${(data?.items.length ?? 0) > 0 ? "warn" : "ok"}`} onClick={() => navigate("/needs")}><b>{data?.items.length ?? 0}</b> need you</button>
+          {net && <button type="button" className={`hud-chip ${/quiet/i.test(net.blurb) ? "ok" : "warn"}`} onClick={() => navigate("/b/network")}>systems <b>{/quiet/i.test(net.blurb) ? "nominal" : net.blurb}</b></button>}
         </div>
       </header>
 
-      <MainNav route={parseRoute("/")} data={data} />
+      <BriefPanel today={today} />
+
 
       {data?.state.note && <p className="loki-home-note">{data.state.note}</p>}
       {error && <p className="loki-home-err">{error}</p>}

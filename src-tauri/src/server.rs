@@ -348,6 +348,8 @@ pub fn router(core: Arc<Core>, static_dir: Option<PathBuf>) -> Router {
         .route("/api/v1/captures", get(v1_captures).post(v1_add_capture))
         .route("/api/v1/notes/find", get(v1_notes_find))
         .route("/api/v1/notes/pdf", get(v1_notes_pdf))
+        .route("/api/v1/library", get(v1_library))
+        .route("/api/v1/library/note", get(v1_library_note))
         .route("/api/v1/brief", get(v1_brief))
         .route("/api/v1/brief/generate", post(v1_brief_generate))
         .route("/api/v1/notes/plan", post(v1_notes_plan))
@@ -936,6 +938,21 @@ struct NotesFindQuery {
 /// `GET /api/v1/notes/find?q=` — vault notes matching a search, for choosing where a note is added.
 async fn v1_notes_find(State(core): State<Arc<Core>>, axum::extract::Query(q): axum::extract::Query<NotesFindQuery>) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
     core.notes_find(&q.q).await.map(|p| Json(serde_json::json!({ "paths": p }))).map_err(|e| (StatusCode::BAD_REQUEST, e))
+}
+
+/// `GET /api/v1/library?fresh=1` — transcripts and sources, grouped by folder.
+async fn v1_library(State(core): State<Arc<Core>>, Query(q): Query<HashMap<String, String>>) -> Json<serde_json::Value> {
+    Json(serde_json::json!({ "groups": crate::library::groups(&core.obsidian, q.contains_key("fresh")).await }))
+}
+
+/// `GET /api/v1/library/note?path=` — one Library note's text.
+async fn v1_library_note(State(core): State<Arc<Core>>, Query(q): Query<HashMap<String, String>>) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    let path = q.get("path").cloned().unwrap_or_default();
+    if !crate::library::readable(&path) {
+        return Err((StatusCode::BAD_REQUEST, "not a Library note".into()));
+    }
+    let content = core.obsidian.read_file(&path).await.map_err(|e| (StatusCode::NOT_FOUND, e.to_string()))?;
+    Ok(Json(serde_json::json!({ "path": path, "content": content })))
 }
 
 /// `GET /api/v1/brief?date=` — that day's brief, or the newest one. The audio link carries its key.
