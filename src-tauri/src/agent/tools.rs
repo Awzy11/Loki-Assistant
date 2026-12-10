@@ -263,6 +263,8 @@ impl ToolRegistry {
         r.register(Box::new(SetSection));
         r.register(Box::new(SetField));
         r.register(Box::new(WriteNote));
+        r.register(Box::new(CreateFile));
+        r.register(Box::new(ShareFile));
         r.register(Box::new(RunPattern));
         r.register(Box::new(SetTask));
         r.register(Box::new(CalendarEvents));
@@ -730,6 +732,70 @@ impl Tool for WriteNote {
         ctx.obsidian.put_content(path, get("content")).await?;
         spawn_reingest(ctx.knowledge.clone(), path.to_string(), get("content").to_string());
         Ok(format!("created {path}"))
+    }
+}
+
+/// Writes a new file (a table, page, chart or document the model produced) and returns markdown that shows it in
+/// the chat: images inline, everything else as a file card. Files live 30 days (`crate::files`).
+struct CreateFile;
+#[async_trait]
+impl Tool for CreateFile {
+    fn def(&self) -> ToolDef {
+        ToolDef::function(
+            "create_file",
+            "Make a file the user can open or download from the chat: a CSV table, a Markdown or text document, an SVG chart or diagram, an HTML page, JSON. Returns markdown; put that markdown in your reply exactly as given, and the chat shows the file (SVG inline, others as a download card). Files are kept 30 days. Use write_note instead for anything that belongs in the vault.",
+            json!({
+                "type": "object",
+                "properties": {
+                    "name": { "type": "string", "description": "File name with extension, e.g. \"breach-timeline.csv\" or \"org-chart.svg\"" },
+                    "content": { "type": "string", "description": "The whole file as text" }
+                },
+                "required": ["name", "content"]
+            }),
+        )
+    }
+    fn tier(&self) -> Tier {
+        Tier::FreeWrite
+    }
+    async fn execute(&self, args: &Value, _ctx: &ToolCtx<'_>) -> anyhow::Result<String> {
+        let get = |k: &str| args.get(k).and_then(|v| v.as_str()).unwrap_or_default();
+        let f = crate::files::save(get("name"), get("content").as_bytes())?;
+        Ok(format!("Created {} ({} bytes). Put this in your reply to show it:\n{}", f.name, f.size, f.markdown()))
+    }
+}
+
+/// Shows an existing file in the chat: a vault attachment (image, PDF…) or a file under the server's home folder.
+/// Keys, tokens and configuration are refused (`crate::files::forbidden`).
+struct ShareFile;
+#[async_trait]
+impl Tool for ShareFile {
+    fn def(&self) -> ToolDef {
+        ToolDef::function(
+            "share_file",
+            "Show an existing file to the user in the chat: an image, PDF, recording or document from the vault (vault_path) or from the Loki server's home folder (path). Returns markdown; put it in your reply exactly as given. Images display inline; other files appear as a card to open or download. Keys, tokens and config files are refused.",
+            json!({
+                "type": "object",
+                "properties": {
+                    "vault_path": { "type": "string", "description": "Path relative to the vault root, e.g. \"Attachments/map.png\"" },
+                    "path": { "type": "string", "description": "Path on the Loki server under the home folder, e.g. \"~/Pictures/screenshot.png\"" }
+                }
+            }),
+        )
+    }
+    fn tier(&self) -> Tier {
+        Tier::FreeWrite
+    }
+    async fn execute(&self, args: &Value, ctx: &ToolCtx<'_>) -> anyhow::Result<String> {
+        let get = |k: &str| args.get(k).and_then(|v| v.as_str()).filter(|v| !v.trim().is_empty());
+        let f = if let Some(v) = get("vault_path") {
+            let bytes = ctx.obsidian.read_bytes(v).await?;
+            crate::files::save(v, &bytes)?
+        } else if let Some(p) = get("path") {
+            crate::files::share_local(p)?
+        } else {
+            anyhow::bail!("give vault_path or path");
+        };
+        Ok(format!("Shared {} ({} KB). Put this in your reply to show it:\n{}", f.name, f.size.div_ceil(1024), f.markdown()))
     }
 }
 

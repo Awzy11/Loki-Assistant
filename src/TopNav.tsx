@@ -5,7 +5,7 @@ import type { NeedsYou } from "./transport";
 export { BRIEF_NAMES } from "./NavStrip";
 
 const TITLES: Record<string, string> = {
-  chat: "Chat", day: "Today", routine: "Routine", routines: "Routines", needs: "Needs you", needslist: "Needs you", brief: "Briefing",
+  chat: "Chat", day: "Today", routine: "Routine", routines: "Routines", breach: "Breach Watch", needs: "Needs you", needslist: "Needs you", brief: "Briefing",
   mailreview: "Mail review", maildash: "Mail", newsdash: "News", leadsdash: "Leads", improve: "Improve", reports: "Reports", lessons: "Lessons",
   settings: "Settings", library: "Library",
 };

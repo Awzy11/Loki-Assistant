@@ -295,7 +295,9 @@ pub fn router(core: Arc<Core>, static_dir: Option<PathBuf>) -> Router {
     let login_route = Router::new()
         .route("/api/login", post(login))
         // The brief's audio: no token, but the per-brief key from the notification link must match.
-        .route("/api/v1/brief/audio/{date}", get(v1_brief_audio));
+        .route("/api/v1/brief/audio/{date}", get(v1_brief_audio))
+        // Shared files: no token (an <img> can't send one), but each file's own key must match.
+        .route("/api/v1/files/{id}/{name}", get(v1_file_get));
 
     let api = Router::new()
         .route("/api/config/{section}", get(get_llm_config).post(save_llm_config))
@@ -348,6 +350,7 @@ pub fn router(core: Arc<Core>, static_dir: Option<PathBuf>) -> Router {
         .route("/api/v1/captures", get(v1_captures).post(v1_add_capture))
         .route("/api/v1/notes/find", get(v1_notes_find))
         .route("/api/v1/notes/pdf", get(v1_notes_pdf))
+        .route("/api/v1/files", post(v1_file_new).layer(axum::extract::DefaultBodyLimit::max(140 * 1024 * 1024)))
         .route("/api/v1/library", get(v1_library))
         .route("/api/v1/library/note", get(v1_library_note))
         .route("/api/v1/brief", get(v1_brief))
@@ -999,6 +1002,67 @@ async fn v1_brief_audio(axum::extract::Path(date): axum::extract::Path<String>, 
         ).into_response()),
         None => Ok(([(header::CONTENT_TYPE, "audio/mpeg".to_string()), (header::CONTENT_DISPOSITION, disp), (header::ACCEPT_RANGES, "bytes".into())], bytes).into_response()),
     }
+}
+
+/// `GET /api/v1/files/{id}/{name}?k=` — a shared file. Served sandboxed (no scripts, even for HTML or SVG opened
+/// directly, since it shares Loki's origin) and inline only for types a browser shows safely; the rest download.
+async fn v1_file_get(axum::extract::Path((id, _name)): axum::extract::Path<(String, String)>, Query(q): Query<HashMap<String, String>>, headers: axum::http::HeaderMap) -> Result<axum::response::Response, StatusCode> {
+    use axum::http::header;
+    use axum::response::IntoResponse;
+    let (f, bytes) = crate::files::open(&id, q.get("k").map(String::as_str).unwrap_or("")).ok_or(StatusCode::NOT_FOUND)?;
+    let inline = ["image/", "application/pdf", "audio/", "video/", "text/plain", "text/csv", "text/markdown"].iter().any(|p| f.mime.starts_with(p));
+    let disp = format!("{}; filename=\"{}\"", if inline { "inline" } else { "attachment" }, f.name.replace('"', ""));
+    let base = [
+        (header::CONTENT_TYPE, if f.mime.starts_with("text/") { format!("{}; charset=utf-8", f.mime) } else { f.mime.clone() }),
+        (header::CONTENT_DISPOSITION, disp),
+        (header::ACCEPT_RANGES, "bytes".to_string()),
+        (header::CONTENT_SECURITY_POLICY, "sandbox; default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'; media-src 'self'".to_string()),
+        (header::X_CONTENT_TYPE_OPTIONS, "nosniff".to_string()),
+        (header::CACHE_CONTROL, "private, max-age=86400".to_string()),
+    ];
+    match headers.get(header::RANGE).and_then(|v| v.to_str().ok()).and_then(|r| byte_range(r, bytes.len())) {
+        Some((start, end)) => {
+            let mut res = (StatusCode::PARTIAL_CONTENT, base, bytes[start..=end].to_vec()).into_response();
+            if let Ok(v) = format!("bytes {start}-{end}/{}", bytes.len()).parse() {
+                res.headers_mut().insert(header::CONTENT_RANGE, v);
+            }
+            Ok(res)
+        }
+        None => Ok((base, bytes).into_response()),
+    }
+}
+
+#[derive(Deserialize)]
+struct NewFile {
+    name: Option<String>,
+    /// Text content (CSV, Markdown, HTML…)…
+    content: Option<String>,
+    /// …or binary content as base64…
+    content_base64: Option<String>,
+    /// …or a file under this machine's home folder…
+    path: Option<String>,
+    /// …or a file in the vault.
+    vault_path: Option<String>,
+}
+
+/// `POST /api/v1/files` — store a file to show in the chat; returns its link and the markdown that displays it.
+async fn v1_file_new(State(core): State<Arc<Core>>, Json(req): Json<NewFile>) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    let bad = |e: anyhow::Error| (StatusCode::BAD_REQUEST, e.to_string());
+    let f = if let Some(p) = req.path.as_deref() {
+        crate::files::share_local(p).map_err(bad)?
+    } else if let Some(v) = req.vault_path.as_deref() {
+        let bytes = core.obsidian.read_bytes(v).await.map_err(bad)?;
+        crate::files::save(req.name.as_deref().unwrap_or(v), &bytes).map_err(bad)?
+    } else if let Some(b64) = req.content_base64.as_deref() {
+        use base64::Engine;
+        let bytes = base64::engine::general_purpose::STANDARD.decode(b64.trim()).map_err(|e| (StatusCode::BAD_REQUEST, format!("bad base64: {e}")))?;
+        crate::files::save(req.name.as_deref().unwrap_or("file"), &bytes).map_err(bad)?
+    } else if let Some(t) = req.content.as_deref() {
+        crate::files::save(req.name.as_deref().unwrap_or("file.txt"), t.as_bytes()).map_err(bad)?
+    } else {
+        return Err((StatusCode::BAD_REQUEST, "give content, content_base64, path or vault_path".into()));
+    };
+    Ok(Json(serde_json::json!({ "id": f.id, "name": f.name, "mime": f.mime, "size": f.size, "url": f.url(), "markdown": f.markdown() })))
 }
 
 /// `bytes=a-b`, `bytes=a-` or `bytes=-n` against a body of `len` bytes, as inclusive offsets.

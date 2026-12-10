@@ -129,13 +129,39 @@ export function PermissionCard({
 function SafeImage({ src, alt }: { src?: string | Blob; alt?: string }) {
   const url = typeof src === "string" ? src : "";
   const local = /^data:image\//i.test(url) || (url.startsWith("/") && !url.startsWith("//") && !url.startsWith("/\\"));
+  if (local && url.startsWith("/api/v1/files/")) return <a className="chat-img" href={url} target="_blank" rel="noreferrer" title={alt ?? "Open full size"}><img src={url} alt={alt ?? ""} loading="lazy" /></a>;
   if (local) return <img src={url} alt={alt ?? ""} />;
   return <span className="loki-blocked-image">[image not loaded{alt ? `: ${alt}` : ""}] {url}</span>;
+}
+
+const FILE_KIND: [RegExp, string][] = [[/\.pdf$/i, "PDF"], [/\.(csv|xlsx?)$/i, "TABLE"], [/\.(md|txt|docx?)$/i, "DOC"], [/\.(html?|json|svg)$/i, "CODE"], [/\.(mp3|wav|m4a)$/i, "AUDIO"], [/\.(mp4|mov|webm)$/i, "VIDEO"], [/\.(pptx?)$/i, "SLIDES"], [/\.zip$/i, "ZIP"]];
+
+/** Links to files Loki shared (`/api/v1/files/…`) become cards: PDFs, audio and video preview in place, the rest
+ *  open or download. Every other link is a normal link. */
+function ChatLink({ href, children }: { href?: string; children?: React.ReactNode }) {
+  const url = href ?? "";
+  if (!url.startsWith("/api/v1/files/")) return <a href={url}>{children}</a>;
+  const name = decodeURIComponent(url.split("?")[0].split("/").pop() ?? "file");
+  const kind = FILE_KIND.find(([re]) => re.test(name))?.[1] ?? "FILE";
+  return (
+    <span className="chat-file">
+      <span className="chat-file-row">
+        <span className="chat-file-kind">{kind}</span>
+        <span className="chat-file-name">{name}</span>
+        <a className="chat-file-btn" href={url} target="_blank" rel="noreferrer">Open</a>
+        <a className="chat-file-btn" href={url} download={name}>Download</a>
+      </span>
+      {kind === "PDF" && <iframe className="chat-file-pdf" src={url} title={name} />}
+      {kind === "AUDIO" && <audio className="chat-file-media" src={url} controls preload="none" />}
+      {kind === "VIDEO" && <video className="chat-file-media" src={url} controls preload="metadata" />}
+    </span>
+  );
 }
 
 /** Fenced ```loki-ui blocks become generative-UI views; every other code block is unchanged. */
 const MD_COMPONENTS: Components = {
   img: SafeImage,
+  a: ChatLink,
   pre({ children, node: _node, ...rest }) {
     const child = Array.isArray(children) ? children[0] : children;
     if (isValidElement(child)) {

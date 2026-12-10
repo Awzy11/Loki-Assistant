@@ -72,6 +72,7 @@ async fn main() -> anyhow::Result<()> {
     loki_lib::recordings::resume_all(core.clone());
     loki_lib::daily_brief::spawn(core.clone(), brief);
     loki_lib::request_watch::spawn();
+    loki_lib::files::spawn_cleanup();
 
     let app = server::router(core, static_dir);
     let addr = format!("{bind}:{port}");

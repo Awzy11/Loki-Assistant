@@ -63,6 +63,16 @@ impl ObsidianClient {
         Ok(resp.text().await?)
     }
 
+    /// A vault file's raw bytes (images, PDFs and other attachments, not only notes).
+    pub async fn read_bytes(&self, path: &str) -> anyhow::Result<Vec<u8>> {
+        let url = format!("{}/vault/{}", self.config.base_url(), encode_path(path.trim_start_matches('/')));
+        let resp = self.auth(self.http.get(&url)).send().await?;
+        if !resp.status().is_success() {
+            anyhow::bail!("read_bytes({path}) failed: {}", resp.status());
+        }
+        Ok(resp.bytes().await?.to_vec())
+    }
+
     /// Appends content to a file, creating it if it doesn't exist.
     pub async fn append_content(&self, path: &str, content: &str) -> anyhow::Result<()> {
         let url = format!("{}/vault/{}", self.config.base_url(), encode_path(path.trim_start_matches('/')));
