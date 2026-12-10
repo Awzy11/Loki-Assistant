@@ -38,6 +38,9 @@ pub struct Recording {
     pub error: Option<String>,
     #[serde(default)]
     pub source: String,
+    /// A transcript note migrated from Muninn that looks like the same session.
+    #[serde(default)]
+    pub duplicate_of: Option<String>,
     /// Unix seconds when transcription finished (the card keeps done ones for a day after this).
     #[serde(default)]
     pub finished_at: Option<u64>,
@@ -322,15 +325,55 @@ async fn finish(core: &crate::core::Core, id: &str, job_id: &str) -> Result<Stri
     if let Some(s) = result["duration"].as_f64() {
         update(id, |x| x.duration_s = Some(s));
     }
-    let note = transcript_note(&r, &result);
+    let mut note = transcript_note(&r, &result);
     let date = r.recorded_at.get(..10).unwrap_or("");
     let folder = crate::profile::get().vault.transcripts.clone().unwrap_or_else(|| "Transcripts".to_string());
+    if let Some(dup) = find_duplicate(core, &folder, date, &note).await {
+        let name = dup.rsplit('/').next().unwrap_or(&dup).trim_end_matches(".md").to_string();
+        note = note.replacen("\n---\n", &format!("\npossible_duplicate: \"[[{name}]]\"\n---\n"), 1);
+        update(id, |x| x.duplicate_of = Some(name.clone()));
+        crate::push::send_in_background(json!({ "title": "Possible duplicate transcript", "body": format!("{} looks like {name}", r.title), "url": "/", "tag": format!("recdup-{}", r.id) }));
+    }
     let mut path = format!("{folder}/{date} - {}.md", r.title);
     if core.obsidian.read_file(&path).await.is_ok() {
         path = format!("{folder}/{date} - {} ({}).md", r.title, r.recorded_at.get(11..16).unwrap_or("").replace(':', ""));
     }
     core.obsidian.put_content(&path, &note).await.map_err(|e| format!("couldn't write the note: {e}"))?;
     Ok(path)
+}
+
+/// Looks for a same-day transcript migrated from Muninn that covers the same session: most of the
+/// new transcript's 6-word runs also appear in it. Speaker labels and timestamps are ignored, since
+/// the two were diarized separately.
+async fn find_duplicate(core: &crate::core::Core, folder: &str, date: &str, note: &str) -> Option<String> {
+    if date.is_empty() { return None; }
+    let files = core.obsidian.list_files(Some(folder)).await.ok()?;
+    let mine = shingles(note);
+    if mine.len() < 50 { return None; }
+    let mut best: Option<(f64, String)> = None;
+    for f in files.into_iter().filter(|f| f.starts_with(date) && f.ends_with(".md")) {
+        let path = format!("{folder}/{f}");
+        let Ok(text) = core.obsidian.read_file(&path).await else { continue };
+        if !text.contains("migrated_from: muninn") { continue; }
+        let score = overlap(&mine, &shingles(&text));
+        if score >= 0.2 && best.as_ref().map_or(true, |(b, _)| score > *b) { best = Some((score, path)); }
+    }
+    best.map(|(_, p)| p)
+}
+
+fn shingles(text: &str) -> std::collections::HashSet<String> {
+    let body = text.split("\n## Transcript").nth(1).unwrap_or(text);
+    let words: Vec<String> = body.split_whitespace()
+        .filter(|w| !w.contains("SPEAKER_") && !w.starts_with('['))
+        .map(|w| w.chars().filter(|c| c.is_alphanumeric()).collect::<String>().to_lowercase())
+        .filter(|w| !w.is_empty()).collect();
+    words.windows(6).map(|w| w.join(" ")).collect()
+}
+
+/// Share of `a`'s runs found in `b`.
+fn overlap(a: &std::collections::HashSet<String>, b: &std::collections::HashSet<String>) -> f64 {
+    if a.is_empty() { return 0.0; }
+    a.iter().filter(|x| b.contains(*x)).count() as f64 / a.len() as f64
 }
 
 fn clock(s: f64) -> String {
@@ -391,5 +434,15 @@ mod tests {
         assert!(n.contains("**SPEAKER_00** [0:00] Good morning. Let's start."));
         assert!(n.contains("**SPEAKER_01** [1:05] Question."));
         assert!(n.contains("duration: \"1:02:05\"") && n.contains("# 1407 Lecture"));
+    }
+
+    #[test]
+    fn spots_the_same_session_despite_different_speaker_labels() {
+        let talk = "the joint force commander must balance tempo against sustainment while the adversary contests every line of communication across the theater and that is why we plan branches";
+        let a = format!("---\n---\n## Transcript\n\n**SPEAKER_00** [0:00]\n{talk}\n");
+        let b = format!("---\nmigrated_from: muninn (echo)\n---\n## Transcript\n\nSPEAKER_03: {talk}\n");
+        let other = "## Transcript\n\nsomething else entirely about logistics and the weather in the pacific during the second world war campaign season";
+        assert!(overlap(&shingles(&a), &shingles(&b)) > 0.9);
+        assert!(overlap(&shingles(&a), &shingles(other)) < 0.05);
     }
 }
