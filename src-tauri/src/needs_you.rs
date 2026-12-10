@@ -2048,6 +2048,8 @@ pub async fn build(obs: &ObsidianClient) -> Value {
 
     let decisions = load_decisions();
     let before = items.len();
+    // Template placeholders (`1. `, `- [ ] `) parse as items with no text: they aren't anything to do.
+    items.retain(|i| !i.title.trim().is_empty());
     items.retain(|i| !hidden_by(&decisions, &i.id, &now.date));
     let snoozed = before - items.len();
     adjust(&mut items, &decisions, &now.date);

@@ -30,8 +30,8 @@ export default function RecordingsCard({ onAsk }: { onAsk: (prompt: string) => v
   };
 
   // Done ones stay for a day so the result can be opened, then drop off the card.
-  const dayAgo = Date.now() - 24 * 3600 * 1000;
-  const shown = (recs ?? []).filter((r) => r.status !== "done" || (r.finished_at ?? 0) * 1000 > dayAgo);
+  // Finished recordings live in the Library; Home only shows what still needs a hand.
+  const shown = (recs ?? []).filter((r) => r.status !== "done");
   if (recs !== null && shown.length === 0) return null;
   const waiting = shown.filter((r) => r.status === "held").length;
 

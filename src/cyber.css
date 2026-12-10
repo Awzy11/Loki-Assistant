@@ -200,3 +200,4 @@ a { color: var(--accent-2); }
   .lib-back { display: inline-block; }
 }
 .loki-home-dock { display: none !important; }
+.loki-home > * { flex-shrink: 0; }
