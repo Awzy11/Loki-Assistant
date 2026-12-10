@@ -216,6 +216,28 @@ pub fn start(core: Arc<crate::core::Core>, id: &str) -> Result<(), String> {
     let id = id.to_string();
     tokio::spawn(async move {
         let outcome = run(&core, &id).await;
+        settle(&id, outcome);
+    });
+    Ok(())
+}
+
+/// After a restart: keep waiting on jobs that were already sent to the worker; resend ones that weren't.
+pub fn resume_all(core: Arc<crate::core::Core>) {
+    for r in list().into_iter().filter(|r| matches!(r.status.as_str(), "queued" | "transcribing")) {
+        let core = core.clone();
+        tokio::spawn(async move {
+            let outcome = match r.job_id.clone() {
+                Some(job) => finish(&core, &r.id, &job).await,
+                None => run(&core, &r.id).await,
+            };
+            settle(&r.id, outcome);
+        });
+    }
+}
+
+fn settle(id: &str, outcome: Result<String, String>) {
+    let id = id.to_string();
+    {
         let r = match outcome {
             Ok(path) => update(&id, |r| {
                 r.status = "done".into();
@@ -231,8 +253,7 @@ pub fn start(core: Arc<crate::core::Core>, id: &str) -> Result<(), String> {
             let (title, body) = if r.status == "done" { ("Transcript ready", r.title.clone()) } else { ("Transcription failed", format!("{} — {}", r.title, r.error.clone().unwrap_or_default())) };
             crate::push::send_in_background(json!({ "title": title, "body": body, "url": "/", "tag": format!("rec-{}", r.id) }));
         }
-    });
-    Ok(())
+    }
 }
 
 async fn run(core: &crate::core::Core, id: &str) -> Result<String, String> {
@@ -250,25 +271,50 @@ async fn run(core: &crate::core::Core, id: &str) -> Result<String, String> {
     }
     let job_id = resp.json::<Value>().await.map_err(|e| e.to_string())?["job_id"].as_str().ok_or("no job id")?.to_string();
     update(id, |r| {
-        r.status = "transcribing".into();
+        r.status = "queued".into();
         r.job_id = Some(job_id.clone());
     });
-    // Long recordings take a while on the GPU box: poll every 10 s for up to 3 hours.
-    let mut result = None;
-    for _ in 0..1080 {
+    finish(core, id, &job_id).await
+}
+
+/// Waits for the worker's job (it runs one transcription at a time, so others wait as "queued"),
+/// then writes the note. The 3-hour limit counts only from when the job starts running.
+async fn finish(core: &crate::core::Core, id: &str, job_id: &str) -> Result<String, String> {
+    let token = crate::speech::token().ok_or("no speech_token")?;
+    let base = core.speech_config().worker_url.clone();
+    let http = reqwest::Client::builder().timeout(Duration::from_secs(60)).build().map_err(|e| e.to_string())?;
+    let mut running_since: Option<std::time::Instant> = None;
+    let mut misses = 0u32;
+    let result = loop {
         tokio::time::sleep(Duration::from_secs(10)).await;
-        let Ok(resp) = http.get(format!("{base}/jobs/{job_id}")).bearer_auth(&token).send().await else { continue };
-        let Ok(job) = resp.json::<Value>().await else { continue };
-        match job["status"].as_str() {
-            Some("done") => {
-                result = Some(job["result"].clone());
-                break;
+        let job = match http.get(format!("{base}/jobs/{job_id}")).bearer_auth(&token).send().await {
+            Ok(resp) if resp.status() == reqwest::StatusCode::NOT_FOUND => return Err("the worker no longer has this job (it may have restarted): press Retry".into()),
+            Ok(resp) => resp.json::<Value>().await.ok(),
+            Err(_) => None,
+        };
+        let Some(job) = job else {
+            misses += 1;
+            if misses > 360 {
+                return Err("the speech worker has been unreachable for an hour".into());
             }
+            continue;
+        };
+        misses = 0;
+        match job["status"].as_str() {
+            Some("done") => break job["result"].clone(),
             Some("failed") => return Err(job["error"].as_str().unwrap_or("the transcription failed").chars().take(200).collect()),
+            Some("running") => {
+                if running_since.is_none() {
+                    running_since = Some(std::time::Instant::now());
+                    update(id, |r| r.status = "transcribing".into());
+                }
+                if running_since.is_some_and(|t| t.elapsed() > Duration::from_secs(3 * 3600)) {
+                    return Err("the transcription ran longer than 3 hours".into());
+                }
+            }
             _ => {}
         }
-    }
-    let result = result.ok_or("the transcription took longer than 3 hours")?;
+    };
     let r = get(id).ok_or("the recording disappeared")?;
     if let Some(s) = result["duration"].as_f64() {
         update(id, |x| x.duration_s = Some(s));

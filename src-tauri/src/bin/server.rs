@@ -68,6 +68,7 @@ async fn main() -> anyhow::Result<()> {
     loki_lib::homelab::finance_sync_spawn_loop();
     core.keep_home_warm();
     core.spawn_proactive(proactive);
+    loki_lib::recordings::resume_all(core.clone());
 
     let app = server::router(core, static_dir);
     let addr = format!("{bind}:{port}");
