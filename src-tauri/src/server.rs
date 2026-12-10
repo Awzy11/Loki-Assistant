@@ -292,7 +292,10 @@ async fn v1_history(State(core): State<Arc<Core>>, Query(params): Query<HashMap<
 /// depends on them anymore — see `core.rs`'s `new_session` doc comment for the fuller story.
 pub fn router(core: Arc<Core>, static_dir: Option<PathBuf>) -> Router {
     // No auth middleware — logging in is how you get the token in the first place.
-    let login_route = Router::new().route("/api/login", post(login));
+    let login_route = Router::new()
+        .route("/api/login", post(login))
+        // The brief's audio: no token, but the per-brief key from the notification link must match.
+        .route("/api/v1/brief/audio/{date}", get(v1_brief_audio));
 
     let api = Router::new()
         .route("/api/config/{section}", get(get_llm_config).post(save_llm_config))
@@ -345,6 +348,8 @@ pub fn router(core: Arc<Core>, static_dir: Option<PathBuf>) -> Router {
         .route("/api/v1/captures", get(v1_captures).post(v1_add_capture))
         .route("/api/v1/notes/find", get(v1_notes_find))
         .route("/api/v1/notes/pdf", get(v1_notes_pdf))
+        .route("/api/v1/brief", get(v1_brief))
+        .route("/api/v1/brief/generate", post(v1_brief_generate))
         .route("/api/v1/notes/plan", post(v1_notes_plan))
         .route("/api/v1/notes/apply", post(v1_notes_apply))
         .route("/api/v1/tasks/ensure-routines", post(v1_ensure_routines))
@@ -931,6 +936,36 @@ struct NotesFindQuery {
 /// `GET /api/v1/notes/find?q=` — vault notes matching a search, for choosing where a note is added.
 async fn v1_notes_find(State(core): State<Arc<Core>>, axum::extract::Query(q): axum::extract::Query<NotesFindQuery>) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
     core.notes_find(&q.q).await.map(|p| Json(serde_json::json!({ "paths": p }))).map_err(|e| (StatusCode::BAD_REQUEST, e))
+}
+
+/// `GET /api/v1/brief?date=` — that day's brief, or the newest one. The audio link carries its key.
+async fn v1_brief(Query(q): Query<HashMap<String, String>>) -> Json<serde_json::Value> {
+    let b = q.get("date").and_then(|d| crate::daily_brief::load(d)).or_else(crate::daily_brief::latest);
+    Json(serde_json::json!({ "brief": b.map(|b| { let url = b.audio.then(|| format!("/api/v1/brief/audio/{}?k={}", b.date, b.key)); let mut v = serde_json::to_value(&b).unwrap_or_default(); v["audio_url"] = serde_json::json!(url); v.as_object_mut().map(|o| o.remove("key")); v }) }))
+}
+
+/// `POST /api/v1/brief/generate` — write (and voice) today's brief now, in the background. `{"push": true}` also notifies the phone.
+async fn v1_brief_generate(State(core): State<Arc<Core>>, body: Option<Json<serde_json::Value>>) -> Json<serde_json::Value> {
+    let push = body.map(|b| b["push"].as_bool().unwrap_or(false)).unwrap_or(false);
+    let date = crate::needs_you::clock().date;
+    let cfg = crate::config::load().map(|c| c.brief).unwrap_or_default();
+    let d = date.clone();
+    tokio::spawn(async move {
+        if let Err(e) = crate::daily_brief::generate(core, &d, &cfg, push).await {
+            eprintln!("[loki-debug] daily brief failed: {e}");
+        }
+    });
+    Json(serde_json::json!({ "started": date }))
+}
+
+async fn v1_brief_audio(axum::extract::Path(date): axum::extract::Path<String>, Query(q): Query<HashMap<String, String>>) -> Result<axum::response::Response, StatusCode> {
+    use axum::response::IntoResponse;
+    let b = crate::daily_brief::load(&date).ok_or(StatusCode::NOT_FOUND)?;
+    if b.key.is_empty() || q.get("k").map(String::as_str) != Some(b.key.as_str()) || !b.audio {
+        return Err(StatusCode::NOT_FOUND);
+    }
+    let bytes = std::fs::read(crate::daily_brief::audio_path(&date).ok_or(StatusCode::NOT_FOUND)?).map_err(|_| StatusCode::NOT_FOUND)?;
+    Ok(([(axum::http::header::CONTENT_TYPE, "audio/mpeg".to_string()), (axum::http::header::CONTENT_DISPOSITION, format!("inline; filename=\"brief-{date}.mp3\""))], bytes).into_response())
 }
 
 #[derive(Deserialize)]

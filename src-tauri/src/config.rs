@@ -499,6 +499,8 @@ pub struct Config {
     pub speech: crate::speech::SpeechConfig,
     #[serde(default)]
     pub proactive: ProactiveConfig,
+    #[serde(default)]
+    pub brief: crate::daily_brief::BriefConfig,
 }
 
 /// `[proactive]`: notifications Loki sends on its own (see `proactive`). Times are the server's local "HH:MM"; "" turns one off.

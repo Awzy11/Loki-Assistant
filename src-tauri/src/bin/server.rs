@@ -61,6 +61,7 @@ async fn main() -> anyhow::Result<()> {
     tracing::info!(inbox = %profile.vault.inbox, backlog = %profile.vault.backlog, areas = profile.backlog.areas.len(), "vault profile loaded");
     let cfg = config::load()?;
     let proactive = cfg.proactive.clone();
+    let brief = cfg.brief.clone();
     let core = Arc::new(Core::new(cfg));
     core.spawn_knowledge_reconciliation();
     core.spawn_title_backfill();
@@ -69,6 +70,7 @@ async fn main() -> anyhow::Result<()> {
     core.keep_home_warm();
     core.spawn_proactive(proactive);
     loki_lib::recordings::resume_all(core.clone());
+    loki_lib::daily_brief::spawn(core.clone(), brief);
 
     let app = server::router(core, static_dir);
     let addr = format!("{bind}:{port}");
