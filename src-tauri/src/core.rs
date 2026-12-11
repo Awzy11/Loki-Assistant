@@ -2111,7 +2111,13 @@ impl Core {
         let n = rf::Names::from_profile();
         let path = crate::profile::get().daily_path(&date);
         let (note, exists) = self.note_or_template(&date).await?;
-        let new = if kind == "bod" { rf::apply_morning(&note, &v, &self.earlier_note(&before).await, &n)? } else { rf::apply_evening(&note, &v, &n)? };
+        // Captures not dealt with yesterday come forward into today's note (the evening form usually did it already).
+        let new = if kind == "bod" {
+            let y = self.earlier_note(&before).await;
+            rf::carry_captures(&rf::apply_morning(&note, &v, &y, &n)?, &y, &before, &n)
+        } else {
+            rf::apply_evening(&note, &v, &n)?
+        };
         let mut done = Vec::new();
         self.write_checked(&path, &new).await?;
         done.push(format!("{} {path}", if exists { "Updated" } else { "Created" }));
@@ -2125,6 +2131,7 @@ impl Core {
                 let is_today = conversation_log::date_format("%Y-%m-%d").is_some_and(|x| x == date);
                 let weather = if is_today { crate::needs_you::fetch_weather().await.map(|w| rf::weather_line(&w, 1)).unwrap_or_default() } else { String::new() };
                 let out = rf::apply_tomorrow(&t, &v, &rf::event_blocks(&events, &after), &moved, &weather, &n)?;
+                let out = rf::carry_captures(&out, &new, &date, &n);
                 if there && out == t {
                     return Ok::<String, String>(format!("{tpath} already had everything"));
                 }

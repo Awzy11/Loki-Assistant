@@ -586,6 +586,50 @@ pub fn apply_tomorrow(note: &str, v: &Values, events: &[Block], moved: &[(String
     Ok(out)
 }
 
+/// The day's captures still waiting to be dealt with: list items under Captures that aren't ticked, without
+/// their markers or an earlier "(from …)" tag. Hand-written placeholder lines (italics) are not captures.
+pub fn open_captures(note: &str, n: &Names) -> Vec<String> {
+    let l: Vec<String> = note.lines().map(String::from).collect();
+    let Some((a, b)) = section(&l, &n.captures) else { return Vec::new() };
+    let tag = Regex::new(r"\s*\*\(from [^)]*\)\*\s*$").unwrap();
+    l[a..b]
+        .iter()
+        .filter_map(|x| {
+            let t = x.trim_start();
+            if t.starts_with("- [x]") || t.starts_with("- [X]") {
+                return None;
+            }
+            let rest = t.strip_prefix("- [ ]").or_else(|| t.strip_prefix("- ")).or_else(|| t.strip_prefix("* "))?;
+            let s = tag.replace(rest.trim(), "").trim().to_string();
+            (!s.is_empty()).then_some(s)
+        })
+        .collect()
+}
+
+/// Copies the open captures of `source` (the note for `from_date`) to the end of `target`'s Captures, each tagged
+/// with the day it came from. Captures already there are skipped, so the evening and morning forms can both run it.
+/// Nothing else in `target` changes, and `source` is left as it was.
+pub fn carry_captures(target: &str, source: &str, from_date: &str, n: &Names) -> String {
+    let items = open_captures(source, n);
+    let mut l: Vec<String> = target.lines().map(String::from).collect();
+    let Some((a, b)) = section(&l, &n.captures) else { return target.to_string() };
+    let have: Vec<String> = open_captures(target, n).iter().map(|s| plain(s).to_lowercase()).collect();
+    let label = from_date.get(5..).map(|md| md.replace('-', "/")).unwrap_or_default();
+    let new: Vec<String> = items
+        .into_iter()
+        .filter(|s| !have.contains(&plain(s).to_lowercase()))
+        .map(|s| format!("- {s} *(from {label})*"))
+        .collect();
+    if new.is_empty() {
+        return target.to_string();
+    }
+    let at = content_end(&l, a, b);
+    for (k, line) in new.into_iter().enumerate() {
+        l.insert(at + k, line);
+    }
+    join(l)
+}
+
 /// The timed and untimed entries under a date in the events note, as focus-window rows.
 pub fn event_blocks(events: &str, date: &str) -> Vec<Block> {
     let time = Regex::new(r"\b([01]\d[0-5]\d|2[0-3][0-5]\d)(?:\s*[–-]\s*([01]\d[0-5]\d|2[0-3][0-5]\d))?\b").unwrap();
@@ -818,6 +862,21 @@ mod tests {
         let other = Values { tomorrow: vec!["X".into()], tomorrow_watch: "Else".into(), ..Default::default() };
         let again = apply_tomorrow(&out, &other, &[], &[("School".to_string(), "File the claim".to_string())], "Sun.", &n).unwrap();
         assert_eq!(again, out, "nothing already there is replaced");
+    }
+
+    #[test]
+    fn open_captures_carry_to_the_next_day_once() {
+        let n = names();
+        let today = "## Captures\n*Fleeting thoughts*\n- buy tape\n- [x] sorted already\n- [ ] call the vet\n- old one *(from 12/09)*\n\n---\n\n## End of Day\n";
+        assert_eq!(open_captures(today, &n), ["buy tape", "call the vet", "old one"]);
+        let t = from_template(TPL, "2026-12-11", "Friday", "Dec11");
+        let out = carry_captures(&t, today, "2026-12-10", &n);
+        assert!(out.contains("- buy tape\n- call the vet *(from 12/10)*\n- old one *(from 12/10)*\n\n---\n\n## End of Day"), "{out}");
+        assert_eq!(carry_captures(&out, today, "2026-12-10", &n), out, "running it again (EOD then BOD) adds nothing");
+        assert!(!out.contains("sorted already"));
+        assert!(!out.contains("buy tape *(from"), "already there, so not copied");
+        let rest = |s: &str| s.replace("- call the vet *(from 12/10)*\n- old one *(from 12/10)*\n", "");
+        assert_eq!(rest(&out), t, "nothing else in the note changes");
     }
 
     #[test]
