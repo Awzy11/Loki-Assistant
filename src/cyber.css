@@ -155,7 +155,7 @@ a { color: var(--accent-2); }
 .lib-group li button time { font: 11px var(--mono); color: var(--text-faint); flex: none; padding-top: 1px; }
 .lib-group li button:hover { background: var(--surface-2); }
 .lib-group li button.on { background: rgba(53, 224, 161, 0.1); color: var(--accent); box-shadow: inset 2px 0 0 var(--accent); }
-.lib-main { min-width: 0; }
+.lib-main { min-width: 0; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
 .lib-empty { display: grid; place-items: center; gap: 8px; padding: 60px 20px; text-align: center; color: var(--text-dim); }
 .lib-empty .rail-ico { color: var(--accent); filter: drop-shadow(0 0 8px rgba(53, 224, 161, 0.5)); }
 .lib-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 12px 16px; border-bottom: 1px solid var(--line); }
