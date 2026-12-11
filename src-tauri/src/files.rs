@@ -6,7 +6,7 @@
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
-pub const KEEP_DAYS: u64 = 30;
+pub const KEEP_DAYS: u64 = 14;
 /// Largest file Loki will copy into the share store.
 pub const MAX_BYTES: usize = 100 * 1024 * 1024;
 
