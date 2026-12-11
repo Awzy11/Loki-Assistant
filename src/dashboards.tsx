@@ -82,6 +82,23 @@ function Today({ b, onAsk }: { b: Briefing; onAsk: (p: string) => void }) {
   const hi = Math.ceil(Math.max(21 * 60, ...timed.map((w) => w.end)) / 60) * 60;
   const y = (m: number) => ((m - lo) / 60) * HOUR;
   const hours = [...Array((hi - lo) / 60 + 1)].map((_, i) => lo + i * 60);
+  // Overlapping blocks sit side by side like a calendar: each takes the first free column, and a cluster of
+  // overlapping blocks shares the width between its columns (a long "hard commitment" block used to cover the
+  // shorter ones inside it).
+  const lane: number[] = [], lanes: number[] = [];
+  {
+    const order = timed.map((_, i) => i).sort((a, b) => timed[a].start - timed[b].start || timed[b].end - timed[a].end);
+    let cluster: number[] = [], ends: number[] = [], clusterEnd = -1;
+    const close = () => { for (const i of cluster) lanes[i] = ends.length; cluster = []; ends = []; };
+    for (const i of order) {
+      const w = timed[i];
+      if (w.start >= clusterEnd) close();
+      let l = ends.findIndex((e) => e <= w.start);
+      if (l < 0) { l = ends.length; ends.push(w.end); } else ends[l] = w.end;
+      lane[i] = l; cluster.push(i); clusterEnd = Math.max(clusterEnd, w.end);
+    }
+    close();
+  }
   const cur = timed.find((w) => w.current);
   const next = timed.find((w) => w.start > d.now_min);
   const mitsDone = d.mits.filter((m) => m.state === "done").length;
@@ -109,7 +126,7 @@ function Today({ b, onAsk }: { b: Briefing; onAsk: (p: string) => void }) {
           {timed.length > 0 && <div className="td-day" style={{ height: y(hi) }} role="img" aria-label="Today's schedule">
             {hours.map((h) => <div key={h} className="td-hour" style={{ top: y(h) }}><span>{fmt(h)}</span></div>)}
             {timed.map((w, i) => (
-              <div key={i} className={`td-block ${w.current ? "now" : ""} ${w.end <= d.now_min ? "past" : ""}`} style={{ top: y(w.start), height: Math.max(24, y(w.end) - y(w.start) - 2), ["--c" as string]: typeColor(w.type) }} title={`${fmt(w.start)}–${fmt(w.end)} ${w.type}: ${w.what}`}>
+              <div key={i} className={`td-block ${w.current ? "now" : ""} ${w.end <= d.now_min ? "past" : ""}`} style={{ top: y(w.start), height: Math.max(24, y(w.end) - y(w.start) - 2), left: `calc(50px + (100% - 54px) * ${lane[i] / lanes[i]})`, right: "auto", width: `calc((100% - 54px) / ${lanes[i]} - ${lanes[i] > 1 ? 3 : 0}px)`, ["--c" as string]: typeColor(w.type) }} title={`${fmt(w.start)}–${fmt(w.end)} ${w.type}: ${w.what}`}>
                 <b>{fmt(w.start)}–{fmt(w.end)} <em>{w.type}</em></b>
                 <span><Link url={w.link}>{w.what}</Link></span>
               </div>
