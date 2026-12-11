@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-notify-choice"
+description = "Enables the notify_choice command without any pre-configured scope."
+commands.allow = ["notify_choice"]
+
+[[permission]]
+identifier = "deny-notify-choice"
+description = "Denies the notify_choice command without any pre-configured scope."
+commands.deny = ["notify_choice"]

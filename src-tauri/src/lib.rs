@@ -117,6 +117,37 @@ fn notify(title: String, body: String) -> Result<(), String> {
         .and_then(|s| s.success().then_some(()).ok_or_else(|| format!("notify-send exited with {s}")))
 }
 
+/// A system notification with buttons (`notify-send --action`), waiting until it is answered or dismissed.
+/// Returns the key of the button pressed ("default" for a click on the notification itself), or `None` when
+/// it was dismissed or timed out. Buttons are fixed pairs of a short key and label; nothing goes through a shell.
+#[tauri::command]
+async fn notify_choice(title: String, body: String, actions: Vec<(String, String)>, timeout_secs: Option<u64>) -> Result<Option<String>, String> {
+    let clip = |s: &str, n: usize| s.chars().take(n).collect::<String>().replace('<', "‹").replace('>', "›").replace('&', "+");
+    let key_ok = |k: &str| !k.is_empty() && k.len() <= 20 && k.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
+    if actions.len() > 4 || actions.iter().any(|(k, _)| !key_ok(k)) {
+        return Err("notify_choice: up to 4 buttons, keys of letters, digits or _".into());
+    }
+    let timeout = timeout_secs.unwrap_or(600).min(3600);
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut cmd = std::process::Command::new("notify-send");
+        cmd.args(["--app-name=Loki", "--icon=loki", "--urgency=critical", &format!("--expire-time={}", timeout * 1000), "--action=default=Open"]);
+        for (k, label) in &actions {
+            cmd.arg(format!("--action={k}={}", clip(label, 24)));
+        }
+        let out = cmd
+            .arg("--")
+            .arg(clip(&title, 120))
+            .arg(clip(&body, 600))
+            .stdin(std::process::Stdio::null())
+            .output()
+            .map_err(|e| format!("couldn't run notify-send: {e}"))?;
+        let picked = String::from_utf8_lossy(&out.stdout).trim().to_string();
+        Ok((!picked.is_empty()).then_some(picked))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 /// Loki's desktop app is a thin native shell (2026-08-30) — no embedded `Core`, no local
 /// knowledge store, no local Ollama/Obsidian credentials on this machine at all. It just opens
 /// a window pointed at a real `loki-server` instance's URL (`config::DesktopConfig`). The
@@ -147,7 +178,7 @@ pub fn run() {
 
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
-        .invoke_handler(tauri::generate_handler![capture_screenshot, device_call, notify])
+        .invoke_handler(tauri::generate_handler![capture_screenshot, device_call, notify, notify_choice])
         .setup(move |app| {
             use tauri_plugin_opener::OpenerExt;
             // This window is a view on the server's web app. Anything that leaves that origin (a Gmail, news or

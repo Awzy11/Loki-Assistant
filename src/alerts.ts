@@ -51,6 +51,21 @@ export async function inDesktopApp(): Promise<boolean> {
   }
 }
 
+/**
+ * A desktop-app notification with buttons. Resolves to the key of the button pressed, "default" for a click on the
+ * notification itself, or null when it was dismissed. Returns undefined when buttons aren't available here (a
+ * browser, or a desktop app older than this command), so the caller can fall back to a plain notification.
+ */
+export async function desktopAsk(title: string, body: string, actions: [string, string][]): Promise<string | null | undefined> {
+  try {
+    if (!(await inDesktopApp())) return undefined;
+    const { invoke } = await import("@tauri-apps/api/core");
+    return await invoke<string | null>("notify_choice", { title, body, actions, timeoutSecs: 600 });
+  } catch {
+    return undefined;
+  }
+}
+
 /** A system notification: through the desktop app when this is it, otherwise the browser's (if permission was granted). */
 export async function desktopNotify(title: string, body: string, onClick: () => void) {
   try {

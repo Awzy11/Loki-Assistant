@@ -9,6 +9,7 @@
     "allow-capture-screenshot",
     "allow-device-call",
     "allow-notify",
+    "allow-notify-choice",
     "core:default",
     "opener:default"
   ]

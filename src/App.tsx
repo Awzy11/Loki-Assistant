@@ -60,7 +60,7 @@ import { RefreshContext } from "./refresh";
 import DayPage from "./DayPage";
 import ChatLanding from "./ChatLanding";
 import Toast, { type ToastData } from "./Toast";
-import { desktopNotify, getAlertPrefs, playChime } from "./alerts";
+import { desktopAsk, desktopNotify, getAlertPrefs, playChime } from "./alerts";
 import { useNudges } from "./useNudges";
 import TopNav from "./TopNav";
 import { navigate, parseRoute, usePath } from "./router";
@@ -518,7 +518,17 @@ function App() {
     const blocks = liveRef.current;
     // An approval is waiting and this window isn't in front: say so (the tool's name only, never its content).
     if (ev.type === "permission_request" && getAlertPrefs().desktop && (document.hidden || !document.hasFocus())) {
-      void desktopNotify("Loki needs your approval", ev.tool.replace(/^mcp__/, "").replace(/__/g, " · "), () => navigate("/chat"));
+      const what = ev.tool.replace(/^mcp__/, "").replace(/__/g, " · ");
+      const id = ev.id;
+      // In the desktop app the notification carries Allow / Deny buttons; a click on it opens the chat.
+      void desktopAsk("Loki needs your approval", what, [["allow", "Allow"], ["deny", "Deny"]]).then((pick) => {
+        if (pick === undefined) return void desktopNotify("Loki needs your approval", what, () => navigate("/chat"));
+        if (pick === "default") return navigate("/chat");
+        if (pick !== "allow" && pick !== "deny") return;
+        // Only if it is still waiting: it may have been answered in the window or on another device meanwhile.
+        const b = liveRef.current.find((x) => x.kind === "permission" && x.id === id);
+        if (b && b.kind === "permission" && b.status === "pending") answerPermission(id, pick === "allow", false);
+      });
     }
     switch (ev.type) {
       case "status":
