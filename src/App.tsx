@@ -277,6 +277,18 @@ function App() {
     });
   }
 
+  // Ctrl+B (Cmd+B on a Mac) shows or hides the conversation list while in chat.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "b" && route.name === "chat") {
+        e.preventDefault();
+        toggleSidebar();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [route.name]); // eslint-disable-line react-hooks/exhaustive-deps
+
   /** On a phone the drawer should get out of the way once you've chosen (not persisted). */
   function closeDrawerIfNarrow() {
     if (isNarrowScreen()) setSidebarOpen(false);
@@ -743,15 +755,20 @@ function App() {
       {route.name === "chat" && sidebarOpen && <div className="loki-sidebar-backdrop" onClick={closeDrawerIfNarrow} aria-hidden="true" />}
       {route.name === "chat" && sidebarOpen && (
         <aside className="loki-sidebar">
-          <button type="button" className="loki-new-chat" onClick={() => {
-              if (sending) return;
-              clearConversation();
-              closeDrawerIfNarrow();
-            }}
-            disabled={sending}
-          >
-            + New chat
-          </button>
+          <div className="loki-sidebar-head">
+            <button type="button" className="loki-new-chat" onClick={() => {
+                if (sending) return;
+                clearConversation();
+                closeDrawerIfNarrow();
+              }}
+              disabled={sending}
+            >
+              + New chat
+            </button>
+            <button type="button" className="loki-sidebar-collapse" onClick={toggleSidebar} title="Hide conversations (Ctrl+B)" aria-label="Hide conversations">
+              <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2" /><path d="M9 4v16M16 10l-2 2 2 2" /></svg>
+            </button>
+          </div>
           <div className="loki-session-list">
             {sessions.length === 0 && <div className="loki-session-empty">No saved conversations yet.</div>}
             {sessions.map((sess) => (
@@ -805,9 +822,12 @@ function App() {
       {route.name === "chat" && (
         <>
       <div className="loki-chat-toolbar">
-        <button type="button" className="loki-sidebar-toggle" onClick={toggleSidebar} title="Conversations" aria-label="Toggle conversations">
-          ☰ Conversations
-        </button>
+        {!sidebarOpen && (
+          <button type="button" className="loki-sidebar-toggle" onClick={toggleSidebar} title="Show conversations (Ctrl+B)" aria-label="Show conversations">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2" /><path d="M9 4v16M14 10l2 2-2 2" /></svg>
+            Conversations
+          </button>
+        )}
         <span className="loki-subtitle">
           {engineList?.summary ?? "Auto"}
           {usageChip(usage)}
