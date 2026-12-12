@@ -47,7 +47,7 @@ argon2 = "0.5"
 base64 = "0.22"
 rusqlite = { version = "0.40.2", features = ["bundled", "serde_json"] }
 sqlite-vec = "0.1.9"
-rmcp = { version = "3.1.4", features = ["server", "client", "transport-io", "transport-child-process", "transport-streamable-http-client-reqwest", "macros"] }
+rmcp = { version = "3.9", features = ["server", "client", "transport-io", "transport-child-process", "transport-streamable-http-client-reqwest", "macros"] }
 schemars = "1.2.2"
 regex = "1"
 
