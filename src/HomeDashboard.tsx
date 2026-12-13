@@ -3,6 +3,7 @@ import { artUrl } from "./art";
 import RecordingsCard from "./RecordingsCard";
 import { plain } from "./plainTitle";
 import { navigate, slugOf } from "./router";
+import { quietDays } from "./dashboards";
 import { decideNeedsYou, markTask, type Briefing, type BriefingRow, type BriefingSeries, type NeedsYou } from "./transport";
 
 /** Home: a header band, today's timeline, what needs you, what's coming, the week, rhythm trends, then small glance tiles. */
@@ -109,6 +110,11 @@ export default function HomeDashboard({ data, now, onAsk, refresh }: { data: Nee
   const goal = rowsOf(week).find((r) => r.head === "Goal")?.text;
   const capacity = rowsOf(week).find((r) => r.head === "Capacity")?.text;
   const coming = rowsOf(countdowns).slice(0, 5);
+  type BL = { name: string; area: string; next_action: string; sprint: string; mtime?: number };
+  const blItems = ((find(data, "backlog")?.data as { items?: BL[] } | undefined)?.items ?? []);
+  const blActive = blItems.filter((i) => i.sprint === "active");
+  const blShow = blActive.length ? blActive : blItems.filter((i) => i.next_action && quietDays(i) < 30).sort((x, y) => (y.mtime ?? 0) - (x.mtime ?? 0));
+  const blQuiet = blItems.filter((i) => i.sprint !== "active" && quietDays(i) >= 30).length;
   const items = data?.items ?? [];
   const next = coming[0];
   const hourly = rowsOf(weather).filter((r) => /\d\s?(am|pm)/i.test(r.head ?? ""));
@@ -281,7 +287,22 @@ export default function HomeDashboard({ data, now, onAsk, refresh }: { data: Nee
             </div>
           )}
           {capacity && <p className="hd-dim">{capacity}</p>}
+
         </Card>
+        {blItems.length > 0 && (
+          <Card title={blActive.length ? `Backlog · ${blActive.length} active` : "Backlog · ready to start"} more={`/b/${slugOf("backlog")}`} className="hd-backlog">
+            <ul className="hd-bl">
+              {blShow.slice(0, 5).map((i) => (
+                <li key={i.name}>
+                  <b>{i.name}</b>
+                  <span>{i.next_action ? <>Start: {i.next_action}</> : <em>No next action yet</em>}</span>
+                </li>
+              ))}
+              {!blShow.length && <li className="hd-empty">Nothing ready.</li>}
+            </ul>
+            <p className="hd-dim">{blActive.length} active · {blItems.filter((i) => i.sprint === "queue").length} queued · {blItems.length} in all{blQuiet ? ` · ${blQuiet} untouched 30+ days` : ""}</p>
+          </Card>
+        )}
       </div>
 
       <div className="hd-glance">

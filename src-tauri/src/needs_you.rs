@@ -1727,17 +1727,17 @@ pub async fn backlog_data(obs: &ObsidianClient, week: &str) -> Value {
         .map(|(area, f)| async move {
             let dir = crate::profile::get().backlog_dirs().into_iter().find(|(a, _)| *a == area).map(|(_, d)| d).unwrap_or_default();
             let path = format!("{dir}/{}", f.trim_start_matches('/'));
-            let text = obs.read_file(&path).await.unwrap_or_default();
+            let (text, mtime) = obs.read_note_with_mtime(&path).await.unwrap_or_default();
             let fm = frontmatter(&text);
             let get = |k: &str| fm.get(k).map(|v| clean_md(v)).filter(|v| !matches!(v.to_lowercase().as_str(), "null" | "~" | "none")).unwrap_or_default();
             let name = f.trim_end_matches(".md").to_string();
-            (area, name, path, get("estimate"), get("next_action"), get("unlock"), get("status"))
+            (area, name, path, get("estimate"), get("next_action"), get("unlock"), get("status"), mtime)
         })
         .buffer_unordered(8)
-        .map(|(area, name, path, estimate, next_action, unlock, status)| {
+        .map(|(area, name, path, estimate, next_action, unlock, status, mtime)| {
             let key = name.to_lowercase();
             let sprint = if active.contains(&key) { "active" } else if queued.contains(&key) { "queue" } else { "" };
-            json!({ "area": area, "name": name, "estimate": estimate, "next_action": next_action, "unlock": unlock, "status": status, "sprint": sprint, "path": path, "link": note_url(&path) })
+            json!({ "area": area, "name": name, "estimate": estimate, "next_action": next_action, "unlock": unlock, "status": status, "sprint": sprint, "path": path, "link": note_url(&path), "mtime": mtime })
         })
         .collect()
         .await;

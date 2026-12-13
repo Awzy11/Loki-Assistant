@@ -63,6 +63,17 @@ impl ObsidianClient {
         Ok(resp.text().await?)
     }
 
+    /// A note's content and its last-modified time (Unix ms), via the REST API's note+json form.
+    pub async fn read_note_with_mtime(&self, path: &str) -> anyhow::Result<(String, i64)> {
+        let url = format!("{}/vault/{}", self.config.base_url(), encode_path(path.trim_start_matches('/')));
+        let resp = self.auth(self.http.get(&url)).header("Accept", "application/vnd.olrapi.note+json").send().await?;
+        if !resp.status().is_success() {
+            anyhow::bail!("read_note_with_mtime({path}) failed: {}", resp.status());
+        }
+        let v: serde_json::Value = resp.json().await?;
+        Ok((v["content"].as_str().unwrap_or_default().to_string(), v["stat"]["mtime"].as_i64().unwrap_or(0)))
+    }
+
     /// A vault file's raw bytes (images, PDFs and other attachments, not only notes).
     pub async fn read_bytes(&self, path: &str) -> anyhow::Result<Vec<u8>> {
         let url = format!("{}/vault/{}", self.config.base_url(), encode_path(path.trim_start_matches('/')));

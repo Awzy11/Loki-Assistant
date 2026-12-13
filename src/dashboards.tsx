@@ -279,7 +279,10 @@ function Sprint({ b, onAsk }: { b: Briefing; onAsk: (p: string) => void }) {
 }
 
 // ---------- Backlog ----------
-type BItem = { area: string; name: string; estimate: string; next_action: string; unlock: string; status?: string; sprint: string; path: string; link: string };
+type BItem = { area: string; name: string; estimate: string; next_action: string; unlock: string; status?: string; sprint: string; path: string; link: string; mtime?: number };
+const QUIET_DAYS = 30;
+export const quietDays = (i: { mtime?: number }) => (i.mtime ? Math.floor((Date.now() - i.mtime) / 86400000) : 0);
+const isQuiet = (i: BItem) => i.sprint !== "active" && quietDays(i) >= QUIET_DAYS;
 const AREA_COLOR: Record<string, string> = { Tech: "#199e70", Home: "#d55181", School: "#3987e5", Self: "#c98500" };
 const hours = (e: string) => {
   const h = e.match(/(\d+(?:\.\d+)?)\s*h/i), m = e.match(/(\d+)\s*m/i);
@@ -294,7 +297,9 @@ function Backlog({ b, onAsk }: { b: Briefing; onAsk: (p: string) => void }) {
   const [q, setQ] = useState("");
   const [openItem, setOpenItem] = useState<BItem | null>(null);
   const flip = (set: Set<string>, setter: (s: Set<string>) => void) => (k: string) => { const n = new Set(set); n.has(k) ? n.delete(k) : n.add(k); setter(n); };
-  const hasOf = (i: BItem) => [...(i.next_action ? ["next"] : ["no_next"]), ...(i.estimate ? ["est"] : ["no_est"]), ...(i.unlock ? ["unlock"] : [])];
+  const hasOf = (i: BItem) => [...(i.next_action ? ["next"] : ["no_next"]), ...(i.estimate ? ["est"] : ["no_est"]), ...(i.unlock ? ["unlock"] : []), ...(isQuiet(i) ? ["quiet"] : [])];
+  const [view, setView] = useState<"cards" | "board">(() => (localStorage.getItem("loki.backlog.view") === "board" ? "board" : "cards"));
+  const pickView = (v: "cards" | "board") => { setView(v); localStorage.setItem("loki.backlog.view", v); };
   const pass = (i: BItem, skip?: string) =>
     (skip === "area" || area.size === 0 || area.has(i.area)) &&
     (skip === "sprint" || sprint.size === 0 || sprint.has(i.sprint || "none")) &&
@@ -304,6 +309,21 @@ function Backlog({ b, onAsk }: { b: Briefing; onAsk: (p: string) => void }) {
   const areas = Array.from(new Set(items.map((i) => i.area))).sort();
   const opt = (k: string, label: string, test: (i: BItem) => boolean, skip: string, color?: string): Opt => ({ key: k, label, n: items.filter((i) => pass(i, skip) && test(i)).length, color });
   const totalH = shown.reduce((n, i) => n + hours(i.estimate), 0);
+  const card = (i: BItem) => (
+    <article key={`${i.area}/${i.name}`} className={`db-card${isQuiet(i) ? " bl-quiet" : ""}`} style={{ ["--c" as string]: AREA_COLOR[i.area] ?? "#9085e9" }}>
+      <h4><button type="button" className="bi-name" onClick={() => setOpenItem(i)}>{i.name}</button> <a className="bi-ext" {...href(i.link)} title="Open in Obsidian" aria-label="Open in Obsidian">↗</a></h4>
+      <div className="mx-tags">
+        <span className="mx-chip cat" style={{ ["--cat" as string]: AREA_COLOR[i.area] }}><i />{i.area}</span>
+        {i.estimate && <span className="mx-chip">{i.estimate}</span>}
+        {i.status && <span className="mx-chip">{i.status}</span>}
+        {i.sprint === "active" && <span className="mx-chip urg urg-priority">◆ Active</span>}
+        {i.sprint === "queue" && <span className="mx-chip">Queued</span>}
+        {isQuiet(i) && <span className="mx-chip" title="Days since the note was last edited">untouched {quietDays(i)}d</span>}
+      </div>
+      {i.next_action ? <p><b>Start:</b> {i.next_action}</p> : <p className="mx-meta">No next action yet.</p>}
+      {i.unlock && <p className="mx-meta">Unlocks: {i.unlock}</p>}
+    </article>
+  );
   return (
     <Shell b={b} onAsk={onAsk}>
       <Kpis items={[
@@ -311,6 +331,7 @@ function Backlog({ b, onAsk }: { b: Briefing; onAsk: (p: string) => void }) {
         { n: items.filter((i) => i.sprint === "active").length, label: "Active this sprint", onClick: () => setSprint(new Set(["active"])) },
         { n: items.filter((i) => i.sprint === "queue").length, label: "Queued", onClick: () => setSprint(new Set(["queue"])) },
         { n: items.filter((i) => !i.next_action).length, label: "Without a next action", tone: "warn", onClick: () => setHas(new Set(["no_next"])) },
+        { n: items.filter(isQuiet).length, label: `Untouched ${QUIET_DAYS}+ days`, onClick: () => setHas(new Set(["quiet"])) },
         { n: `${Math.round(totalH * 10) / 10}h`, label: "Estimated (shown)" },
       ]} />
       <div className="mx-charts">
@@ -321,25 +342,32 @@ function Backlog({ b, onAsk }: { b: Briefing; onAsk: (p: string) => void }) {
         <div className="mx-slicers-head"><h3>Filter</h3><input className="nw-search" style={{ maxWidth: 280 }} type="search" placeholder="Search items…" value={q} onChange={(e) => setQ(e.target.value)} /></div>
         <Pills title="Area" opts={areas.map((a) => opt(a, a, (i) => i.area === a, "area", AREA_COLOR[a]))} active={area} onToggle={flip(area, setArea)} />
         <Pills title="Sprint" opts={[opt("active", "Active", (i) => i.sprint === "active", "sprint"), opt("queue", "Queued", (i) => i.sprint === "queue", "sprint"), opt("none", "Not in sprint", (i) => !i.sprint, "sprint")]} active={sprint} onToggle={flip(sprint, setSprint)} />
-        <Pills title="Has" opts={[opt("next", "Next action", (i) => !!i.next_action, "has"), opt("no_next", "No next action", (i) => !i.next_action, "has"), opt("est", "Estimate", (i) => !!i.estimate, "has"), opt("unlock", "Unlocks something", (i) => !!i.unlock, "has")]} active={has} onToggle={flip(has, setHas)} />
+        <Pills title="Has" opts={[opt("next", "Next action", (i) => !!i.next_action, "has"), opt("no_next", "No next action", (i) => !i.next_action, "has"), opt("est", "Estimate", (i) => !!i.estimate, "has"), opt("unlock", "Unlocks something", (i) => !!i.unlock, "has"), opt("quiet", `Untouched ${QUIET_DAYS}+ days`, isQuiet, "has")]} active={has} onToggle={flip(has, setHas)} />
       </div>
-      <p className="mx-toolbar">{shown.length} of {items.length} items</p>
-      <div className="db-cards">
-        {shown.map((i) => (
-          <article key={`${i.area}/${i.name}`} className="db-card" style={{ ["--c" as string]: AREA_COLOR[i.area] ?? "#9085e9" }}>
-            <h4><button type="button" className="bi-name" onClick={() => setOpenItem(i)}>{i.name}</button> <a className="bi-ext" {...href(i.link)} title="Open in Obsidian" aria-label="Open in Obsidian">↗</a></h4>
-            <div className="mx-tags">
-              <span className="mx-chip cat" style={{ ["--cat" as string]: AREA_COLOR[i.area] }}><i />{i.area}</span>
-              {i.estimate && <span className="mx-chip">{i.estimate}</span>}
-              {i.status && <span className="mx-chip">{i.status}</span>}
-              {i.sprint === "active" && <span className="mx-chip urg urg-priority">◆ Active</span>}
-              {i.sprint === "queue" && <span className="mx-chip">Queued</span>}
-            </div>
-            {i.next_action ? <p><b>Start:</b> {i.next_action}</p> : <p className="mx-meta">No next action yet.</p>}
-            {i.unlock && <p className="mx-meta">Unlocks: {i.unlock}</p>}
-          </article>
-        ))}
+      <div className="mx-toolbar bl-toolbar">
+        <span>{shown.length} of {items.length} items</span>
+        <div className="bl-view" role="group" aria-label="Layout">
+          <button type="button" className={view === "cards" ? "on" : ""} aria-pressed={view === "cards"} onClick={() => pickView("cards")}>Cards</button>
+          <button type="button" className={view === "board" ? "on" : ""} aria-pressed={view === "board"} onClick={() => pickView("board")}>Board</button>
+        </div>
       </div>
+      {view === "cards" ? (
+        <div className="db-cards">{shown.map(card)}</div>
+      ) : (
+        <div className="bl-board">
+          {Array.from(new Set(shown.map((i) => i.area))).sort().map((k) => {
+            const label = k;
+            const rank = (i: BItem) => (i.sprint === "active" ? 0 : i.sprint === "queue" ? 1 : isQuiet(i) ? 3 : 2);
+            const col = shown.filter((i) => i.area === k).sort((x, y) => rank(x) - rank(y) || (y.mtime ?? 0) - (x.mtime ?? 0));
+            return (
+              <section key={label} className="bl-col" style={{ ["--c" as string]: AREA_COLOR[k] ?? "#9085e9" }}>
+                <h3>{label} <small>{col.length}</small></h3>
+                {col.map(card)}
+                              </section>
+            );
+          })}
+        </div>
+      )}
       {openItem && <BacklogItem path={openItem.path} name={openItem.name} onClose={() => setOpenItem(null)} />}
     </Shell>
   );
