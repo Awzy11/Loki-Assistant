@@ -45,12 +45,13 @@ import ContextPanel, { ContextChip } from "./ContextPanel";
 import Reports from "./Reports";
 import NeedsYouPage from "./NeedsYou";
 import HomePage from "./HomePage";
+import { MAX_PHOTOS, photoData, shrinkPhoto } from "./photos";
 import NeedsPage from "./NeedsPage";
 import BriefingPage from "./BriefingPage";
 import MailReviewPage from "./MailReviewPage";
 import MailDashboard from "./MailDashboard";
 import CaptureDock from "./CaptureDock";
-import { IconAuto, IconCamera, IconCloud, IconLock, IconQueue, IconSend, IconStop, IconVoice } from "./ComposerIcons";
+import { IconAuto, IconCamera, IconCloud, IconPhoto, IconLock, IconQueue, IconSend, IconStop, IconVoice } from "./ComposerIcons";
 import NewsDashboard from "./NewsDashboard";
 import BreachWatch from "./BreachWatch";
 import LeadsDashboard from "./LeadsDashboard";
@@ -204,6 +205,21 @@ function App() {
   // "Staged, not sent yet" (rather than capturing-and-sending in one step) so you can see
   // what's about to go out and back out before it's actually attached to a turn.
   const [pendingScreenshot, setPendingScreenshot] = useState<string | null>(null);
+  const [photos, setPhotos] = useState<string[]>([]); // data: URLs, shrunk, waiting for the next message
+  const photoInputRef = useRef<HTMLInputElement>(null);
+  const addPhotos = async (files: Iterable<Blob>) => {
+    const list = Array.from(files).filter((f) => f.type.startsWith("image/"));
+    if (!list.length) return;
+    try {
+      const shrunk = await Promise.all(list.map((f) => shrinkPhoto(f)));
+      setPhotos((cur) => {
+        if (cur.length + shrunk.length > MAX_PHOTOS) setError(`Up to ${MAX_PHOTOS} photos per message.`);
+        return [...cur, ...shrunk].slice(0, MAX_PHOTOS);
+      });
+    } catch {
+      setError("Couldn't read that photo. Try a JPEG or PNG.");
+    }
+  };
   const [capturing, setCapturing] = useState(false);
   const [screenCaptureAvailable, setScreenCaptureAvailable] = useState(false);
   const bottomRef = useRef<HTMLDivElement>(null);
@@ -664,8 +680,14 @@ function App() {
   }, []);
 
   async function send(override?: string) {
-    const message = (override ?? input).trim();
-    if (!message) return;
+    const typed = (override ?? input).trim();
+    const withPhotos = override === undefined && photos.length > 0;
+    if (!typed && !withPhotos) return;
+    const message = typed || "(photo)";
+    if ((sending || remoteBusy) && withPhotos) {
+      setError("Photos send once Loki finishes this reply — they'll wait here.");
+      return;
+    }
     if (sending || remoteBusy) {
       // A reply is still running: queue this one instead of dropping it.
       setQueue((q) => [...q, { id: Date.now() + Math.random(), sid: getCurrentSessionId() ?? "", text: message }]);
@@ -677,11 +699,14 @@ function App() {
       clearConversation();
       return;
     }
-    const images = pendingScreenshot ? [pendingScreenshot] : [];
+    const sentPhotos = withPhotos ? photos.map(photoData) : [];
+    const images = [...(pendingScreenshot ? [pendingScreenshot] : []), ...sentPhotos];
     if (override === undefined) setInput("");
     setPendingScreenshot(null);
+    if (withPhotos) setPhotos([]);
     setError(null);
-    setHistory((h) => [...h, { role: "user", content: images.length ? `${message}\n\n📎 screenshot attached` : message, at: nowStamp() }]);
+    const note = [pendingScreenshot ? "screenshot" : "", sentPhotos.length ? `${sentPhotos.length} photo${sentPhotos.length > 1 ? "s" : ""}` : ""].filter(Boolean).join(" + ");
+    setHistory((h) => [...h, { role: "user", content: images.length ? `${typed}${typed ? "\n\n" : ""}📎 ${note} attached` : message, at: nowStamp() }]);
     setSending(true);
     setLiveBlocks([]);
     setLiveStatus(null);
@@ -943,6 +968,17 @@ function App() {
         />
       )}
 
+      {photos.length > 0 && (
+        <div className="loki-photos-pending" aria-label="Photos to send">
+          {photos.map((src, i) => (
+            <span key={i} className="loki-photo-thumb">
+              <img src={src} alt={`Photo ${i + 1}`} />
+              <button type="button" aria-label={`Remove photo ${i + 1}`} title="Remove" onClick={() => setPhotos((p) => p.filter((_, j) => j !== i))}>×</button>
+            </span>
+          ))}
+        </div>
+      )}
+
       {pendingScreenshot && (
         <div className="loki-screenshot-pending">
           📎 Screenshot attached — will send with your next message.{" "}
@@ -1045,6 +1081,28 @@ function App() {
         )}
         <button
           type="button"
+          className="loki-photo-btn loki-icon-btn"
+          title="Add photos"
+          aria-label="Add photos"
+          disabled={sending || photos.length >= MAX_PHOTOS}
+          onClick={() => photoInputRef.current?.click()}
+        >
+          <IconPhoto />
+        </button>
+        <input
+          ref={photoInputRef}
+          type="file"
+          accept="image/*"
+          multiple
+          hidden
+          onChange={(e) => {
+            const files = e.currentTarget.files;
+            if (files) void addPhotos(Array.from(files));
+            e.currentTarget.value = "";
+          }}
+        />
+        <button
+          type="button"
           className="loki-voice-open loki-icon-btn"
           title="Voice mode: talk with Loki out loud"
           aria-label="Open voice mode"
@@ -1065,6 +1123,13 @@ function App() {
           autoFocus
           rows={1}
           value={input}
+          onPaste={(e) => {
+            const imgs = Array.from(e.clipboardData.files).filter((f) => f.type.startsWith("image/"));
+            if (imgs.length) {
+              e.preventDefault();
+              void addPhotos(imgs);
+            }
+          }}
           onChange={(e) => {
             setInput(e.currentTarget.value);
             setSlashIndex(0);
@@ -1120,7 +1185,7 @@ function App() {
             <IconStop />
           </button>
         ) : (
-          <button type="submit" className="loki-send" disabled={!input.trim()} title={remoteBusy ? "Queue" : "Send"} aria-label={remoteBusy ? "Queue message" : "Send"}>
+          <button type="submit" className="loki-send" disabled={!input.trim() && !photos.length} title={remoteBusy ? "Queue" : "Send"} aria-label={remoteBusy ? "Queue message" : "Send"}>
             {remoteBusy ? <IconQueue /> : <IconSend />}
           </button>
         )}

@@ -906,7 +906,7 @@ impl Core {
             let mut user_msg = if images.is_empty() {
                 Message::user(message.clone())
             } else {
-                Message::user_with_images(message.clone(), images)
+                Message::user_with_images(message.clone(), images.clone())
             };
             if let Some(e) = &expansion {
                 // The model gets the full instructions; people (UI, vault log, title) see `/bod`.
@@ -1042,7 +1042,7 @@ impl Core {
                         };
                         let r = self
                             .claude
-                            .run_routine_turn(&claude_session_id, &outgoing, is_new_session, sink, bridge_session.as_ref())
+                            .run_routine_turn(&claude_session_id, &outgoing, &images, is_new_session, sink, bridge_session.as_ref())
                             .await;
                         // A persisted session id the CLI no longer knows: start fresh, once.
                         if let Err(e) = &r {

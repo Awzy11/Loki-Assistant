@@ -205,6 +205,7 @@ impl ClaudeClient {
         &self,
         claude_session_id: &str,
         message: &str,
+        images: &[String],
         is_new_session: bool,
         sink: Option<&EventSink>,
         bridge: Option<&BridgeSession<'_>>,
@@ -220,14 +221,17 @@ impl ClaudeClient {
 
         // stream-json + --verbose + --include-partial-messages: one JSON object per line —
         // text deltas, tool_use / tool_result blocks, rate-limit info, and a final `result`.
-        let mut args = vec![
-            "-p".to_string(),
-            message.to_string(),
-            "--output-format".to_string(),
-            "stream-json".to_string(),
-            "--verbose".to_string(),
-            "--include-partial-messages".to_string(),
-        ];
+        // With photos attached, the message goes in on stdin as one stream-json user message
+        // (image blocks, then the text) — the only way the CLI takes images in print mode.
+        let stdin_message = (!images.is_empty()).then(|| image_message(message, images));
+        let mut args = vec!["-p".to_string()];
+        if stdin_message.is_some() {
+            args.push("--input-format".to_string());
+            args.push("stream-json".to_string());
+        } else {
+            args.push(message.to_string());
+        }
+        args.extend(["--output-format", "stream-json", "--verbose", "--include-partial-messages"].map(String::from));
         if is_new_session {
             args.push("--session-id".to_string());
         } else {
@@ -293,7 +297,7 @@ impl ClaudeClient {
         let mut cmd = Command::new(&self.config.binary_path);
         cmd.args(&args)
             .current_dir(working_dir)
-            .stdin(Stdio::null())
+            .stdin(if stdin_message.is_some() { Stdio::piped() } else { Stdio::null() })
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             // Dropping this future (client disconnected / Stop pressed) must not leave a
@@ -306,6 +310,12 @@ impl ClaudeClient {
                 self.config.binary_path
             )
         })?;
+        if let (Some(line), Some(mut stdin)) = (stdin_message, child.stdin.take()) {
+            use tokio::io::AsyncWriteExt;
+            stdin.write_all(line.as_bytes()).await?;
+            stdin.write_all(b"\n").await?;
+            drop(stdin); // EOF: one message, then the CLI finishes the turn
+        }
         let stdout = child.stdout.take().expect("piped");
         let mut stderr = child.stderr.take().expect("piped");
         let stderr_task = tokio::spawn(async move {
@@ -522,5 +532,35 @@ mod activity_tests {
         st.handle_line(r#"{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t1","name":"mcp__obsidian__obsidian_delete_file","input":{"filepath":"a.md"}}]}}"#, None);
         st.handle_line(r#"{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t1","is_error":true,"content":"nope"}]}}"#, None);
         assert!(!st.done_writes[0].2);
+    }
+}
+
+/// One stream-json user message for the CLI's stdin: each photo as an image block, then the text.
+/// The media type is read from the image's first bytes (JPEG, PNG, GIF or WebP; JPEG otherwise).
+fn image_message(text: &str, images: &[String]) -> String {
+    let media = |b64: &str| match b64.get(..4).unwrap_or("") {
+        "iVBO" => "image/png",
+        "R0lG" => "image/gif",
+        "UklG" => "image/webp",
+        _ => "image/jpeg",
+    };
+    let mut content: Vec<serde_json::Value> = images
+        .iter()
+        .map(|b| serde_json::json!({ "type": "image", "source": { "type": "base64", "media_type": media(b), "data": b } }))
+        .collect();
+    content.push(serde_json::json!({ "type": "text", "text": if text.trim().is_empty() { "(photo)" } else { text } }));
+    serde_json::json!({ "type": "user", "message": { "role": "user", "content": content } }).to_string()
+}
+
+#[cfg(test)]
+mod image_message_tests {
+    #[test]
+    fn photos_become_image_blocks_before_the_text() {
+        let v: serde_json::Value = serde_json::from_str(&super::image_message("what is this?", &["/9j/AAA".into(), "iVBORw0".into()])).unwrap();
+        let c = v["message"]["content"].as_array().unwrap();
+        assert_eq!(c.len(), 3);
+        assert_eq!(c[0]["source"]["media_type"], "image/jpeg");
+        assert_eq!(c[1]["source"]["media_type"], "image/png");
+        assert_eq!(c[2]["text"], "what is this?");
     }
 }
