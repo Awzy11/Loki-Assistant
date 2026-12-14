@@ -336,6 +336,7 @@ pub fn router(core: Arc<Core>, static_dir: Option<PathBuf>) -> Router {
         .route("/api/v1/news/geo", get(v1_news_geo))
         .route("/api/v1/news/render", post(v1_news_render))
         .route("/api/v1/ai/fabric", post(v1_ai_fabric))
+        .route("/api/v1/ai/claude", post(v1_ai_claude))
         .route("/api/v1/workflows/run", post(v1_workflow_run))
         .route("/api/v1/tools/call", post(v1_tools_call))
         .route("/api/v1/routines", get(v1_routines))
@@ -1424,6 +1425,22 @@ async fn local_chat(client: &reqwest::Client, model: &str, messages: Vec<serde_j
         return Err("the local model did not return valid JSON".into());
     }
     Ok(text)
+}
+
+#[derive(Deserialize)]
+struct AiClaudeRequest {
+    prompt: String,
+    #[serde(default)]
+    model: Option<String>,
+}
+
+/// `POST /api/v1/ai/claude` — one tool-less Claude call (bearer token). Used by OPT Planner's admin adjudication button.
+async fn v1_ai_claude(State(core): State<Arc<Core>>, Json(req): Json<AiClaudeRequest>) -> Json<serde_json::Value> {
+    let model = req.model.filter(|m| matches!(m.as_str(), "sonnet" | "opus" | "haiku")).unwrap_or_else(|| "opus".into());
+    match core.ask_claude_oneshot(&req.prompt, &model).await {
+        Ok(text) => Json(serde_json::json!({ "ok": true, "text": text, "model": model, "error": "" })),
+        Err(e) => Json(serde_json::json!({ "ok": false, "text": "", "model": model, "error": e })),
+    }
 }
 
 #[derive(Deserialize)]

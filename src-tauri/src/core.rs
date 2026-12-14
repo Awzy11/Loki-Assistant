@@ -1404,6 +1404,12 @@ impl Core {
         crate::lessons::settings().auto == "all_local"
     }
 
+    /// One tool-less Claude call for outside apps (OPT Planner adjudication). No session, no history, no tools.
+    pub async fn ask_claude_oneshot(&self, prompt: &str, model: &str) -> Result<String, String> {
+        let args: Vec<String> = ["--tools", "", "--setting-sources", "", "--no-session-persistence", "--model", model].iter().map(|s| s.to_string()).collect();
+        self.claude.ask_with(prompt, &args, None).await.map_err(|e| format!("Claude call failed: {e}"))
+    }
+
     /// Claude reviews one assistant message. Refuses privacy-flagged turns.
     pub async fn audit_turn(&self, session_id: &str, index: usize, auto: bool) -> Result<crate::audit::AuditRecord, String> {
         self.ensure_session_seeded(session_id).await;
