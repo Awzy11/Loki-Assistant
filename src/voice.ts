@@ -46,9 +46,11 @@ export class VoiceMic {
   /** Push-to-talk: while true, everything is recorded regardless of level. */
   forced = false;
   private o: Required<VadOptions>;
+  /** How long a silence ends the turn (ms). Settable while running. */
+  set endMs(ms: number) { this.o.endMs = ms; }
 
   constructor(private ev: MicEvents, opts: VadOptions = {}) {
-    this.o = { startMs: 160, endMs: 750, prerollMs: 300, maxUtteranceMs: 30000, ...opts };
+    this.o = { startMs: 160, endMs: 1800, prerollMs: 300, maxUtteranceMs: 60000, ...opts };
   }
 
   async start() {

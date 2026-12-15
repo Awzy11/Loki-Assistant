@@ -24,6 +24,24 @@ export default function RoutineForm({ kind }: { kind: RoutineKind }) {
   const asked = useRef(new Set<DraftField>());
   const live = useRef<{ values: FormValues | null; edits: Edits }>({ values: null, edits: {} });
   const run = useContext(RunContext);
+  // Morning form: is yesterday's close-out still empty? (Evenings closed in chat sometimes skip it, and that day's record is lost.)
+  const [openClose, setOpenClose] = useState<{ date: string; missing: string[] } | null>(null);
+  useEffect(() => {
+    if (kind !== "bod" || !data?.date) return;
+    const d = new Date(`${data.date}T12:00:00`);
+    d.setDate(d.getDate() - 1);
+    const y = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+    getRoutineForm("eod", y).then((r) => {
+      if (!r.exists) return setOpenClose(null);
+      const v = r.values;
+      const missing = [
+        !v.tasks.some((t) => t.done) && !v.extra.trim() ? "Done" : "",
+        !v.watch_happened.trim() && !v.strive_happened.trim() ? "Forecast vs actual" : "",
+        !v.day_in_brief.trim() && !v.pace && !v.depletion_state ? "Reflection" : "",
+      ].filter(Boolean);
+      setOpenClose(missing.length ? { date: y, missing } : null);
+    }).catch(() => setOpenClose(null));
+  }, [kind, data?.date]);
 
   const fetchForm = (d: string) => {
     setErr("");
@@ -157,6 +175,12 @@ export default function RoutineForm({ kind }: { kind: RoutineKind }) {
     <form className="loki-page rf" onSubmit={(e) => { e.preventDefault(); void save(); }}>
       {head}
       {!data.exists && <p className="mx-meta">There's no note for {data.date} yet. Saving creates it from your template.</p>}
+      {openClose && (
+        <p className="rf-openclose">
+          Yesterday's close-out still has empty parts ({openClose.missing.join(", ")}).{" "}
+          <button type="button" className="loki-chipbtn" onClick={() => navigate(`/routine/eod?date=${openClose.date}`)}>Fill in yesterday's evening form</button>
+        </p>
+      )}
       {kind === "bod" ? (
         <>
           <section className="mx-card">

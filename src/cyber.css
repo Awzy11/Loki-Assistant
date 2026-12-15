@@ -390,3 +390,16 @@ a { color: var(--accent-2); }
 .mt-vocab textarea{width:100%;box-sizing:border-box;margin:6px 0 4px}
 .mt-vocab .mt-btn{margin-top:6px}
 .mt-card.mt-vocab{padding:10px 16px}
+.rf-openclose{border:1px solid var(--border,#2a3340);border-left:3px solid var(--accent);border-radius:8px;padding:8px 12px;display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:0 0 10px}
+
+/* ---------- Calm layout (opt-in; rail leaf button) ---------- */
+html.calm .edge-art { display: none; }
+html.calm *, html.calm *::before, html.calm *::after { animation: none !important; transition: none !important; text-shadow: none !important; }
+html.calm .hd-card, html.calm .mx-card, html.calm .db-card { box-shadow: none !important; }
+html.calm .hd-recs, html.calm .hd-weather, html.calm .hd-mail, html.calm .hd-fit, html.calm .hd-news, html.calm .hd-glance, html.calm .hd-backlog { display: none !important; }
+html.calm .hd-hero { background-image: none !important; min-height: 0; }
+html.calm .hd-hero-shade { display: none; }
+html.calm .hd-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+html.calm .rail-sep { opacity: .3; }
+html.calm .rail-badge:not(:where([data-keep])) { background: var(--muted, #556); }
+@media (max-width: 700px) { html.calm .hd-grid { grid-template-columns: 1fr; } }

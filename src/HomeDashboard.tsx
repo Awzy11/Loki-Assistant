@@ -306,7 +306,7 @@ export default function HomeDashboard({ data, now, onAsk, refresh }: { data: Nee
       </div>
 
       <div className="hd-glance">
-        {signals && (
+        {false && signals && ( /* Markets tile archived 2026-12-14 (not in use); the Signals page still works at /b/signals */
           <button type="button" className="hd-tile" onClick={() => navigate(`/b/${slugOf("signals")}`)}>
             <small>Markets</small>
             {rowsOf(signals).slice(0, 3).map((r, i) => (

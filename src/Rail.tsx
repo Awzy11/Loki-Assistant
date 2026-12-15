@@ -1,4 +1,5 @@
 import { useState, type MouseEvent } from "react";
+import { useCalm } from "./calm";
 import { useBreachUnread } from "./BreachWatch";
 import { navigate, type Route } from "./router";
 import type { NeedsYou } from "./transport";
@@ -25,6 +26,7 @@ const PATHS: Record<string, string> = {
   signals: "M12 12h.01M8.5 8.5a5 5 0 0 0 0 7M15.5 8.5a5 5 0 0 1 0 7M5.6 5.6a9 9 0 0 0 0 12.8M18.4 5.6a9 9 0 0 1 0 12.8",
   zotero: "M4 5a2 2 0 0 1 2-2h12v18H6a2 2 0 0 1-2-2zM4 17a2 2 0 0 1 2-2h12M9 7h6",
   meeting: "M12 3a3 3 0 0 1 3 3v5a3 3 0 0 1-6 0V6a3 3 0 0 1 3-3zM6 11a6 6 0 0 0 12 0M12 17v4M8 21h8",
+  calm: "M12 21c-4-3-7-6.5-7-10.5A7 7 0 0 1 12 4a7 7 0 0 1 7 6.5c0 4-3 7.5-7 10.5zM12 4v17",
   breach: "M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6zM12 8v5M12 16h.01",
   wrench: "M14.7 6.3a4 4 0 0 0-5.4 5.4L3 18l3 3 6.3-6.3a4 4 0 0 0 5.4-5.4l-2.6 2.6-2.4-.6-.6-2.4z",
   more: "M5 12h.01M12 12h.01M19 12h.01",
@@ -55,9 +57,7 @@ const KNOW: Item[] = [
   { key: "fitness", label: "Fitness", href: "/b/training", on: (r) => brief("training")(r) || brief("rhythm")(r) },
   { key: "weather", label: "Weather", href: "/b/weather", on: brief("weather") },
   { key: "network", label: "Network", href: "/b/network", on: brief("network") },
-  { key: "leads", label: "Leads", href: "/leads", on: (r) => r.name === "leadsdash" },
   { key: "trends", label: "Trends", href: "/b/trends", on: brief("trends") },
-  { key: "signals", label: "Signals", href: "/b/signals", on: brief("signals") },
   { key: "zotero", label: "Zotero", href: "/b/zotero", on: brief("zotero") },
 ];
 const PLAN: Item[] = [
@@ -90,6 +90,7 @@ export default function Rail({ route, data, onTroubleshoot }: { route: Route; da
     onBlur: () => setTip(null),
   });
   const [sheet, setSheet] = useState(false);
+  const [calm, toggleCalm] = useCalm();
   const go = (href: string) => { setSheet(false); navigate(href); };
   const btn = (it: Item, tipped = false) => (
     <button type="button" key={it.key} className={`rail-btn ${it.on(route, today) ? "on" : ""}`} onClick={() => go(it.href)} aria-label={it.label} {...(tipped ? hover(it.label) : { title: it.label })}>
@@ -110,6 +111,7 @@ export default function Rail({ route, data, onTroubleshoot }: { route: Route; da
         <span className="rail-sep" />
         {PLAN.map((it) => btn(it, true))}
         <span className="rail-grow" />
+        <button type="button" className={`rail-btn ${calm ? "on" : ""}`} onClick={toggleCalm} aria-pressed={calm} aria-label="Calm layout" {...hover(calm ? "Calm layout: on" : "Calm layout")}><RailIcon name="calm" /></button>
         <button type="button" className="rail-btn" onClick={onTroubleshoot} aria-label="Troubleshoot" {...hover("Troubleshoot")}><RailIcon name="wrench" /></button>
         {SYS.map((it) => btn(it, true))}
       </nav>
@@ -126,6 +128,7 @@ export default function Rail({ route, data, onTroubleshoot }: { route: Route; da
                 <RailIcon name={it.key} size={24} /><span>{it.label}</span>
               </button>
             ))}
+            <button type="button" className={`tab-sheet-btn ${calm ? "on" : ""}`} aria-pressed={calm} onClick={toggleCalm}><RailIcon name="calm" size={24} /><span>{calm ? "Calm: on" : "Calm layout"}</span></button>
             <button type="button" className="tab-sheet-btn" onClick={() => { setSheet(false); onTroubleshoot(); }}><RailIcon name="wrench" size={24} /><span>Troubleshoot</span></button>
           </div>
         </div>

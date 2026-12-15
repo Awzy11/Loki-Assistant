@@ -2,7 +2,7 @@ import { navigate, slugOf, type Route } from "./router";
 import type { NeedsYou } from "./transport";
 
 /** Order of the page buttons, and what each is called in the strip. */
-export const NAV_ORDER = ["start", "shape", "week", "weather", "mail", "news", "leads", "trends", "workflows", "backlog", "finance", "zotero", "signals", "countdowns", "rhythm", "saved", "network", "loki"];
+export const NAV_ORDER = ["start", "shape", "week", "weather", "mail", "news", "trends", "workflows", "backlog", "finance", "zotero", "countdowns", "rhythm", "saved", "network", "loki"];
 export const BRIEF_NAMES: Record<string, string> = {
   start: "Start",
   shape: "Day",

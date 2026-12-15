@@ -2052,10 +2052,27 @@ impl Core {
         }
     }
 
-    /// A day's note, or a new one made from the daily template (not yet written).
+    /// Where a day's note lives: `10 - Daily/`, or the weekly archive once /eow has filed the week. A day with no note yet
+    /// gets the `10 - Daily/` path. (Without this, a form for a filed day showed a blank template and saving made a duplicate.)
+    pub(crate) async fn day_note_path(&self, date: &str) -> String {
+        let p = crate::profile::get();
+        let live = p.daily_path(date);
+        if matches!(self.read_if_there(&live).await, Ok(Some(_))) {
+            return live;
+        }
+        if let Some(week) = conversation_log::date_format_for(date, "%G-W%V") {
+            let filed = p.archived_daily_path(&week, date);
+            if matches!(self.read_if_there(&filed).await, Ok(Some(_))) {
+                return filed;
+            }
+        }
+        live
+    }
+
+    /// A day's note (from `10 - Daily/` or the weekly archive), or a new one made from the daily template (not yet written).
     pub(crate) async fn note_or_template(&self, date: &str) -> Result<(String, bool), String> {
         let p = crate::profile::get();
-        if let Some(t) = self.read_if_there(&p.daily_path(date)).await? {
+        if let Some(t) = self.read_if_there(&self.day_note_path(date).await).await? {
             return Ok((t, true));
         }
         let template = self.read_if_there(&p.daily_template_path()).await?.ok_or("the daily note template is missing")?;
@@ -2104,7 +2121,7 @@ impl Core {
             if rf::placeholder(&x) { String::new() } else { x }
         };
         Ok(serde_json::json!({
-            "kind": kind, "date": date, "path": crate::profile::get().daily_path(&date), "exists": exists, "values": v,
+            "kind": kind, "date": date, "path": self.day_note_path(&date).await, "exists": exists, "values": v,
             "yesterday": { "done": rf::bullets(&yesterday, &n.end_of_day, "Done"), "carry": y(&n.reflection, "Carry into tomorrow") },
             "today_events": rf::event_blocks(&events, &date), "tomorrow_events": rf::event_blocks(&events, &after), "routines_section": n.routines,
         }))
@@ -2115,7 +2132,7 @@ impl Core {
         use crate::routine_forms as rf;
         let (before, date, after) = Self::form_day(kind, date)?;
         let n = rf::Names::from_profile();
-        let path = crate::profile::get().daily_path(&date);
+        let path = self.day_note_path(&date).await;
         let (note, exists) = self.note_or_template(&date).await?;
         // Captures not dealt with yesterday come forward into today's note (the evening form usually did it already).
         let new = if kind == "bod" {

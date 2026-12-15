@@ -599,7 +599,9 @@ pub fn open_captures(note: &str, n: &Names) -> Vec<String> {
             if t.starts_with("- [x]") || t.starts_with("- [X]") {
                 return None;
             }
-            let rest = t.strip_prefix("- [ ]").or_else(|| t.strip_prefix("- ")).or_else(|| t.strip_prefix("* "))?;
+            // Bullets, plus the timed lines other capture paths write ("**15:06** — text", from the wearable and chat).
+            let timed = (t.starts_with("**") && t.get(2..7).is_some_and(|h| h.as_bytes()[2] == b':' && h.chars().filter(char::is_ascii_digit).count() == 4)).then_some(t);
+            let rest = t.strip_prefix("- [ ]").or_else(|| t.strip_prefix("- ")).or_else(|| t.strip_prefix("* ")).or(timed)?;
             let s = tag.replace(rest.trim(), "").trim().to_string();
             (!s.is_empty()).then_some(s)
         })
@@ -862,6 +864,14 @@ mod tests {
         let other = Values { tomorrow: vec!["X".into()], tomorrow_watch: "Else".into(), ..Default::default() };
         let again = apply_tomorrow(&out, &other, &[], &[("School".to_string(), "File the claim".to_string())], "Sun.", &n).unwrap();
         assert_eq!(again, out, "nothing already there is replaced");
+    }
+
+    #[test]
+    fn timed_captures_from_other_paths_are_carried_too() {
+        let n = names();
+        let note = "## Captures\n*Fleeting thoughts, ideas, or observations*\n**15:06** — Change COA criteria for step two\n- 1933 Talk to Alex about the meal train\n- [x] done thing\n\n---\n";
+        let got = open_captures(note, &n);
+        assert_eq!(got, vec!["**15:06** — Change COA criteria for step two".to_string(), "1933 Talk to Alex about the meal train".to_string()]);
     }
 
     #[test]

@@ -49,6 +49,12 @@ export default function VoiceMode(p: VoiceModeProps) {
   const [err, setErr] = useState<string | null>(null);
   const [handsFree, setHandsFree] = useState(() => localStorage.getItem("loki_voice_handsfree") !== "0");
   const [bargeIn, setBargeIn] = useState(() => localStorage.getItem("loki_voice_bargein") !== "0");
+  // How long a pause ends your turn. Short cut people off mid-thought in the car (12/13), so the default is 1.8 s.
+  const [pauseMs, setPauseMs] = useState(() => Number(localStorage.getItem("loki_voice_pause_ms")) || 1800);
+  useEffect(() => {
+    localStorage.setItem("loki_voice_pause_ms", String(pauseMs));
+    if (mic.current) mic.current.endMs = pauseMs;
+  }, [pauseMs]);
   const [level, setLevel] = useState(0);
 
   const mic = useRef<VoiceMic | null>(null);
@@ -149,6 +155,7 @@ export default function VoiceMode(p: VoiceModeProps) {
       onUtterance: (wav) => void onUtterance(wav),
     });
     mic.current = m;
+    m.endMs = Number(localStorage.getItem("loki_voice_pause_ms")) || 1800;
     m.start()
       .then(() => setPhase("listening"))
       .catch((e) => {
@@ -265,6 +272,13 @@ export default function VoiceMode(p: VoiceModeProps) {
         <span className="loki-voice-title">Voice</span>
         <label><input type="checkbox" checked={handsFree} onChange={(e) => setHandsFree(e.target.checked)} /> Hands-free</label>
         <label><input type="checkbox" checked={bargeIn} disabled={!handsFree} onChange={(e) => setBargeIn(e.target.checked)} /> Talk to interrupt</label>
+        <label title="How long you can pause before Loki takes it as the end of what you're saying">Pause
+          <select className="loki-voice-engine" value={pauseMs} onChange={(e) => setPauseMs(Number(e.target.value))} aria-label="Pause before Loki replies">
+            <option value={1000}>Short (1 s)</option>
+            <option value={1800}>Normal (1.8 s)</option>
+            <option value={3000}>Long (3 s)</option>
+          </select>
+        </label>
         {p.engines && p.engines.length > 0 && p.onEngine && (
           <select className="loki-voice-engine" value={p.engine ?? "auto"} onChange={(e) => p.onEngine!(e.target.value)} aria-label="Model for voice">
             {p.engines.map((en) => (
