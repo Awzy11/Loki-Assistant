@@ -75,3 +75,6 @@ path = "src/bin/cli.rs"
 [[bin]]
 name = "loki-routine"
 path = "src/bin/routine.rs"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+webkit2gtk = "3.1"

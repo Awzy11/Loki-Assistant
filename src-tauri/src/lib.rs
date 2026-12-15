@@ -204,9 +204,36 @@ pub fn run() {
                     }
                     tauri::webview::NewWindowResponse::Deny
                 })
-                .build()?;
+                .build()
+                .map(|w| enable_mic(&w))?;
             Ok(())
         })
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
+}
+
+/// WebKitGTK ships with getUserMedia switched off, so the Meeting recorder and voice mode had no
+/// `navigator.mediaDevices` in the desktop window. Switch media streams on and grant the window's own
+/// microphone/camera requests (the window only ever shows the Loki server's origin).
+fn enable_mic(w: &tauri::WebviewWindow) {
+    #[cfg(target_os = "linux")]
+    let _ = w.with_webview(|wv| {
+        use webkit2gtk::glib::object::Cast;
+        use webkit2gtk::{PermissionRequestExt, SettingsExt, WebViewExt};
+        let view = wv.inner();
+        if let Some(settings) = view.settings() {
+            settings.set_enable_media_stream(true);
+            settings.set_enable_mediasource(true);
+        }
+        view.connect_permission_request(|_, req| {
+            if req.downcast_ref::<webkit2gtk::UserMediaPermissionRequest>().is_some() {
+                req.allow();
+                true
+            } else {
+                false
+            }
+        });
+    });
+    #[cfg(not(target_os = "linux"))]
+    let _ = w;
 }
