@@ -188,7 +188,13 @@ pub fn run() {
             let same = move |u: &tauri::Url| matches!(u.scheme(), "about" | "data" | "blob") || (u.scheme() == origin.0 && u.host_str().map(str::to_string) == origin.1 && u.port_or_known_default() == origin.2);
             let (h1, same1) = (app.handle().clone(), same.clone());
             let h2 = app.handle().clone();
+            // Sign the window in with this machine's API token (same file the CLI uses), so a new server address
+            // doesn't ask for a token nobody has written down. Only set when the page has none of its own.
+            let sign_in = dirs_token()
+                .map(|t| format!("try{{if(!localStorage.getItem('loki_api_token'))localStorage.setItem('loki_api_token',{});}}catch(e){{}}", serde_json::to_string(&t).unwrap_or_default()))
+                .unwrap_or_default();
             tauri::WebviewWindowBuilder::new(app, "main", tauri::WebviewUrl::External(url))
+                .initialization_script(&sign_in)
                 .title("Loki")
                 .inner_size(1000.0, 720.0)
                 .on_navigation(move |u| {
@@ -236,4 +242,11 @@ fn enable_mic(w: &tauri::WebviewWindow) {
     });
     #[cfg(not(target_os = "linux"))]
     let _ = w;
+}
+
+fn dirs_token() -> Option<String> {
+    let home = std::env::var_os("XDG_CONFIG_HOME").map(std::path::PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|h| std::path::PathBuf::from(h).join(".config")))?;
+    let t = std::fs::read_to_string(home.join("loki/api_token")).ok()?.trim().to_string();
+    (!t.is_empty()).then_some(t)
 }
