@@ -9,7 +9,7 @@ import { meetingApi, startMeeting, stopMeeting, useMeetingRecorder } from "./mee
 
 type Pack = { id: number; name: string; purpose: string; deliverables: string; agenda: string; glossary: string; engine: string; docs?: number };
 type Doc = { id: number; name: string; status: string; note: string; summary: string; chunks: number };
-type Session = { id: number; pack_id: number; title: string; started: number; ended: number | null; pack_name?: string; last_t1?: number; pending?: number };
+type Session = { id: number; pack_id: number; title: string; vocab?: string; started: number; ended: number | null; pack_name?: string; last_t1?: number; pending?: number };
 type Seg = { seq: number; t0: number; t1: number; text: string };
 type Notes = { topic: string; summary: string[]; decisions: string[]; actions: { what: string; owner: string }[]; numbers: string[]; questions: string[] };
 type Source = { doc: string; locator: string; text?: string; score?: number };
@@ -36,6 +36,12 @@ export default function MeetingPage({ sessionId }: { sessionId?: number }) {
   const [sessions, setSessions] = useState<Session[]>([]);
   const [packId, setPackId] = useState<number | null>(null);
   const [title, setTitle] = useState("");
+  const [vocab, setVocab] = useState<string | null>(null);
+  useEffect(() => {
+    if (!packId) return;
+    setVocab(null);
+    j<{ vocab: string }>(`packs/${packId}/vocab`).then((r) => setVocab(r.vocab)).catch(() => setVocab(""));
+  }, [packId]);
   const [drawer, setDrawer] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -69,7 +75,7 @@ export default function MeetingPage({ sessionId }: { sessionId?: number }) {
     setBusy(true);
     setErr(null);
     try {
-      const id = await startMeeting(packId, title.trim() || `Meeting ${new Date().toLocaleDateString()}`);
+      const id = await startMeeting(packId, title.trim() || `Meeting ${new Date().toLocaleDateString()}`, vocab ?? undefined);
       if (id) navigate(`/meeting/${id}`);
     } catch (e) {
       setErr(/Permission|NotAllowed/i.test(String(e)) ? "Loki needs microphone access to record. Allow it in the browser and try again." : String(e));
@@ -109,6 +115,10 @@ export default function MeetingPage({ sessionId }: { sessionId?: number }) {
             ) : (
               <button type="button" className="mt-btn mt-rec" disabled={!packId || busy} onClick={start}>● Record</button>
             )}
+            <details className="mt-vocab">
+              <summary>Vocabulary hint{vocab ? ` · ${vocab.split(",").length} terms` : ""}</summary>
+              <VocabBox value={vocab ?? ""} onChange={setVocab} />
+            </details>
           </section>
           <section className="mt-card">
             <h3>Past meetings</h3>
@@ -219,6 +229,7 @@ function SessionView({ sid }: { sid: number }) {
         </div>
       </div>
       {(err || rec.error) && live && <p className="mt-err" role="alert">{rec.error ?? err}</p>}
+      {s && <SessionVocab sid={sid} initial={s.vocab ?? ""} />}
 
       <div className="mt-grid">
         <section className="mt-card mt-notes" aria-live="polite">
@@ -286,6 +297,31 @@ function SessionView({ sid }: { sid: number }) {
         </section>
       </div>
     </div>
+  );
+}
+
+function VocabBox({ value, onChange }: { value: string; onChange: (v: string) => void }) {
+  return (
+    <>
+      <p className="mt-dim">Names and terms the speech-to-text should expect, comma-separated. Suggested from the pack's glossary and tags; trim it to what this meeting will use (shorter works better, about 800 characters at most).</p>
+      <textarea rows={4} maxLength={800} value={value} onChange={(e) => onChange(e.currentTarget.value)} />
+      <small className="mt-dim">{value.length}/800</small>
+    </>
+  );
+}
+
+/** The meeting's vocabulary hint, editable while it records: the next chunk uses the saved text. */
+function SessionVocab({ sid, initial }: { sid: number; initial: string }) {
+  const [v, setV] = useState(initial);
+  const [saved, setSaved] = useState(initial);
+  useEffect(() => { setV(initial); setSaved(initial); }, [sid, initial]);
+  const save = () => void meetingApi(`sessions/${sid}/vocab`, json({ vocab: v }, "PUT")).then(() => setSaved(v.trim()));
+  return (
+    <details className="mt-vocab mt-card">
+      <summary>Vocabulary hint{saved ? ` · ${saved.split(",").length} terms` : " · none"}</summary>
+      <VocabBox value={v} onChange={setV} />
+      <button type="button" className="mt-btn" disabled={v.trim() === saved} onClick={save}>Save (applies from the next chunk)</button>
+    </details>
   );
 }
 

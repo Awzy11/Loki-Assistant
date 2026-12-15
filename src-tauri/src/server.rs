@@ -1223,7 +1223,8 @@ pub fn meeting_path_ok(method: &Method, rest: &str) -> bool {
         ["packs", "import"] => post,
         ["packs", id] => num(id) && (get || put),
         ["packs", id, "files"] => num(id) && post,
-        ["packs", id, "search"] => num(id) && get,
+        ["packs", id, "search" | "vocab"] => num(id) && get,
+        ["sessions", id, "vocab"] => num(id) && put,
         ["docs", id] => num(id) && del,
         ["sessions", id] => num(id) && (get || del),
         ["sessions", id, "chunk" | "stop" | "ask"] => num(id) && post,
@@ -2185,7 +2186,7 @@ mod meeting_proxy_tests {
 
     #[test]
     fn only_the_meeting_workers_paths_and_methods_pass() {
-        let ok = [(Method::GET, "packs"), (Method::POST, "packs"), (Method::PUT, "packs/1"), (Method::POST, "packs/1/files"), (Method::POST, "packs/import"), (Method::GET, "packs/1/search"),
+        let ok = [(Method::GET, "packs"), (Method::POST, "packs"), (Method::PUT, "packs/1"), (Method::POST, "packs/1/files"), (Method::POST, "packs/import"), (Method::GET, "packs/1/vocab"), (Method::PUT, "sessions/3/vocab"), (Method::GET, "packs/1/search"),
             (Method::DELETE, "docs/4"), (Method::POST, "sessions"), (Method::DELETE, "sessions/3"), (Method::POST, "sessions/3/chunk"), (Method::POST, "sessions/3/ask"),
             (Method::GET, "sessions/3/notes"), (Method::GET, "sessions/3/audio"), (Method::GET, "engines")];
         for (m, p) in ok { assert!(meeting_path_ok(&m, p), "{m} {p}"); }

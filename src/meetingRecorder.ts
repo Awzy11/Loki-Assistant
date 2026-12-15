@@ -75,10 +75,10 @@ function rotate() {
   if (old) window.setTimeout(() => old.state !== "inactive" && old.stop(), OVERLAP_MS);
 }
 
-export async function startMeeting(packId: number, title: string) {
+export async function startMeeting(packId: number, title: string, vocab?: string) {
   if (state.recording) return;
   stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: true, autoGainControl: true } });
-  const { id } = await (await meetingApi("sessions", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ pack_id: packId, title }) })).json();
+  const { id } = await (await meetingApi("sessions", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ pack_id: packId, title, ...(vocab !== undefined ? { vocab } : {}) }) })).json();
   seq = 0;
   set({ sessionId: id, title, startedAt: Date.now(), recording: true, sent: 0, inFlight: 0, error: null });
   startPiece();
