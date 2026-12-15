@@ -24,6 +24,7 @@ const PATHS: Record<string, string> = {
   trends: "M3 17l6-6 4 4 8-8M15 7h6v6",
   signals: "M12 12h.01M8.5 8.5a5 5 0 0 0 0 7M15.5 8.5a5 5 0 0 1 0 7M5.6 5.6a9 9 0 0 0 0 12.8M18.4 5.6a9 9 0 0 1 0 12.8",
   zotero: "M4 5a2 2 0 0 1 2-2h12v18H6a2 2 0 0 1-2-2zM4 17a2 2 0 0 1 2-2h12M9 7h6",
+  meeting: "M12 3a3 3 0 0 1 3 3v5a3 3 0 0 1-6 0V6a3 3 0 0 1 3-3zM6 11a6 6 0 0 0 12 0M12 17v4M8 21h8",
   breach: "M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6zM12 8v5M12 16h.01",
   wrench: "M14.7 6.3a4 4 0 0 0-5.4 5.4L3 18l3 3 6.3-6.3a4 4 0 0 0 5.4-5.4l-2.6 2.6-2.4-.6-.6-2.4z",
   more: "M5 12h.01M12 12h.01M19 12h.01",
@@ -60,6 +61,7 @@ const KNOW: Item[] = [
   { key: "zotero", label: "Zotero", href: "/b/zotero", on: brief("zotero") },
 ];
 const PLAN: Item[] = [
+  { key: "meeting", label: "Meeting", href: "/meeting", on: (r) => r.name === "meeting" },
   { key: "week", label: "Week", href: "/b/week", on: (r, t) => brief("week")(r) || (r.name === "day" && r.date !== "" && r.date !== t) },
   { key: "backlog", label: "Backlog", href: "/b/backlog", on: brief("backlog") },
   { key: "routines", label: "Routines", href: "/routines", on: (r) => r.name === "routines" },

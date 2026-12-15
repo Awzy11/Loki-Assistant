@@ -51,6 +51,7 @@ import BriefingPage from "./BriefingPage";
 import MailReviewPage from "./MailReviewPage";
 import MailDashboard from "./MailDashboard";
 import CaptureDock from "./CaptureDock";
+import MeetingPage, { MeetingPill } from "./MeetingPage";
 import { IconAuto, IconCamera, IconCloud, IconPhoto, IconLock, IconQueue, IconSend, IconStop, IconVoice } from "./ComposerIcons";
 import NewsDashboard from "./NewsDashboard";
 import BreachWatch from "./BreachWatch";
@@ -143,7 +144,7 @@ function App() {
   routeRef.current = route;
   const queueSid = getCurrentSessionId() ?? "";
   useEffect(() => {
-    const names: Record<string, string> = { home: "Home", needs: "Needs you", needslist: "Needs you", chat: "Chat", improve: "Improve", maildash: "Mail", newsdash: "News", leadsdash: "Leads", mailreview: "Inbox review", reports: "Reports", lessons: "Lessons", settings: "Settings", brief: "Briefing", day: "Day", routine: "Routine", breach: "Breach Watch" };
+    const names: Record<string, string> = { home: "Home", needs: "Needs you", needslist: "Needs you", chat: "Chat", improve: "Improve", maildash: "Mail", newsdash: "News", leadsdash: "Leads", meeting: "Meeting", mailreview: "Inbox review", reports: "Reports", lessons: "Lessons", settings: "Settings", brief: "Briefing", day: "Day", routine: "Routine", breach: "Breach Watch" };
     document.title = route.name === "home" ? "Loki" : `Loki — ${names[route.name] ?? ""}`;
   }, [route.name]);
   const [showTroubleshoot, setShowTroubleshoot] = useState(false);
@@ -849,6 +850,7 @@ function App() {
       {route.name === "maildash" && <MailDashboard />}
       {route.name === "newsdash" && <NewsDashboard data={needs.data} onAsk={askLoki} />}
       {route.name === "leadsdash" && <LeadsDashboard onAsk={askLoki} />}
+      {route.name === "meeting" && <MeetingPage sessionId={route.id} />}
       {route.name === "improve" && <div className="loki-improve"><Lessons /><Reports /></div>}
       {route.name === "reports" && <Reports />}
       {route.name === "lessons" && <Lessons />}
@@ -1196,6 +1198,7 @@ function App() {
     </RefreshContext.Provider>
     </RunContext.Provider>
     <CaptureDock />
+    <MeetingPill onMeetingPage={route.name === "meeting"} />
     </div>
   );
 }

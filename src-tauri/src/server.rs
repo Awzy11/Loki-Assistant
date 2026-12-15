@@ -345,6 +345,7 @@ pub fn router(core: Arc<Core>, static_dir: Option<PathBuf>) -> Router {
         .route("/api/v1/forms/csc/pdf", post(v1_csc_pdf).layer(axum::extract::DefaultBodyLimit::max(15 * 1024 * 1024)))
         .route("/api/v1/forms/{name}", get(v1_form).post(v1_form_post))
         .route("/api/v1/leads/{*rest}", axum::routing::any(v1_leads_proxy))
+        .route("/api/v1/meeting/{*rest}", axum::routing::any(v1_meeting_proxy).layer(axum::extract::DefaultBodyLimit::max(300 * 1024 * 1024)))
         .route("/api/v1/tasks/mark", post(v1_tasks_mark))
         .route("/api/v1/tasks/mark-item", post(v1_tasks_mark_item))
         .route("/api/v1/backlog/item", get(v1_backlog_item).post(v1_backlog_edit))
@@ -1209,6 +1210,61 @@ async fn v1_leads_proxy(method: Method, Path(rest): Path<String>, RawQuery(query
     }
     let bytes = up.bytes().await.map_err(|e| (StatusCode::BAD_GATEWAY, e.to_string()))?;
     Ok((status, headers, bytes).into_response())
+}
+
+/// The meeting worker's (Mimir's) API paths and the methods each allows; everything else is refused before anything is forwarded.
+pub fn meeting_path_ok(method: &Method, rest: &str) -> bool {
+    let seg: Vec<&str> = rest.split('/').collect();
+    let num = |s: &str| !s.is_empty() && s.len() < 10 && s.chars().all(|c| c.is_ascii_digit());
+    let (get, post, put, del) = (method == Method::GET, method == Method::POST, method == Method::PUT, method == Method::DELETE);
+    match seg.as_slice() {
+        ["engines" | "health"] => get,
+        ["packs" | "sessions"] => get || post,
+        ["packs", "import"] => post,
+        ["packs", id] => num(id) && (get || put),
+        ["packs", id, "files"] => num(id) && post,
+        ["packs", id, "search"] => num(id) && get,
+        ["docs", id] => num(id) && del,
+        ["sessions", id] => num(id) && (get || del),
+        ["sessions", id, "chunk" | "stop" | "ask"] => num(id) && post,
+        ["sessions", id, "segments" | "qa" | "notes" | "export" | "audio"] => num(id) && get,
+        _ => false,
+    }
+}
+
+fn meeting_url() -> String {
+    std::env::var("LOKI_MEETING_URL").unwrap_or_else(|_| "http://127.0.0.1:8431".into())
+}
+
+/// `/api/v1/meeting/*` — the Meeting assistant. Forwards to the meeting worker (Mimir) on this server, behind Loki's sign-in.
+/// Request bodies go through unchanged with their Content-Type (chunk and file uploads are multipart); replies are streamed
+/// (meeting audio, exports). Ask can take two Claude calls plus an engine run, so the wait is long.
+async fn v1_meeting_proxy(method: Method, Path(rest): Path<String>, RawQuery(query): RawQuery, headers_in: HeaderMap, body: Bytes) -> Result<axum::response::Response, (StatusCode, String)> {
+    if !meeting_path_ok(&method, &rest) {
+        return Err((StatusCode::NOT_FOUND, "not a meeting endpoint".into()));
+    }
+    let url = format!("{}/api/{rest}{}", meeting_url(), query.map(|q| format!("?{q}")).unwrap_or_default());
+    let client = reqwest::Client::builder()
+        .connect_timeout(std::time::Duration::from_secs(5))
+        .timeout(std::time::Duration::from_secs(300))
+        .build()
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    let mut req = client.request(method, &url);
+    if !body.is_empty() {
+        let ct = headers_in.get("content-type").and_then(|v| v.to_str().ok()).unwrap_or("application/json").to_string();
+        req = req.header("content-type", ct).body(body.to_vec());
+    }
+    let up = req.send().await.map_err(|e| (StatusCode::BAD_GATEWAY, format!("the meeting assistant didn't answer: {e}")))?;
+    let status = StatusCode::from_u16(up.status().as_u16()).unwrap_or(StatusCode::BAD_GATEWAY);
+    let mut headers = HeaderMap::new();
+    for h in ["content-type", "content-disposition", "content-length"] {
+        if let Some(v) = up.headers().get(h) {
+            if let Ok(v) = axum::http::HeaderValue::from_bytes(v.as_bytes()) {
+                headers.insert(axum::http::HeaderName::from_static(h), v);
+            }
+        }
+    }
+    Ok((status, headers, axum::body::Body::from_stream(up.bytes_stream())).into_response())
 }
 
 /// `GET /api/v1/news/geo?date=index|YYYY-MM-DD` — the news globe's geocoded events (public news, read from the home server).
@@ -2120,6 +2176,23 @@ struct EngineSetRequest {
 
 async fn engines_set(State(core): State<Arc<Core>>, Json(req): Json<EngineSetRequest>) -> Result<StatusCode, (StatusCode, String)> {
     core.set_engine(req.session_id.as_deref(), &req.engine).await.map(|_| StatusCode::OK).map_err(|e| (StatusCode::BAD_REQUEST, e))
+}
+
+#[cfg(test)]
+mod meeting_proxy_tests {
+    use super::meeting_path_ok;
+    use axum::http::Method;
+
+    #[test]
+    fn only_the_meeting_workers_paths_and_methods_pass() {
+        let ok = [(Method::GET, "packs"), (Method::POST, "packs"), (Method::PUT, "packs/1"), (Method::POST, "packs/1/files"), (Method::POST, "packs/import"), (Method::GET, "packs/1/search"),
+            (Method::DELETE, "docs/4"), (Method::POST, "sessions"), (Method::DELETE, "sessions/3"), (Method::POST, "sessions/3/chunk"), (Method::POST, "sessions/3/ask"),
+            (Method::GET, "sessions/3/notes"), (Method::GET, "sessions/3/audio"), (Method::GET, "engines")];
+        for (m, p) in ok { assert!(meeting_path_ok(&m, p), "{m} {p}"); }
+        let bad = [(Method::DELETE, "packs/1"), (Method::GET, "sessions/3/chunk"), (Method::POST, "health"), (Method::GET, "../etc/passwd"),
+            (Method::GET, "sessions/x/qa"), (Method::GET, ""), (Method::GET, "sessions/3/../../x"), (Method::PATCH, "packs/1"), (Method::GET, "packs/import")];
+        for (m, p) in bad { assert!(!meeting_path_ok(&m, p), "{m} {p}"); }
+    }
 }
 
 #[cfg(test)]
