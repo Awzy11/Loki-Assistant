@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { BarList, Kpis, Pills, type Opt } from "./dash";
 import ExtractPanel from "./ExtractPanel";
+import DatePicker from "./DatePicker";
 import RoutineBar from "./routines";
 import Globe, { type GlobeFocus, type GlobePoint } from "./Globe";
 import { newsGeoDay, newsGeoIndex, type GeoDay, type GeoEvent, type NeedsYou } from "./transport";
@@ -48,16 +49,9 @@ export default function NewsDashboard({ data, onAsk }: { data: NeedsYou | null; 
       .catch((e) => setError(String(e)));
   }, [loadDay]);
 
-  const toggleDate = (d: string) => {
-    setSel((s) => {
-      const n = new Set(s);
-      if (n.has(d)) n.delete(d);
-      else {
-        n.add(d);
-        if (!days[d]) void loadDay(d);
-      }
-      return n;
-    });
+  const pickDates = (next: Set<string>) => {
+    setSel(next);
+    for (const d of next) if (!days[d]) void loadDay(d);
   };
 
   const latest = dates?.[0]?.date ?? "";
@@ -184,11 +178,9 @@ export default function NewsDashboard({ data, onAsk }: { data: NeedsYou | null; 
 
       <div className="mx-slicers">
         <div className="mx-slicers-head"><h3>Filter</h3></div>
-        <div className="mx-slicer">
+        <div className="mx-slicer mx-slicer-cal">
           <span className="mx-slicer-title">Day</span>
-          {(dates ?? []).map((d) => (
-            <button type="button" key={d.date} className={`mx-pill ${sel.has(d.date) ? "on" : ""}`} onClick={() => toggleDate(d.date)}>{d.date} <em>{d.events}</em></button>
-          ))}
+          <DatePicker days={(dates ?? []).map((d) => ({ date: d.date, count: d.events }))} selected={sel} onChange={pickDates} />
         </div>
         <Pills title="Region" opts={catOpts} active={f.cat} onToggle={(k) => toggle("cat", k)} />
         <Pills title="Precision" opts={precOpts} active={f.prec} onToggle={(k) => toggle("prec", k)} />

@@ -403,3 +403,24 @@ html.calm .hd-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 html.calm .rail-sep { opacity: .3; }
 html.calm .rail-badge:not(:where([data-keep])) { background: var(--muted, #556); }
 @media (max-width: 700px) { html.calm .hd-grid { grid-template-columns: 1fr; } }
+
+/* Calendar date picker (DatePicker.tsx) */
+.mx-slicer-cal { flex-direction: column; align-items: stretch; }
+.dp { display: grid; gap: 8px; max-width: 340px; width: 100%; }
+.dp-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.dp-nav { min-width: 36px; min-height: 36px; border-radius: 8px; border: 1px solid var(--line, #2a3340); background: transparent; color: inherit; font-size: 1.2rem; cursor: pointer; }
+.dp-nav:disabled { opacity: .3; cursor: default; }
+.dp-modes { display: flex; flex-wrap: wrap; gap: 6px; }
+.dp-modes button { padding: 5px 10px; border-radius: 999px; border: 1px solid var(--line, #2a3340); background: transparent; color: inherit; font-size: .8rem; cursor: pointer; }
+.dp-modes button.on { background: var(--accent, #4fb3ff); color: #04121f; border-color: transparent; }
+.dp-grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 3px; }
+.dp-wd { text-align: center; font-size: .7rem; opacity: .55; padding-bottom: 2px; }
+.dp-day { aspect-ratio: 1; min-height: 38px; display: flex; flex-direction: column; align-items: center; justify-content: center; border-radius: 8px; border: 1px solid transparent; background: transparent; color: inherit; font-size: .85rem; opacity: .35; cursor: default; padding: 0; }
+.dp-day.out { visibility: hidden; }
+.dp-day.has { opacity: 1; cursor: pointer; background: rgba(79,179,255,.08); border-color: rgba(79,179,255,.25); }
+.dp-day.has:hover { border-color: var(--accent, #4fb3ff); }
+.dp-day em { font-style: normal; font-size: .62rem; opacity: .7; line-height: 1; }
+.dp-day.on { background: var(--accent, #4fb3ff); color: #04121f; }
+.dp-day.on em { opacity: .85; }
+.dp-day.anchor { outline: 2px dashed var(--accent, #4fb3ff); outline-offset: 1px; }
+.dp-sum { margin: 0; font-size: .8rem; opacity: .75; }
