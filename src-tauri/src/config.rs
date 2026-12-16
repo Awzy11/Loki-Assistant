@@ -517,7 +517,7 @@ pub struct ProactiveConfig {
 
 impl Default for ProactiveConfig {
     fn default() -> Self {
-        Self { enabled: false, morning: "07:30".into(), events: "17:00".into(), evening: "20:00".into(), show_titles: false }
+        Self { enabled: false, morning: "07:30".into(), events: "17:00".into(), evening: "17:30".into(), show_titles: false }
     }
 }
 

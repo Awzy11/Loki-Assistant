@@ -121,5 +121,5 @@ api_key = "REPLACE_ME"
 # enabled = true
 # morning = "07:30"      # today's tasks and dated events
 # events = "17:00"       # tomorrow's dated events
-# evening = "20:00"      # tasks still open
+# evening = "17:30"      # tasks still open, skipped once the day is closed
 # show_titles = false    # true puts note text on your lock screen

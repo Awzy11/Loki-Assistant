@@ -61,6 +61,8 @@ fn plural(n: usize, one: &str) -> String {
 /// What the notes say today.
 #[derive(Debug, Default)]
 pub struct Facts {
+    /// The day is already closed (the evening form ran): no reminder to close it.
+    pub closed: bool,
     pub first_priority: Option<String>,
     pub open_tasks: usize,
     pub open_titles: Vec<String>,
@@ -95,7 +97,7 @@ pub fn message(kind: Kind, f: &Facts, show_titles: bool) -> Option<Value> {
             ("Tomorrow", titled(plural(f.tomorrow_events.len(), "dated event"), &f.tomorrow_events), "/needs")
         }
         Kind::Evening => {
-            if f.open_tasks == 0 {
+            if f.closed || f.open_tasks == 0 {
                 return None;
             }
             ("Closing the day", titled(format!("{} still open", plural(f.open_tasks, "task")), &f.open_titles), "/day")
@@ -172,6 +174,17 @@ mod tests {
     }
 
     #[test]
+    fn closing_reminder_is_at_1730_and_done_by_1900() {
+        let c = on();
+        assert_eq!(c.evening, "17:30");
+        let none = HashMap::new();
+        assert!(!due(&c, 17 * 60 + 29, "d", &none).contains(&Kind::Evening));
+        assert!(due(&c, 17 * 60 + 30, "d", &none).contains(&Kind::Evening));
+        assert!(due(&c, 18 * 60 + 59, "d", &none).contains(&Kind::Evening));
+        assert!(!due(&c, 19 * 60, "d", &none).contains(&Kind::Evening));
+    }
+
+    #[test]
     fn off_by_default() {
         assert!(due(&ProactiveConfig::default(), 7 * 60 + 30, "2026-11-27", &HashMap::new()).is_empty());
     }
@@ -195,6 +208,8 @@ mod tests {
         let f = Facts { open_tasks: 6, open_titles: (1..=6).map(|i| format!("task {i}")).collect(), ..Facts::default() };
         assert_eq!(message(Kind::Evening, &f, true).unwrap()["body"], "6 tasks still open: task 1; task 2; task 3; task 4; +2 more");
         assert_eq!(message(Kind::Evening, &f, false).unwrap()["body"], "6 tasks still open");
+        let closed = Facts { closed: true, ..f };
+        assert!(message(Kind::Evening, &closed, true).is_none(), "a closed day gets no closing reminder");
         assert!(list(&["x".repeat(100)]).chars().count() == 70);
         assert_eq!(still_fresh(vec![json!({"at": 100}), json!({"at": 100_000})], 100_100).len(), 1);
     }

@@ -372,6 +372,111 @@ pub fn carry_items(note: &str, n: &Names) -> (Vec<String>, String) {
     (bullets(note, &n.end_of_day, "Moved to backlog").into_iter().filter(|x| said.is_empty() || *x != said).collect(), said)
 }
 
+/// A task's words with any strike-through removed, for matching.
+fn bare(s: &str) -> String {
+    plain(&s.replace("~~", ""))
+}
+
+/// Struck through as a whole ("~~Call mom~~"), the other way a task is marked done.
+fn struck(s: &str) -> bool {
+    let p = plain(s);
+    p.len() > 4 && p.starts_with("~~") && p.ends_with("~~")
+}
+
+/// What a note shows as finished right now: its ticked or struck-through tasks (routines left out) and struck-through
+/// items of its three. Read from the boxes themselves, so anything ticked after the evening close counts.
+pub fn finished(note: &str, n: &Names) -> Vec<String> {
+    let mut out: Vec<String> = checks(note, &n.tasks).into_iter().filter(|c| c.section != n.routines && (c.done || struck(&c.text))).map(|c| bare(&c.text)).collect();
+    out.extend(numbered(note, &n.mits).into_iter().filter(|m| struck(m)).map(|m| bare(&m)));
+    let mut seen = Vec::new();
+    out.retain(|x| !x.is_empty() && { let k = x.to_lowercase(); !seen.contains(&k) && { seen.push(k); true } });
+    out
+}
+
+fn same_task(a: &str, b: &str) -> bool {
+    bare(a).eq_ignore_ascii_case(&bare(b))
+}
+
+/// Yesterday's done list for the morning: the written Done list, plus anything ticked after it was written.
+pub fn done_yesterday(yesterday: &str, n: &Names) -> Vec<String> {
+    let mut done = bullets(yesterday, &n.end_of_day, "Done");
+    for f in finished(yesterday, n) {
+        if !done.iter().any(|d| same_task(d, &f)) {
+            done.push(f);
+        }
+    }
+    done
+}
+
+/// Carried items still open: those ticked in yesterday's note after the close are left out.
+pub fn still_carried(items: Vec<String>, yesterday: &str, n: &Names) -> Vec<String> {
+    let fin = finished(yesterday, n);
+    items.into_iter().filter(|c| !fin.iter().any(|f| same_task(f, c))).collect()
+}
+
+/// Ticks the carried-forward tasks in today's note that were finished last night after the close.
+fn close_finished(lines: &mut [String], n: &Names, fin: &[String]) {
+    let Some((a, b)) = section(lines, &n.tasks) else { return };
+    for l in lines[a..b].iter_mut() {
+        if checkbox(l).is_some_and(|(done, r)| !done && r.contains("*(carried forward)*") && fin.iter().any(|f| same_task(f, r))) {
+            *l = l.replacen("- [ ] ", "- [x] ", 1);
+        }
+    }
+}
+
+/// Whether the day has been closed: the evening form wrote its close time, or the /eod routine is ticked.
+pub fn is_closed(note: &str, n: &Names) -> bool {
+    !field(note, &n.end_of_day, "Closed at").is_empty() || checks(note, &n.tasks).iter().any(|c| c.done && c.section == n.routines && c.text.split_whitespace().next() == Some("/eod"))
+}
+
+/// For a second close: open tasks the first close already listed under "Moved to backlog" start out moved again.
+pub fn keep_moved(v: &mut Values, note: &str, n: &Names) {
+    let moved = bullets(note, &n.end_of_day, "Moved to backlog");
+    for c in v.tasks.iter_mut().filter(|c| !c.done && c.section != n.routines) {
+        if moved.iter().any(|m| same_task(m, &c.text)) {
+            c.moved = true;
+        }
+    }
+}
+
+/// Minutes after midnight a focus-window time starts at: "1700", "17:00", "1700–1900", "5:30 PM", "5pm".
+pub fn start_minutes(time: &str) -> Option<u32> {
+    let c = Regex::new(r"(?i)^\s*(\d{1,2}):?(\d{2})?\s*(am|pm|a\.m\.|p\.m\.)?").unwrap().captures(time)?;
+    let digits = &c[1];
+    let (mut h, m): (u32, u32) = match c.get(2) {
+        Some(m) => (digits.parse().ok()?, m.as_str().parse().ok()?),
+        None if digits.len() > 2 => return None,
+        None => (digits.parse().ok()?, 0),
+    };
+    // "1700" reads as one group of four digits.
+    let whole = Regex::new(r"^\s*(\d{3,4})\b").unwrap().captures(time);
+    if let Some(w) = whole {
+        let v: u32 = w[1].parse().ok()?;
+        return (v / 100 < 24 && v % 100 < 60).then_some(v / 100 * 60 + v % 100);
+    }
+    if let Some(ap) = c.get(3) {
+        let pm = ap.as_str().to_lowercase().starts_with('p');
+        if h == 12 {
+            h = 0;
+        }
+        if pm {
+            h += 12;
+        }
+    }
+    (h < 24 && m < 60).then_some(h * 60 + m)
+}
+
+/// Rows that start at or after `now` (minutes after midnight): what is still ahead tonight.
+pub fn ahead(rows: &[Block], now: u32) -> Vec<Block> {
+    rows.iter().filter(|b| start_minutes(&b.time).is_some_and(|t| t >= now)).cloned().collect()
+}
+
+/// "4:45 PM" for minutes after midnight.
+pub fn clock(min: u32) -> String {
+    let (h, m) = (min / 60 % 24, min % 60);
+    format!("{}:{m:02} {}", if h % 12 == 0 { 12 } else { h % 12 }, if h < 12 { "AM" } else { "PM" })
+}
+
 /// The reason after the rating on the masking line ("High — PC-B", "High (5/5); driver not set").
 fn masking_reason(line: &str) -> String {
     let rest = Regex::new(r"^(?i:high|med|medium|low)\b").unwrap().replace(line.trim(), "").to_string();
@@ -434,7 +539,7 @@ pub fn read(note: &str, n: &Names) -> Values {
     let routine = |c: &Check| c.section == n.routines;
     let mut mits = numbered(note, &n.mits);
     mits.resize(3.max(mits.len()), String::new());
-    let masking = f(&n.reflection, "Masking cost");
+    let masking = plain(&f(&n.reflection, "Masking cost"));
     let weather = {
         let lines: Vec<String> = note.lines().map(String::from).collect();
         section(&lines, &n.weather).and_then(|(a, b)| lines[a..b].iter().map(|l| l.trim()).find(|l| !l.is_empty() && *l != "---" && !(l.starts_with('*') && l.ends_with('*'))).map(String::from)).unwrap_or_default()
@@ -532,12 +637,13 @@ pub fn apply_morning(note: &str, v: &Values, yesterday: &str, n: &Names) -> Resu
     }
     set_table(&mut l, &n.focus, &v.focus)?;
     let current = l.join("\n");
-    let done = bullets(yesterday, &n.end_of_day, "Done");
+    let done = done_yesterday(yesterday, n);
     if !done.is_empty() && section(&l, STANDUP).is_some() && field(&current, STANDUP, "Yesterday").is_empty() {
         set_field(&mut l, STANDUP, "Yesterday", &done.join(", "))?;
     }
-    let carried: Vec<(String, String)> = v.carried.iter().map(|c| (String::new(), c.clone())).collect();
+    let carried: Vec<(String, String)> = still_carried(v.carried.clone(), yesterday, n).into_iter().map(|c| (String::new(), c)).collect();
     add_tasks(&mut l, &n.tasks, &carried, "carried forward");
+    close_finished(&mut l, n, &finished(yesterday, n));
     tick_routine(&mut l, n, "/bod");
     let out = join(l);
     guard(note, &out, n)?;
@@ -545,7 +651,9 @@ pub fn apply_morning(note: &str, v: &Values, yesterday: &str, n: &Names) -> Resu
 }
 
 /// The evening form written into today's note.
-pub fn apply_evening(note: &str, v: &Values, n: &Names) -> Result<String, String> {
+/// `closed_at` ("4:45 PM") is written as the close time, and the pace, depletion and masking lines are marked as of it;
+/// empty (a past day closed late) writes neither.
+pub fn apply_evening(note: &str, v: &Values, closed_at: &str, n: &Names) -> Result<String, String> {
     let mut l: Vec<String> = note.lines().map(String::from).collect();
     set_checks(&mut l, &n.tasks, &v.tasks);
     let real: Vec<&Check> = v.tasks.iter().filter(|c| c.section != n.routines).collect();
@@ -581,8 +689,17 @@ pub fn apply_evening(note: &str, v: &Values, n: &Names) -> Result<String, String
         (m, w) if w.is_empty() => m,
         (m, w) => format!("{m} — {w}"),
     };
-    for (label, val) in [("Day in brief", v.day_in_brief.clone()), ("Pace", v.pace.clone()), ("Depletion state", v.depletion_state.clone()), ("Masking cost", masking), ("Carry into tomorrow", v.carry.clone()), ("Invisible work", v.extra.clone())] {
+    let as_of = |s: String| if s.trim().is_empty() || closed_at.is_empty() { s } else { format!("{} *(as of {closed_at})*", plain(&s)) };
+    for (label, val) in [("Day in brief", v.day_in_brief.clone()), ("Pace", as_of(v.pace.clone())), ("Depletion state", as_of(v.depletion_state.clone())), ("Masking cost", as_of(masking)), ("Carry into tomorrow", v.carry.clone()), ("Invisible work", v.extra.clone())] {
         set_field(&mut l, &n.reflection, label, &val)?;
+    }
+    if !closed_at.is_empty() {
+        let (a, b) = section(&l, &n.end_of_day).ok_or("no end-of-day section")?;
+        let line = format!("**Closed at:** {closed_at}");
+        match (a..b).find(|&i| l[i].starts_with("**Closed at:**")) {
+            Some(i) => l[i] = line,
+            None => l.insert(a, line),
+        }
     }
     for (k, val) in [("depletion_state", &v.depletion_state), ("masking_cost", &v.masking_cost), ("pace", &v.pace)] {
         set_property(&mut l, k, &one_line(val));
@@ -722,7 +839,8 @@ pub fn weather_line(w: &serde_json::Value, i: usize) -> String {
 pub const DRAFT_FIELDS: &[&str] = &["gratitude", "watch_for", "strive_for", "day_in_brief", "tomorrow_watch", "tomorrow_strive"];
 
 /// The single, tool-free request that drafts one field, with only the text that field needs. `None` when there is nothing to draft from.
-pub fn draft_prompt(field_name: &str, v: &Values, yesterday: &str, balance: &str, n: &Names) -> Option<(String, String)> {
+/// `now` (minutes after midnight, for a day closed while it is still going) keeps tasks planned for later tonight out of "Not done".
+pub fn draft_prompt(field_name: &str, v: &Values, yesterday: &str, balance: &str, now: Option<u32>, n: &Names) -> Option<(String, String)> {
     let plan = {
         let mut p: Vec<String> = v.mits.iter().chain(v.tomorrow.iter()).filter(|s| !s.trim().is_empty()).cloned().collect();
         p.extend(v.focus.iter().map(|b| format!("{} {} {}", b.time, b.kind, b.what)));
@@ -734,7 +852,13 @@ pub fn draft_prompt(field_name: &str, v: &Values, yesterday: &str, balance: &str
     };
     let section_text = |names: &[(&str, String)]| names.iter().filter(|(_, t)| !t.trim().is_empty()).map(|(l, t)| format!("{l}: {t}")).collect::<Vec<_>>().join("\n");
     let ticked: Vec<String> = v.tasks.iter().filter(|c| c.done && c.section != n.routines).map(|c| plain(&c.text)).collect();
-    let open: Vec<String> = v.tasks.iter().filter(|c| !c.done && c.section != n.routines).map(|c| plain(&c.text)).collect();
+    let tonight = now.map(|t| ahead(&v.focus, t)).unwrap_or_default();
+    let later = |task: &str| {
+        let t = bare(task).to_lowercase();
+        !t.is_empty() && tonight.iter().any(|b| { let w = plain(&b.what).to_lowercase(); w.contains(&t) || (!w.is_empty() && t.contains(&w)) })
+    };
+    let (planned, open): (Vec<String>, Vec<String>) = v.tasks.iter().filter(|c| !c.done && c.section != n.routines).map(|c| plain(&c.text)).partition(|t| later(t));
+    let still_ahead: Vec<String> = tonight.iter().map(|b| format!("{} {}", b.time, b.what)).collect();
     let (ask, material) = match field_name {
         "gratitude" => (
             "Draft a gratitude line: one or two short things from yesterday, only ones the material states. If it states nothing to be grateful for, reply with exactly NOTHING.",
@@ -750,7 +874,7 @@ pub fn draft_prompt(field_name: &str, v: &Values, yesterday: &str, balance: &str
         ),
         "day_in_brief" => (
             "Write the day in brief: at most two short factual sentences on what ran and what shifted. Use only the material.",
-            section_text(&[("Done", ticked.join("; ")), ("Not done", open.join("; ")), ("Not on the list", v.extra.clone()), ("Watch for, what happened", v.watch_happened.clone()), ("Strive for, what happened", v.strive_happened.clone())]),
+            section_text(&[("Done", ticked.join("; ")), ("Not done", open.join("; ")), ("Planned for later tonight, not missed", planned.join("; ")), ("Still ahead tonight", still_ahead.join("; ")), ("Not on the list", v.extra.clone()), ("Watch for, what happened", v.watch_happened.clone()), ("Strive for, what happened", v.strive_happened.clone())]),
         ),
         "tomorrow_watch" => (
             "Draft tomorrow's 'Watch for' line from the balance sheet, tomorrow's plan and how today went. Name the cue, not a verdict.",
@@ -876,7 +1000,7 @@ mod tests {
         v.masking_why = "quiet day".into();
         v.extra = "Fixed the fence".into();
         v.carry = "start early".into();
-        let out = apply_evening(&am, &v, &n).unwrap();
+        let out = apply_evening(&am, &v, "", &n).unwrap();
         assert_eq!(bullets(&out, "## End of Day", "Done"), ["Memo draft", "Call mom", "Fixed the fence *(not on the list)*"]);
         assert_eq!(bullets(&out, "## End of Day", "Moved to backlog"), ["Email the office"]);
         assert_eq!((property(&out, "mits_done").as_str(), property(&out, "pace").as_str(), property(&out, "starting_state").as_str()), ("2", "Natural", "Fresh"));
@@ -884,7 +1008,7 @@ mod tests {
         assert!(out.contains("- [ ] Email the office") && out.contains("**Feeling:** Restless") && out.contains("- buy tape"));
         let back = read(&out, &n);
         assert_eq!((back.masking_why.as_str(), back.extra.as_str()), ("quiet day", "Fixed the fence"));
-        assert_eq!(apply_evening(&out, &v, &n).unwrap(), out, "saving again changes nothing");
+        assert_eq!(apply_evening(&out, &v, "", &n).unwrap(), out, "saving again changes nothing");
     }
 
     #[test]
@@ -894,10 +1018,10 @@ mod tests {
         let am = am.replace("**Done:**\n**Moved to backlog:**\n", "**Done:**\n- Walked the dog\n- Memo draft\n**Moved to backlog:**\n- Renew the card\n");
         let mut v = read(&am, &n);
         v.tasks.iter_mut().for_each(|t| t.done = t.text.starts_with("Call mom"));
-        let out = apply_evening(&am, &v, &n).unwrap();
+        let out = apply_evening(&am, &v, "", &n).unwrap();
         assert_eq!(bullets(&out, "## End of Day", "Done"), ["Call mom", "Walked the dog"], "an unticked task leaves Done; the hand-written line stays");
         assert_eq!(bullets(&out, "## End of Day", "Moved to backlog"), ["Renew the card"]);
-        assert_eq!(apply_evening(&out, &v, &n).unwrap(), out);
+        assert_eq!(apply_evening(&out, &v, "", &n).unwrap(), out);
     }
 
     #[test]
@@ -942,7 +1066,7 @@ mod tests {
             let note = today().replace("1. \n2. \n3. ", three);
             let mut v = read(&note, &n);
             v.tasks.iter_mut().for_each(|t| t.done = !tick.is_empty() && t.text.starts_with(tick));
-            property(&apply_evening(&note, &v, &n).unwrap(), "mits_done")
+            property(&apply_evening(&note, &v, "", &n).unwrap(), "mits_done")
         };
         assert_eq!(done("1. ~~PC-B~~\n2. ~~Analysis~~\n3. Paper", ""), "2");
         assert_eq!(done("1. ~~PC-B~~\n2. Email the office\n3. Paper", "Email"), "2", "a ticked task with the same words counts");
@@ -959,9 +1083,9 @@ mod tests {
         // An evening save keeps the paragraph as it was instead of turning it into a bullet that is carried later.
         let mut v = read(&note, &n);
         v.tasks[1].moved = true;
-        let out = apply_evening(&note, &v, &n).unwrap();
+        let out = apply_evening(&note, &v, "", &n).unwrap();
         assert_eq!(carry_items(&out, &n), (vec!["Email the office".to_string()], prose.to_string()));
-        assert_eq!(apply_evening(&out, &v, &n).unwrap(), out);
+        assert_eq!(apply_evening(&out, &v, "", &n).unwrap(), out);
         let one = today().replace("**Moved to backlog:**", "**Moved to backlog:** Cleanup pass (outline, then tightening), due Wed.");
         assert_eq!(carry_items(&one, &n).0, ["Cleanup pass (outline, then tightening), due Wed."]);
         assert!(carry_items(&today().replace("**Moved to backlog:**", "**Moved to backlog:** nothing"), &n).0.is_empty());
@@ -973,7 +1097,7 @@ mod tests {
         let note = set_lines(&today(), "masking_cost:", "masking_cost: High").replace("**Masking cost:** High / Med / Low — what drove it", "**Masking cost:** High (5/5); self-imposed pace");
         let v = read(&note, &n);
         assert_eq!(v.masking_why, "(5/5); self-imposed pace");
-        assert!(apply_evening(&note, &v, &n).unwrap().contains("**Masking cost:** High — (5/5); self-imposed pace"));
+        assert!(apply_evening(&note, &v, "", &n).unwrap().contains("**Masking cost:** High — (5/5); self-imposed pace"));
     }
     fn set_lines(note: &str, from: &str, to: &str) -> String {
         note.lines().map(|l| if l == from { to } else { l }).collect::<Vec<_>>().join("\n") + "\n"
@@ -1008,13 +1132,122 @@ mod tests {
         let y = "## End of Day\n**Done:**\n- Groceries\n### Reflection\n**Carry into tomorrow:** begin gently\n";
         let v = Values { weight_lbs: "201.4".into(), feeling: "restless".into(), ..morning() };
         for f in ["gratitude", "watch_for", "strive_for"] {
-            let (_, user) = draft_prompt(f, &v, y, "Liability: rushing", &n).unwrap();
+            let (_, user) = draft_prompt(f, &v, y, "Liability: rushing", None, &n).unwrap();
             assert!(!user.contains("201.4"), "{f} must not carry body measurements");
         }
-        assert!(!draft_prompt("gratitude", &v, y, "Liability: rushing", &n).unwrap().1.contains("rushing"));
-        assert!(draft_prompt("gratitude", &v, "", "x", &n).is_none(), "nothing from yesterday, nothing to draft");
-        assert!(draft_prompt("weight_lbs", &v, y, "x", &n).is_none());
+        assert!(!draft_prompt("gratitude", &v, y, "Liability: rushing", None, &n).unwrap().1.contains("rushing"));
+        assert!(draft_prompt("gratitude", &v, "", "x", None, &n).is_none(), "nothing from yesterday, nothing to draft");
+        assert!(draft_prompt("weight_lbs", &v, y, "x", None, &n).is_none());
         assert_eq!(clean_draft("<think>hm</think>\n**Watch for:** \"Rushing the\n morning\""), "Rushing the morning");
         assert_eq!(clean_draft("NOTHING."), "");
+    }
+
+    // ---- closing early (2026-12-16) ----
+
+    /// Yesterday closed early: the memo was carried, then ticked after the close; the email was ticked late too.
+    fn closed_early() -> String {
+        let n = names();
+        let mut v = read(&today(), &n);
+        v.tasks[0].moved = true; // Memo draft
+        let closed = apply_evening(&today(), &v, "4:45 PM", &n).unwrap();
+        closed.replace("- [ ] Memo draft *(MIT)*", "- [x] Memo draft *(MIT)*").replace("- [ ] Email the office", "- [x] Email the office")
+    }
+
+    #[test]
+    fn late_ticks_count_in_the_morning() {
+        let n = names();
+        let y = closed_early();
+        assert_eq!(bullets(&y, &n.end_of_day, "Moved to backlog"), ["Memo draft"], "the close itself carried the memo");
+        let done = done_yesterday(&y, &n);
+        assert!(done.contains(&"Memo draft".to_string()) && done.contains(&"Email the office".to_string()), "{done:?}");
+        assert!(still_carried(carry_items(&y, &n).0, &y, &n).is_empty(), "a carried task ticked after the close isn't carried again");
+        // Last night's close already put the memo on today's note; the morning ticks it.
+        let blank = today().replace("- [ ] Memo draft *(MIT)*\n", "- [ ] Draft memo two\n");
+        let tomorrow = apply_tomorrow(&blank, &Values::default(), &[], &[("School".into(), "Memo draft".into())], "", &n).unwrap();
+        assert!(tomorrow.contains("- [ ] Memo draft *(carried forward)*"));
+        let mut v = read(&tomorrow, &n);
+        v.carried = vec!["Memo draft".into()];
+        let am = apply_morning(&tomorrow, &v, &y, &n).unwrap();
+        assert!(am.contains("- [x] Memo draft *(carried forward)*"), "{am}");
+        assert!(am.contains("- [ ] Draft memo two"), "other tasks are not touched");
+        assert!(field(&am, STANDUP, "Yesterday").contains("Email the office"));
+    }
+
+    #[test]
+    fn struck_tasks_and_three_count_as_finished() {
+        let n = names();
+        let note = today().replace("- [ ] Email the office", "- [ ] ~~Email the office~~").replace("1. \n", "1. ~~Run~~\n");
+        assert_eq!(finished(&note, &n), ["Email the office", "Run"]);
+        assert!(finished(&today(), &n).is_empty());
+    }
+
+    #[test]
+    fn evening_items_still_ahead_are_not_called_not_done() {
+        let n = names();
+        let mut v = read(&today(), &n);
+        v.focus = vec![
+            Block { time: "0900".into(), kind: "Hard commitment".into(), what: "Seminar".into() },
+            Block { time: "1900–2000".into(), kind: "Personal".into(), what: "Call mom".into() },
+            Block { time: "8:30 PM".into(), kind: "Event".into(), what: "School board meeting".into() },
+        ];
+        let prompt = |now| draft_prompt("day_in_brief", &v, "", "", now, &n).unwrap().1;
+        let early = prompt(Some(17 * 60));
+        let not_done = early.lines().find(|l| l.starts_with("Not done:")).unwrap();
+        assert!(!not_done.contains("Call mom") && not_done.contains("Memo draft"), "{early}");
+        assert!(early.contains("Planned for later tonight, not missed: Call mom"));
+        assert!(early.contains("Still ahead tonight: 1900–2000 Call mom; 8:30 PM School board meeting"), "{early}");
+        let late = prompt(Some(21 * 60));
+        assert!(late.lines().find(|l| l.starts_with("Not done:")).unwrap().contains("Call mom"));
+        assert!(!late.contains("Still ahead"));
+        assert!(prompt(None).lines().find(|l| l.starts_with("Not done:")).unwrap().contains("Call mom"));
+    }
+
+    #[test]
+    fn times_read_in_every_form_the_notes_use() {
+        for (t, m) in [("1700", Some(1020)), ("17:00", Some(1020)), ("1700–1900", Some(1020)), ("5:30 PM", Some(1050)), ("5pm", Some(1020)), ("12:15 AM", Some(15)), ("0930", Some(570)), ("—", None), ("", None)] {
+            assert_eq!(start_minutes(t), m, "{t}");
+        }
+        assert_eq!(clock(16 * 60 + 45), "4:45 PM");
+        assert_eq!(clock(5), "12:05 AM");
+        assert_eq!(clock(12 * 60), "12:00 PM");
+    }
+
+    #[test]
+    fn close_time_and_as_of_are_written() {
+        let n = names();
+        let mut v = read(&today(), &n);
+        (v.pace, v.depletion_state, v.masking_cost, v.masking_why) = ("Natural".into(), "Partial".into(), "Med".into(), "brief".into());
+        let out = apply_evening(&today(), &v, "4:45 PM", &n).unwrap();
+        assert!(out.contains("## End of Day\n**Closed at:** 4:45 PM\n**Done:**"), "{out}");
+        assert!(out.contains("**Pace:** Natural *(as of 4:45 PM)*"));
+        assert!(out.contains("**Depletion state:** Partial *(as of 4:45 PM)*"));
+        assert!(out.contains("**Masking cost:** Med — brief *(as of 4:45 PM)*"));
+        assert_eq!(property(&out, "pace"), "Natural", "the property stays plain for the dashboard");
+        assert!(is_closed(&out, &n) && !is_closed(&today(), &n));
+        // Closing again later moves the time, without stacking notes.
+        let again = apply_evening(&out, &read(&out, &n), "6:10 PM", &n).unwrap();
+        assert!(again.contains("**Closed at:** 6:10 PM") && !again.contains("4:45"), "{again}");
+        assert_eq!(again.matches("**Closed at:**").count(), 1);
+        assert_eq!(read(&again, &n).masking_why, "brief");
+        // A past day closed late gets neither.
+        assert!(!apply_evening(&today(), &v, "", &n).unwrap().contains("Closed at"));
+    }
+
+    #[test]
+    fn a_second_close_keeps_the_carried_list() {
+        let n = names();
+        let mut v = read(&today(), &n);
+        v.tasks[0].moved = true;
+        v.tasks[1].moved = true;
+        let first = apply_evening(&today(), &v, "4:45 PM", &n).unwrap();
+        // The form opens again: the carried tasks start out pressed, so saving without touching them keeps the list.
+        let mut again = read(&first, &n);
+        keep_moved(&mut again, &first, &n);
+        assert!(again.tasks[0].moved && again.tasks[1].moved && !again.tasks[2].moved);
+        let second = apply_evening(&first, &again, "6:00 PM", &n).unwrap();
+        assert_eq!(bullets(&second, &n.end_of_day, "Moved to backlog"), ["Memo draft", "Email the office"]);
+        // Un-pressing one still takes it off.
+        again.tasks[1].moved = false;
+        assert_eq!(bullets(&apply_evening(&first, &again, "6:00 PM", &n).unwrap(), &n.end_of_day, "Moved to backlog"), ["Memo draft"]);
     }
 }

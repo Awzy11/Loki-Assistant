@@ -7,6 +7,27 @@ const SAVE_KEY = (k: RoutineKind, date: string) => `loki-form-${k}-${date}`;
 type Edits = Partial<FormValues>;
 type DraftField = "gratitude" | "watch_for" | "strive_for" | "day_in_brief" | "tomorrow_watch" | "tomorrow_strive";
 
+/** Minutes after midnight a focus/event time starts at ("1700", "17:00", "1700–1900", "5:30 PM"); null if it has none. */
+function startMinutes(time: string): number | null {
+  const four = /^\s*(\d{3,4})\b/.exec(time);
+  if (four) { const v = Number(four[1]); return Math.floor(v / 100) < 24 && v % 100 < 60 ? Math.floor(v / 100) * 60 + (v % 100) : null; }
+  const m = /^\s*(\d{1,2})(?::(\d{2}))?\s*([ap])?\.?m?\.?/i.exec(time);
+  if (!m) return null;
+  let h = Number(m[1]);
+  const min = Number(m[2] ?? 0);
+  if (m[3]) { h = h % 12 + (m[3].toLowerCase() === "p" ? 12 : 0); }
+  return h < 24 && min < 60 ? h * 60 + min : null;
+}
+
+function clock(d: Date): string {
+  const h = d.getHours();
+  return `${h % 12 === 0 ? 12 : h % 12}:${String(d.getMinutes()).padStart(2, "0")} ${h < 12 ? "AM" : "PM"}`;
+}
+
+function localDate(d: Date): string {
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+
 function load(key: string): Edits {
   try { return JSON.parse(localStorage.getItem(key) ?? "{}") as Edits; } catch { return {}; }
 }
@@ -169,6 +190,12 @@ export default function RoutineForm({ kind }: { kind: RoutineKind }) {
   );
   const tick = (list: "savers" | "tasks", i: number, patch: Partial<FormCheck>) => set(list, v[list].map((c, j) => (j === i ? { ...c, ...patch } : c)));
   const block = (i: number, patch: Partial<FormBlock>) => set("focus", v.focus.map((b, j) => (j === i ? { ...b, ...patch } : b)));
+  // Closing today while the evening is still going: what is left tonight, and the time the state answers are as of.
+  const nowD = new Date();
+  const closingToday = kind === "eod" && data?.date === localDate(nowD);
+  const nowMin = nowD.getHours() * 60 + nowD.getMinutes();
+  const tonight = closingToday ? (data?.today_events ?? []).filter((e) => { const t = startMinutes(e.time); return t !== null && t >= nowMin; }) : [];
+  const asOf = closingToday ? ` (as of ${clock(nowD)})` : "";
   const plain = (s: string) => s.replace(/\s*\*\([^)]*\)\*/g, "").replace(/\[\[(?:[^\]|]*\|)?([^\]]*)\]\]/g, "$1").replace(/\*/g, "");
 
   return (
@@ -220,6 +247,12 @@ export default function RoutineForm({ kind }: { kind: RoutineKind }) {
         </>
       ) : (
         <>
+          {tonight.length > 0 && (
+            <section className="mx-card">
+              <h3>Still ahead tonight</h3>
+              <ul className="rf-tonight">{tonight.map((e) => <li key={`${e.time}:${e.what}`}><b>{e.time}</b> {plain(e.what)}</li>)}</ul>
+            </section>
+          )}
           <section className="mx-card">
             <h3>Tasks</h3>
             {v.tasks.length === 0 && <p className="mx-meta">No tasks in this note.</p>}
@@ -236,9 +269,9 @@ export default function RoutineForm({ kind }: { kind: RoutineKind }) {
           <section className="mx-card">
             {text("watch_happened", "Watch for: what happened", { n: 1, hint: data.values.watch_for ? `This morning: ${data.values.watch_for}` : "No watch-for was set this morning." })}
             {text("strive_happened", "Strive for: what happened", { n: 2, hint: data.values.strive_for ? `This morning: ${data.values.strive_for}` : "No strive-for was set this morning." })}
-            {choice("pace", "Pace", ["Natural", "Rushed", "Fragmented"], 3)}
-            {choice("depletion_state", "Depletion state", ["Fresh", "Partial", "Depleted"])}
-            {choice("masking_cost", "Masking cost", ["Low", "Med", "High"])}
+            {choice("pace", `Pace${asOf}`, ["Natural", "Rushed", "Fragmented"], 3)}
+            {choice("depletion_state", `Depletion state${asOf}`, ["Fresh", "Partial", "Depleted"])}
+            {choice("masking_cost", `Masking cost${asOf}`, ["Low", "Med", "High"])}
             {text("masking_why", "What drove it", { rows: 1, hint: "Optional" })}
             {three("tomorrow", "Tomorrow's three", 4)}
             {text("extra", "Anything you did that wasn't on the list", { n: 5, rows: 1, hint: "Optional" })}

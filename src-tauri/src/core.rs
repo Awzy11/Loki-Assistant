@@ -1705,7 +1705,7 @@ impl Core {
         // No daily note yet is normal early in the day.
         let daily = self.obsidian.read_file(&crate::profile::get().daily_path(today)).await.unwrap_or_default();
         let open: Vec<String> = ny::open_tasks(&daily).into_iter().map(|t| t.text).collect();
-        let mut facts = crate::proactive::Facts { first_priority: ny::todays_three(&daily).into_iter().next(), open_tasks: open.len(), open_titles: open, ..Default::default() };
+        let mut facts = crate::proactive::Facts { closed: crate::routine_forms::is_closed(&daily, &crate::routine_forms::Names::from_profile()), first_priority: ny::todays_three(&daily).into_iter().next(), open_tasks: open.len(), open_titles: open, ..Default::default() };
         for (date, text) in ny::upcoming_events(&events) {
             match ny::days_between(today, &date) {
                 Some(0) => facts.today_events.push(text),
@@ -2080,6 +2080,13 @@ impl Core {
         Ok((crate::routine_forms::from_template(&template, date, &fmt("%A"), &fmt("%b%d")), false))
     }
 
+    /// Minutes after midnight, server local time.
+    fn now_minutes() -> Option<u32> {
+        let t = conversation_log::date_format("%H%M")?;
+        let v: u32 = t.parse().ok()?;
+        Some(v / 100 * 60 + v % 100)
+    }
+
     fn form_day(kind: &str, date: &str) -> Result<(String, String, String), String> {
         if kind != "bod" && kind != "eod" {
             return Err("there are forms for the morning (bod) and evening (eod) routines only".into());
@@ -2103,6 +2110,10 @@ impl Core {
         let yesterday = self.earlier_note(&before).await;
         let events = self.read_if_there(&crate::extract::events_path()).await?.unwrap_or_default();
         let is_today = conversation_log::date_format("%Y-%m-%d").is_some_and(|t| t == date);
+        if kind == "eod" {
+            // A second close starts with the first close's carried list still pressed.
+            rf::keep_moved(&mut v, &note, &n);
+        }
         if kind == "bod" {
             if v.focus.is_empty() {
                 v.focus = rf::event_blocks(&events, &date);
@@ -2111,7 +2122,7 @@ impl Core {
                 v.weather = crate::needs_you::fetch_weather().await.map(|w| rf::weather_line(&w, 0)).unwrap_or_default();
             }
             let listed = v.tasks.iter().map(|t| rf::plain(&t.text).to_lowercase()).collect::<Vec<_>>();
-            v.carried = rf::carry_items(&yesterday, &n).0.into_iter().filter(|c| !listed.iter().any(|t| t.contains(&rf::plain(c).to_lowercase()))).collect();
+            v.carried = rf::still_carried(rf::carry_items(&yesterday, &n).0, &yesterday, &n).into_iter().filter(|c| !listed.iter().any(|t| t.contains(&rf::plain(c).to_lowercase()))).collect();
         } else if let Some(next) = self.read_if_there(&self.day_note_path(&after).await).await? {
             let t = rf::read(&next, &n);
             v.tomorrow = t.mits;
@@ -2124,7 +2135,7 @@ impl Core {
         };
         Ok(serde_json::json!({
             "kind": kind, "date": date, "path": self.day_note_path(&date).await, "exists": exists, "values": v,
-            "yesterday": { "done": rf::bullets(&yesterday, &n.end_of_day, "Done"), "carry": y(&n.reflection, "Carry into tomorrow"), "moved_note": rf::carry_items(&yesterday, &n).1 },
+            "yesterday": { "done": rf::done_yesterday(&yesterday, &n), "carry": y(&n.reflection, "Carry into tomorrow"), "moved_note": rf::carry_items(&yesterday, &n).1 },
             "today_events": rf::event_blocks(&events, &date), "tomorrow_events": rf::event_blocks(&events, &after), "routines_section": n.routines,
         }))
     }
@@ -2141,7 +2152,10 @@ impl Core {
             let y = self.earlier_note(&before).await;
             rf::carry_captures(&rf::apply_morning(&note, &v, &y, &n)?, &y, &before, &n)
         } else {
-            rf::apply_evening(&note, &v, &n)?
+            // Closing today: the time is written, so an early close reads as one.
+            let is_today = conversation_log::date_format("%Y-%m-%d").is_some_and(|t| t == date);
+            let closed_at = if is_today { Self::now_minutes().map(rf::clock).unwrap_or_default() } else { String::new() };
+            rf::apply_evening(&note, &v, &closed_at, &n)?
         };
         let mut done = Vec::new();
         self.write_checked(&path, &new).await?;
@@ -2193,7 +2207,9 @@ impl Core {
         let yesterday = if kind == "bod" { self.earlier_note(&before).await } else { self.earlier_note(&date).await };
         let sheet = format!("{}/System/Personal Balance Sheet — Liabilities and Virtues.md", crate::profile::get().vault.reference);
         let balance: String = if field == "gratitude" || field == "day_in_brief" { String::new() } else { self.read_if_there(&sheet).await?.unwrap_or_default().chars().take(6000).collect() };
-        let Some((system, user)) = rf::draft_prompt(field, &v, &yesterday, &balance, &n) else {
+        let is_today = conversation_log::date_format("%Y-%m-%d").is_some_and(|t| t == date);
+        let now = if kind == "eod" && is_today { Self::now_minutes() } else { None };
+        let Some((system, user)) = rf::draft_prompt(field, &v, &yesterday, &balance, now, &n) else {
             return Ok(String::new());
         };
         let msgs = vec![Message::system(system), Message::user(user)];
