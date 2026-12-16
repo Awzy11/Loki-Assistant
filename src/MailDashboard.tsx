@@ -80,13 +80,16 @@ const passes = (i: InboxItem, f: Filters, skip?: Dim) =>
 export default function MailDashboard() {
   const [page, setPage] = useState<InboxPage | null>(null);
   const [error, setError] = useState("");
-  const [filters, setFilters] = useState<Filters>(EMPTY);
+  // Opens on what needs action (UI rules: one job per page); "All" is one tap away.
+  const [filters, setFilters] = useState<Filters>(() => ({ ...EMPTY(), class: new Set(["action"]) }));
   const [view, setView] = useState<"columns" | "list">("columns");
   const [showNl, setShowNl] = useState(false);
   const [scope, setScope] = useState<"inbox" | "archived" | "all">("inbox");
   const [sel, setSel] = useState<Set<string>>(new Set());
   const [busy, setBusy] = useState<string | null>(null);
   const [notice, setNotice] = useState("");
+  const [limit, setLimit] = useState(40);
+  useEffect(() => setLimit(40), [filters, scope]);
   const [viewing, setViewing] = useState<InboxItem | null>(null);
   const [nl, setNl] = useState<Record<string, string>>({});
   useEffect(() => { newsletterSenders().then((rows) => setNl(Object.fromEntries(rows.filter((r) => r.bucket).map((r) => [r.address, r.bucket])))).catch(() => {}); }, []);
@@ -262,12 +265,9 @@ export default function MailDashboard() {
         <h2>Mail</h2>
         <div className="mx-head-actions">
           <button type="button" className="loki-chipbtn" disabled={running} onClick={() => void scan(false)}>{running ? "Reading…" : "Rescan inbox"}</button>
-          <button type="button" className="loki-chipbtn" disabled={running} onClick={() => void scan(true)} title="Eisenhower quadrant, then GAIN for Q1 and Q2">Run two-matrix triage</button>
-          <button type="button" className="loki-chipbtn" aria-pressed={showNl} onClick={() => setShowNl((v) => !v)}>Newsletter sources</button>
           <button type="button" className="loki-chipbtn" onClick={() => navigate("/mail/review")}>Inbox review →</button>
         </div>
       </div>
-      {showNl && <NewsletterSources />}
       <p className="loki-home-note">
         {running ? `${page.phase} · ${page.done}/${page.total}` : page.updated ? `Sorted ${new Date(page.updated * 1000).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })} by the local model. Read and unread are both included.` : "Not scanned yet: press Rescan inbox."}
         {" "}Nothing here leaves your servers.
@@ -275,70 +275,88 @@ export default function MailDashboard() {
       {(error || page.error) && <div className="loki-error">{error || page.error}</div>}
       {notice && <div className="mx-notice">{notice}</div>}
 
-      <div className="mx-scope" role="group" aria-label="Which mail to show">
-        <button type="button" className={scope === "inbox" ? "on" : ""} onClick={() => { setScope("inbox"); setSel(new Set()); }}>Inbox <em>{everything.length - nArchived}</em></button>
-        <button type="button" className={scope === "archived" ? "on" : ""} onClick={() => { setScope("archived"); setSel(new Set()); }}>Archived <em>{nArchived}</em></button>
-        <button type="button" className={scope === "all" ? "on" : ""} onClick={() => { setScope("all"); setSel(new Set()); }}>All <em>{everything.length}</em></button>
-        <span className="mx-meta">Archived mail from the last 90 days is read too, but it stays out of the counts and filters unless you pick Archived or All.</span>
-      </div>
-
-      <Kpis items={[
-        { n: items.length, label: scope === "inbox" ? "In inboxes" : scope === "archived" ? "Archived" : "Inbox and archived", onClick: () => setFilters(EMPTY()) },
-        { n: items.filter((i) => i.unread).length, label: "Unread", onClick: () => setFilters({ ...EMPTY(), status: new Set(["unread"]) }) },
-        { n: items.filter((i) => i.class === "action").length, label: "Need action", tone: "warn", onClick: () => setFilters({ ...EMPTY(), class: new Set(["action"]) }) },
-        { n: slips.length, label: "Read, still need action", tone: slips.length ? "bad" : "", onClick: () => setFilters({ ...EMPTY(), status: new Set(["slip"]) }) },
-        { n: items.filter((i) => i.reply).length, label: "Waiting on my reply", onClick: () => setFilters({ ...EMPTY(), status: new Set(["reply"]) }) },
-      ]} />
-
       {items.length > 0 && (
-        <div className="mx-charts">
-          <section className="mx-card"><h3>By function</h3><BarList opts={opts("category", CATEGORIES, cap, catColor)} active={filters.category} onToggle={flip("category")} /></section>
-          <section className="mx-card"><h3>By urgency</h3>
-            <div className="mx-stack" role="img" aria-label="Urgency split">
-              {URGENCIES.map((u) => {
-                const n = count("urgency", u);
-                return n ? <button type="button" key={u} className={`urg-fill urg-${u} ${filters.urgency.has(u) ? "on" : ""}`} style={{ flexGrow: n }} onClick={() => toggle("urgency", u)} title={`${cap(u)}: ${n}`}>{n}</button> : null;
-              })}
-            </div>
-            <BarList opts={opts("urgency", URGENCIES, urgLabel, (v) => `var(--urg-${v})`)} active={filters.urgency} onToggle={flip("urgency")} />
-          </section>
-          <section className="mx-card"><h3>By account</h3>
-            <BarList opts={opts("account", accounts, acctLabel, (a) => `var(--acct-${accounts.indexOf(a) % 2})`)} active={filters.account} onToggle={flip("account")} />
-          </section>
-          {triaged && (
-            <section className="mx-card"><h3>Two-matrix triage</h3>
-              <div className="mx-quad">
-                {QUADRANTS.map((q) => (
-                  <button type="button" key={q} className={`mx-q mx-${q} ${filters.quadrant.has(q) ? "on" : ""}`} onClick={() => toggle("quadrant", q)}>
-                    <b>{count("quadrant", q)}</b>
-                    <span>{QUAD_LABEL[q]}</span>
-                    <small>{QUAD_HINT[q]}</small>
-                  </button>
-                ))}
+        <p className="mx-summary">
+          <button type="button" className={filters.class.has("action") && filters.class.size === 1 ? "on" : ""} onClick={() => setFilters({ ...EMPTY(), class: new Set(["action"]) })}><b>{items.filter((i) => i.class === "action").length}</b> need action</button>
+          {slips.length > 0 && <button type="button" className={filters.status.has("slip") ? "on" : ""} onClick={() => setFilters({ ...EMPTY(), status: new Set(["slip"]) })}><b>{slips.length}</b> read, still open</button>}
+          <button type="button" className={filters.status.has("reply") ? "on" : ""} onClick={() => setFilters({ ...EMPTY(), status: new Set(["reply"]) })}><b>{items.filter((i) => i.reply).length}</b> waiting on your reply</button>
+          <button type="button" className={!anyFilter ? "on" : ""} onClick={() => setFilters(EMPTY())}>All <b>{items.length}</b></button>
+        </p>
+      )}
+
+      <details className="mx-details">
+        <summary>Details and filters</summary>
+        <div className="mx-details-tools">
+          <button type="button" className="loki-chipbtn" disabled={running} onClick={() => void scan(true)} title="Eisenhower quadrant, then GAIN for Q1 and Q2">Run two-matrix triage</button>
+          <button type="button" className="loki-chipbtn" aria-pressed={showNl} onClick={() => setShowNl((v) => !v)}>Newsletter sources</button>
+        </div>
+        {showNl && <NewsletterSources />}
+        <div className="mx-scope" role="group" aria-label="Which mail to show">
+          <button type="button" className={scope === "inbox" ? "on" : ""} onClick={() => { setScope("inbox"); setSel(new Set()); }}>Inbox <em>{everything.length - nArchived}</em></button>
+          <button type="button" className={scope === "archived" ? "on" : ""} onClick={() => { setScope("archived"); setSel(new Set()); }}>Archived <em>{nArchived}</em></button>
+          <button type="button" className={scope === "all" ? "on" : ""} onClick={() => { setScope("all"); setSel(new Set()); }}>All <em>{everything.length}</em></button>
+          <span className="mx-meta">Archived mail from the last 90 days is read too, but it stays out of the counts and filters unless you pick Archived or All.</span>
+        </div>
+
+        <Kpis items={[
+          { n: items.length, label: scope === "inbox" ? "In inboxes" : scope === "archived" ? "Archived" : "Inbox and archived", onClick: () => setFilters(EMPTY()) },
+          { n: items.filter((i) => i.unread).length, label: "Unread", onClick: () => setFilters({ ...EMPTY(), status: new Set(["unread"]) }) },
+          { n: items.filter((i) => i.class === "action").length, label: "Need action", tone: "warn", onClick: () => setFilters({ ...EMPTY(), class: new Set(["action"]) }) },
+          { n: slips.length, label: "Read, still need action", tone: slips.length ? "bad" : "", onClick: () => setFilters({ ...EMPTY(), status: new Set(["slip"]) }) },
+          { n: items.filter((i) => i.reply).length, label: "Waiting on my reply", onClick: () => setFilters({ ...EMPTY(), status: new Set(["reply"]) }) },
+        ]} />
+
+        {items.length > 0 && (
+          <div className="mx-charts">
+            <section className="mx-card"><h3>By function</h3><BarList opts={opts("category", CATEGORIES, cap, catColor)} active={filters.category} onToggle={flip("category")} /></section>
+            <section className="mx-card"><h3>By urgency</h3>
+              <div className="mx-stack" role="img" aria-label="Urgency split">
+                {URGENCIES.map((u) => {
+                  const n = count("urgency", u);
+                  return n ? <button type="button" key={u} className={`urg-fill urg-${u} ${filters.urgency.has(u) ? "on" : ""}`} style={{ flexGrow: n }} onClick={() => toggle("urgency", u)} title={`${cap(u)}: ${n}`}>{n}</button> : null;
+                })}
               </div>
-              <div className="mx-gain">
-                {Object.entries(GAIN_LABEL).map(([g, l]) => <span key={g} className="mx-chip">{l} {items.filter((i) => i.gain === g && passes(i, filters, "quadrant")).length}</span>)}
-              </div>
+              <BarList opts={opts("urgency", URGENCIES, urgLabel, (v) => `var(--urg-${v})`)} active={filters.urgency} onToggle={flip("urgency")} />
             </section>
-          )}
-        </div>
-      )}
-
-      {items.length > 0 && (
-        <div className="mx-slicers">
-          <div className="mx-slicers-head">
-            <h3>Filter</h3>
-            {anyFilter && <button type="button" className="loki-chipbtn" onClick={() => setFilters(EMPTY())}>Clear filters</button>}
+            <section className="mx-card"><h3>By account</h3>
+              <BarList opts={opts("account", accounts, acctLabel, (a) => `var(--acct-${accounts.indexOf(a) % 2})`)} active={filters.account} onToggle={flip("account")} />
+            </section>
+            {triaged && (
+              <section className="mx-card"><h3>Two-matrix triage</h3>
+                <div className="mx-quad">
+                  {QUADRANTS.map((q) => (
+                    <button type="button" key={q} className={`mx-q mx-${q} ${filters.quadrant.has(q) ? "on" : ""}`} onClick={() => toggle("quadrant", q)}>
+                      <b>{count("quadrant", q)}</b>
+                      <span>{QUAD_LABEL[q]}</span>
+                      <small>{QUAD_HINT[q]}</small>
+                    </button>
+                  ))}
+                </div>
+                <div className="mx-gain">
+                  {Object.entries(GAIN_LABEL).map(([g, l]) => <span key={g} className="mx-chip">{l} {items.filter((i) => i.gain === g && passes(i, filters, "quadrant")).length}</span>)}
+                </div>
+              </section>
+            )}
           </div>
-          <Pills title="Account" opts={opts("account", accounts, acctLabel)} active={filters.account} onToggle={flip("account")} />
-          <Pills title="Function" opts={opts("category", CATEGORIES, cap, catColor)} active={filters.category} onToggle={flip("category")} />
-          <Pills title="Urgency" opts={opts("urgency", URGENCIES, urgLabel)} active={filters.urgency} onToggle={flip("urgency")} />
-          <Pills title="Class" opts={opts("class", CLASSES, cap)} active={filters.class} onToggle={flip("class")} />
-          <Pills title="Status" opts={opts("status", STATUSES, (v) => STATUS_LABEL[v])} active={filters.status} onToggle={flip("status")} />
-          <Pills title="Age" opts={opts("age", AGES, (v) => AGE_LABEL[v])} active={filters.age} onToggle={flip("age")} />
-          {triaged && <Pills title="Quadrant" opts={opts("quadrant", QUADRANTS, (v) => QUAD_LABEL[v])} active={filters.quadrant} onToggle={flip("quadrant")} />}
-        </div>
-      )}
+        )}
+
+        {items.length > 0 && (
+          <div className="mx-slicers">
+            <div className="mx-slicers-head">
+              <h3>Filter</h3>
+              {anyFilter && <button type="button" className="loki-chipbtn" onClick={() => setFilters(EMPTY())}>Clear filters</button>}
+            </div>
+            <Pills title="Account" opts={opts("account", accounts, acctLabel)} active={filters.account} onToggle={flip("account")} />
+            <Pills title="Function" opts={opts("category", CATEGORIES, cap, catColor)} active={filters.category} onToggle={flip("category")} />
+            <Pills title="Urgency" opts={opts("urgency", URGENCIES, urgLabel)} active={filters.urgency} onToggle={flip("urgency")} />
+            <Pills title="Class" opts={opts("class", CLASSES, cap)} active={filters.class} onToggle={flip("class")} />
+            <Pills title="Status" opts={opts("status", STATUSES, (v) => STATUS_LABEL[v])} active={filters.status} onToggle={flip("status")} />
+            <Pills title="Age" opts={opts("age", AGES, (v) => AGE_LABEL[v])} active={filters.age} onToggle={flip("age")} />
+            {triaged && <Pills title="Quadrant" opts={opts("quadrant", QUADRANTS, (v) => QUAD_LABEL[v])} active={filters.quadrant} onToggle={flip("quadrant")} />}
+          </div>
+        )}
+
+      </details>
 
       {items.length > 0 && (
         <div className="mx-toolbar">
@@ -371,14 +389,15 @@ export default function MailDashboard() {
               <section key={a} className="mx-col">
                 <h3>{a} <small>{list.length}</small></h3>
                 {list.length === 0 && <p className="loki-home-note">Nothing matches the filters.</p>}
-                {list.map(row)}
+                {list.slice(0, limit).map(row)}
               </section>
             );
           })}
         </div>
       ) : (
-        <div className="mx-col">{order(shown).map(row)}</div>
+        <div className="mx-col">{order(shown).slice(0, limit).map(row)}</div>
       )}
+      {shown.length > limit && <p className="mx-more"><button type="button" className="loki-chipbtn" onClick={() => setLimit((n) => n + 60)}>Show more ({shown.length - limit} left)</button></p>}
       {viewing && (
         <div className="mx-overlay" onClick={closeViewer}>
           <aside className="mx-viewer" onClick={(e) => e.stopPropagation()} role="dialog" aria-label="Message">

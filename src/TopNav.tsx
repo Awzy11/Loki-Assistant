@@ -19,7 +19,7 @@ export default function TopNav({ route, data, onTroubleshoot }: { route: Route; 
   return (
     <header className="loki-topnav">
       <div className="loki-topnav-row crumb">
-        <span className="crumb-sys">LOKI</span><span className="crumb-sep">//</span>{sp && <><span className="crumb-space">{sp.label}</span><span className="crumb-sep">//</span></>}<b>{TITLES[route.name] ?? ""}</b>
+        <span className="crumb-sys">LOKI</span><span className="crumb-sep">//</span>{sp && sp.label !== TITLES[route.name] && <><span className="crumb-space">{sp.label}</span><span className="crumb-sep">//</span></>}<b>{TITLES[route.name] ?? ""}</b>
       </div>
       <SpaceTabs route={route} data={data} onTroubleshoot={onTroubleshoot ?? (() => {})} />
       {week && <NavStrip data={data} route={route} />}

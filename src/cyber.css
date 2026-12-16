@@ -475,3 +475,15 @@ html.calm .rail-badge:not(:where([data-keep])) { background: var(--muted, #556);
 .crumb-space { color: var(--text-dim); }
 .loki-topnav .space-tabs { margin: 6px 0 0; border-bottom: 0; padding: 0; }
 .loki-app.has-rail .nd { left: calc(var(--rail-w) + 12px); }
+
+/* Mail: summary line first, the rest in a fold (UI rules) */
+.mx-summary { display: flex; flex-wrap: wrap; gap: 8px; margin: 4px 0 14px; }
+.mx-summary button { border: 1px solid var(--line-2); background: rgba(13, 16, 19, 0.85); color: var(--text-dim); padding: 8px 14px; border-radius: 999px; font: inherit; cursor: pointer; }
+.mx-summary button b { color: var(--text); margin-right: 4px; }
+.mx-summary button.on { border-color: var(--accent); color: var(--accent); }
+.mx-summary button.on b { color: var(--accent); }
+.mx-details { margin: 0 0 14px; border: 1px solid var(--line); border-radius: 12px; padding: 0 14px; background: rgba(13, 16, 19, 0.6); }
+.mx-details > summary { cursor: pointer; padding: 11px 0; color: var(--text-dim); font: 600 11.5px var(--mono); letter-spacing: 0.14em; text-transform: uppercase; }
+.mx-details[open] { padding-bottom: 14px; }
+.mx-details-tools { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
+.mx-more { text-align: center; margin: 14px 0; }
