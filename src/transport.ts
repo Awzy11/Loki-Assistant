@@ -1145,7 +1145,7 @@ export type FormValues = {
   watch_happened: string; strive_happened: string; pace: string; depletion_state: string; masking_cost: string; masking_why: string;
   tomorrow: string[]; extra: string; carry: string; notes: string; day_in_brief: string; tomorrow_watch: string; tomorrow_strive: string;
 };
-export type RoutineFormData = { kind: RoutineKind; date: string; path: string; exists: boolean; values: FormValues; yesterday: { done: string[]; carry: string }; today_events: FormBlock[]; tomorrow_events: FormBlock[]; routines_section: string };
+export type RoutineFormData = { kind: RoutineKind; date: string; path: string; exists: boolean; values: FormValues; yesterday: { done: string[]; carry: string; moved_note?: string }; today_events: FormBlock[]; tomorrow_events: FormBlock[]; routines_section: string };
 export const getRoutineForm = async (kind: RoutineKind, date: string): Promise<RoutineFormData> => (await authed(`/api/v1/routine-form?kind=${kind}&date=${encodeURIComponent(date)}`)).json();
 const sendForm = (path: string, body: unknown) => authed(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
 export const saveRoutineForm = async (kind: RoutineKind, date: string, values: FormValues): Promise<string[]> => (await (await sendForm("/api/v1/routine-form", { kind, date, values })).json()).done;

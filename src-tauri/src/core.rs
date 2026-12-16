@@ -2111,10 +2111,12 @@ impl Core {
                 v.weather = crate::needs_you::fetch_weather().await.map(|w| rf::weather_line(&w, 0)).unwrap_or_default();
             }
             let listed = v.tasks.iter().map(|t| rf::plain(&t.text).to_lowercase()).collect::<Vec<_>>();
-            v.carried = rf::bullets(&yesterday, &n.end_of_day, "Moved to backlog").into_iter().filter(|c| !listed.iter().any(|t| t.contains(&rf::plain(c).to_lowercase()))).collect();
-        } else if let Some(next) = self.read_if_there(&crate::profile::get().daily_path(&after)).await? {
+            v.carried = rf::carry_items(&yesterday, &n).0.into_iter().filter(|c| !listed.iter().any(|t| t.contains(&rf::plain(c).to_lowercase()))).collect();
+        } else if let Some(next) = self.read_if_there(&self.day_note_path(&after).await).await? {
             let t = rf::read(&next, &n);
             v.tomorrow = t.mits;
+            v.tomorrow_watch = rf::evening_draft(&next, "Watch for").unwrap_or_default();
+            v.tomorrow_strive = rf::evening_draft(&next, "Strive for").unwrap_or_default();
         }
         let y = |h: &str, l: &str| {
             let x = rf::field(&yesterday, h, l);
@@ -2122,7 +2124,7 @@ impl Core {
         };
         Ok(serde_json::json!({
             "kind": kind, "date": date, "path": self.day_note_path(&date).await, "exists": exists, "values": v,
-            "yesterday": { "done": rf::bullets(&yesterday, &n.end_of_day, "Done"), "carry": y(&n.reflection, "Carry into tomorrow") },
+            "yesterday": { "done": rf::bullets(&yesterday, &n.end_of_day, "Done"), "carry": y(&n.reflection, "Carry into tomorrow"), "moved_note": rf::carry_items(&yesterday, &n).1 },
             "today_events": rf::event_blocks(&events, &date), "tomorrow_events": rf::event_blocks(&events, &after), "routines_section": n.routines,
         }))
     }
@@ -2147,7 +2149,7 @@ impl Core {
         if kind == "eod" {
             // Tomorrow's note is a second write: if it fails, today's is already saved and the person is told which part failed.
             let next = async {
-                let tpath = crate::profile::get().daily_path(&after);
+                let tpath = self.day_note_path(&after).await;
                 let (t, there) = self.note_or_template(&after).await?;
                 let events = self.read_if_there(&crate::extract::events_path()).await?.unwrap_or_default();
                 let moved: Vec<(String, String)> = v.tasks.iter().filter(|c| !c.done && c.moved).map(|c| (c.section.clone(), rf::plain(&c.text))).collect();

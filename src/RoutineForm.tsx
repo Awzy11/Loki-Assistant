@@ -210,6 +210,7 @@ export default function RoutineForm({ kind }: { kind: RoutineKind }) {
             ))}
             <button type="button" className="loki-chipbtn" onClick={() => set("focus", [...v.focus, { time: "", kind: "", what: "" }])}>+ Add block</button>
             <div className="rf-field"><label htmlFor="rf-weather">Weather</label><input id="rf-weather" type="text" value={v.weather} onChange={(e) => set("weather", e.target.value)} /></div>
+            {data.yesterday.moved_note && <p className="mx-meta">Yesterday's note on what moved (not added as a task): {data.yesterday.moved_note}</p>}
             {data.values.carried.length > 0 && (
               <div className="rf-field"><span className="rf-label">Carried from yesterday (added to today's tasks)</span>
                 <div className="rf-checks rf-col">{data.values.carried.map((c) => <label key={c}><input type="checkbox" checked={v.carried.includes(c)} onChange={(e) => set("carried", e.target.checked ? [...v.carried, c] : v.carried.filter((x) => x !== c))} /> {plain(c)}</label>)}</div>

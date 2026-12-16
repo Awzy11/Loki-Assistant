@@ -179,7 +179,10 @@ pub struct Plan {
     pub available: String,
     pub retro_answer: String,
     pub change: String,
+    /// The sprint goal, the top three priorities and the Slow Productivity Check. Blank answers leave the note as it is.
     pub goal: String,
+    pub priorities: Vec<String>,
+    pub check: Vec<String>,
     /// Create the week's missing daily notes.
     pub stubs: bool,
 }
@@ -231,6 +234,83 @@ pub fn add_to_group(lines: &mut Vec<String>, n: &Names, group: &str, new: Vec<St
 }
 
 /// The planned sprint written back: the Active list, the groups, capacity and the retro answer.
+const TOP: &str = "**Top 3 sprint priorities**";
+const SLOW: &str = "## Slow Productivity Check";
+/// The check's questions, by the label each has in the note.
+pub const CHECK: [&str; 5] = ["Cut", "Pace", "Quality", "Mission", "Permanent notes"];
+
+/// The goal's own lines: after the heading, before the priorities or any other labelled line.
+fn goal_lines(l: &[String]) -> Option<(usize, usize)> {
+    let (a, b) = section(l, GOAL)?;
+    let start = (a..b).find(|&i| !l[i].trim().is_empty()).filter(|&i| !l[i].starts_with("**") && l[i].trim() != "---");
+    Some(start.map_or((a, a), |s| (s, (s..b).find(|&i| l[i].trim().is_empty() || l[i].starts_with("**") || l[i].trim() == "---").unwrap_or(b))))
+}
+
+/// The goal written in the note; the template's hint reads as blank.
+pub fn goal_text(note: &str) -> String {
+    let l: Vec<String> = note.lines().map(String::from).collect();
+    let t = goal_lines(&l).map(|(a, b)| one_line(&l[a..b].join(" "))).unwrap_or_default();
+    if t.starts_with("*One sentence") { String::new() } else { t }
+}
+
+/// The priorities under the goal (all of them, so a fourth is never lost).
+pub fn priorities(note: &str) -> Vec<String> {
+    rf::numbered(note, GOAL).into_iter().filter(|s| !s.is_empty()).collect()
+}
+
+/// The answers of the Slow Productivity Check, in `CHECK` order. The template's questions read as blank.
+pub fn check_answers(note: &str) -> Vec<String> {
+    let l: Vec<String> = note.lines().map(String::from).collect();
+    let body = section(&l, SLOW).map(|(a, b)| l[a..b].to_vec()).unwrap_or_default();
+    CHECK
+        .iter()
+        .map(|k| body.iter().find_map(|x| x.strip_prefix(&format!("- **{k}:**"))).unwrap_or_default().trim().to_string())
+        .map(|v| if v.ends_with('?') || rf::placeholder(&v) { String::new() } else { v })
+        .collect()
+}
+
+/// Writes the goal, priorities and check where the form changed them.
+fn set_intent(l: &mut Vec<String>, note: &str, p: &Plan) -> Result<(), String> {
+    let goal = one_line(&p.goal);
+    if !goal.is_empty() && goal != goal_text(note) {
+        let (a, b) = goal_lines(l).ok_or_else(|| format!("the note has no \"{GOAL}\" section"))?;
+        let mut new = vec![goal];
+        if a == b && l.get(a).is_some_and(|x| !x.trim().is_empty()) {
+            new.push(String::new());
+        }
+        l.splice(a..b, new);
+    }
+    let was = priorities(note);
+    let mut top: Vec<String> = p.priorities.iter().map(|x| one_line(x)).filter(|x| !x.is_empty()).collect();
+    if !top.is_empty() {
+        top.extend(was.iter().skip(p.priorities.len().max(3)).cloned());
+        if top != was {
+            if was.is_empty() && !l.iter().any(|x| x.trim() == TOP) {
+                let (_, b) = goal_lines(l).ok_or_else(|| format!("the note has no \"{GOAL}\" section"))?;
+                l.splice(b..b, [String::new(), TOP.to_string(), "1. ".to_string()]);
+            }
+            rf::set_numbered(l, GOAL, &top)?;
+        }
+    }
+    let was = check_answers(note);
+    for (k, (label, answer)) in CHECK.iter().zip(&p.check).enumerate() {
+        let answer = one_line(answer);
+        if answer.is_empty() || answer == was[k] {
+            continue;
+        }
+        let line = format!("- **{label}:** {answer}");
+        let (a, b) = section(l, SLOW).ok_or_else(|| format!("the note has no \"{SLOW}\" section"))?;
+        match (a..b).find(|&i| l[i].starts_with(&format!("- **{label}:**"))) {
+            Some(i) => l[i] = line,
+            None => {
+                let at = rf::content_end(l, a, b);
+                l.insert(at, line);
+            }
+        }
+    }
+    Ok(())
+}
+
 pub fn apply_plan(note: &str, p: &Plan, n: &Names, active_label: &str, loaded: &[Item]) -> Result<String, String> {
     let cap = capacity(&p.items, &p.available);
     // What the note says now, so parts you didn't change are left exactly as written.
@@ -325,7 +405,8 @@ pub fn apply_plan(note: &str, p: &Plan, n: &Names, active_label: &str, loaded: &
             }
         }
     }
-    // 5. goal change, retro answer, the reminder, the routine tick
+    // 5. goal, priorities and check, retro answer, the reminder, the routine tick
+    set_intent(&mut l, note, p)?;
     if !one_line(&p.retro_answer).is_empty() {
         set_block(&mut l, GOAL, "Last week's change", &format!("{}{}", if p.change.trim().is_empty() { String::new() } else { format!("{} → ", one_line(&p.change)) }, one_line(&p.retro_answer)), &[])?;
     }
@@ -614,11 +695,27 @@ impl Core {
         Ok((path, note))
     }
 
+    /// The week's sprint note, or a new one from the template when there isn't one yet (not yet written).
+    async fn week_note_or_template(&self, week: &str, monday: &str, sunday: &str) -> Result<(String, String, bool), String> {
+        let p = crate::profile::get();
+        let path = p.week_path(week);
+        if let Some(t) = self.read_if_there(&path).await? {
+            return Ok((path, t, true));
+        }
+        if sunday < today().as_str() {
+            return Err(format!("there is no sprint note at {path}; a closed week is in the archive"));
+        }
+        let template = self.read_required(&p.week_template_path()).await?;
+        let events = self.read_if_there(&crate::extract::events_path()).await?.unwrap_or_default();
+        let note = next_week(&template, week, monday, sunday, &Close::default(), &week_events(&events, monday), &[], &Names::from_profile())?;
+        Ok((path, note, false))
+    }
+
     pub(crate) async fn bow_form(&self, q: &std::collections::HashMap<String, String>) -> Result<Value, String> {
         let (week, monday, sunday) = Self::week_param(q.get("week").map(String::as_str).unwrap_or_default())?;
         let n = Names::from_profile();
         let p = crate::profile::get();
-        let (path, note) = self.week_note(&week).await?;
+        let (path, note, exists) = self.week_note_or_template(&week, &monday, &sunday).await?;
         let mut items = sprint_items(&note, &n, &p.week.labels.active_list);
         self.attach_files(&mut items).await?;
         let last = week_of(&shift(&monday, "-1 week"));
@@ -640,7 +737,7 @@ impl Core {
             .and_then(|_| note.lines().find(|l| l.starts_with("| Available")).and_then(|l| l.split('|').nth(2)).and_then(hours))
             .map(|h| format!("{h}"))
             .unwrap_or_default();
-        Ok(json!({ "week": week, "monday": monday, "sunday": sunday, "path": path, "items": items, "change": change, "days": days, "inbox": inbox.len(), "backlog": backlog, "available": available, "goal": section_text(&note, GOAL), "wip": WIP,
+        Ok(json!({ "week": week, "monday": monday, "sunday": sunday, "path": path, "items": items, "change": change, "days": days, "inbox": inbox.len(), "backlog": backlog, "available": available, "goal": goal_text(&note), "priorities": priorities(&note), "check": check_answers(&note), "exists": exists, "wip": WIP,
             "reviewed": !rf::field(&note, REVIEW, "Completed").is_empty() }))
     }
 
@@ -652,12 +749,12 @@ impl Core {
         let (week, monday, sunday) = Self::week_param(&plan.week)?;
         let n = Names::from_profile();
         let p = crate::profile::get();
-        let (path, note) = self.week_note(&week).await?;
+        let (path, note, exists) = self.week_note_or_template(&week, &monday, &sunday).await?;
         let mut loaded = sprint_items(&note, &n, &p.week.labels.active_list);
         self.attach_files(&mut loaded).await?;
         let new = apply_plan(&note, &plan, &n, &p.week.labels.active_list, &loaded)?;
         self.write_checked(&path, &new).await?;
-        let mut done = vec![format!("Updated {path}")];
+        let mut done = vec![format!("{} {path}", if exists { "Updated" } else { "Created" })];
         // estimates entered here are kept on the backlog notes that lacked one
         for i in plan.items.iter().filter(|i| !i.file.is_empty() && hours(&i.estimate).is_some()) {
             if !crate::backlog_edit::allowed_path(&i.file) {
@@ -701,8 +798,9 @@ impl Core {
             rf::add_tasks_for_week(&mut l, &dn.tasks, &tasks);
             let new = join(l);
             if !exists || new.trim_end() != t.trim_end() {
-                self.write_checked(&p.daily_path(&date), &new).await?;
-                done.push(format!("{} {}", if exists { "Updated" } else { "Created" }, p.daily_path(&date)));
+                let day = self.day_note_path(&date).await;
+                self.write_checked(&day, &new).await?;
+                done.push(format!("{} {day}", if exists { "Updated" } else { "Created" }));
             }
         }
         Ok(json!({ "done": done }))
@@ -975,6 +1073,25 @@ mod tests {
         assert!(out.contains("### Home\n- [ ] New thing") && out.contains("**Last week's change:** plan earlier → yes") && out.contains("- [x] /bow") && out.contains("- [ ] Gym"));
         let too_many = Plan { items: (0..6).map(|k| Item { text: format!("t{k}"), state: "active".into(), new: true, ..Default::default() }).collect(), ..Default::default() };
         assert!(apply_plan(NOTE, &too_many, &n, "Active this sprint", &[]).unwrap_err().contains("limit"));
+    }
+
+    #[test]
+    fn the_plan_writes_the_goal_top_three_and_check() {
+        let n = names();
+        let note = NOTE.replace("Ship it.\n", "*One sentence: what does a successful week look like?*\n").replace("## Sprint Backlog\n", "## Slow Productivity Check\n*Answer first.*\n\n- **Cut:** What am I carrying?\n- **Pace:** What's one thing I'm rushing?\n- **Quality:** What does well look like?\n- **Mission:** *(open priorities)*\n- **Permanent notes:** *(scan)*\n\n---\n\n## Sprint Backlog\n");
+        assert_eq!((goal_text(&note), priorities(&note).len(), check_answers(&note)), (String::new(), 0, vec![String::new(); 5]));
+        let items = sprint_items(&note, &n, "Active this sprint");
+        let p = Plan { items: items.clone(), goal: "Rest well".into(), priorities: vec!["a".into(), "b".into(), "".into()], check: vec!["The old list".into(), "".into(), "Good prose".into(), "".into(), "".into()], retro_answer: "yes".into(), ..Default::default() };
+        let out = apply_plan(&note, &p, &n, "Active this sprint", &[]).unwrap();
+        assert!(out.contains("## Sprint Goal\nRest well\n\n**Top 3 sprint priorities**\n1. a\n2. b\n**Last week's change:** yes\n\n---"), "{out}");
+        assert!(out.contains("- **Cut:** The old list\n- **Pace:** What's one thing I'm rushing?\n- **Quality:** Good prose\n- **Mission:** *(open priorities)*"), "{out}");
+        assert_eq!((goal_text(&out), priorities(&out), check_answers(&out)[2].clone()), ("Rest well".to_string(), vec!["a".to_string(), "b".into()], "Good prose".to_string()));
+        assert_eq!(apply_plan(&out, &p, &n, "Active this sprint", &[]).unwrap(), out, "saving again changes nothing");
+        // Blank answers erase nothing, and a fourth priority the form doesn't show stays.
+        let four = out.replace("2. b\n", "2. b\n3. c\n4. d\n");
+        let q = Plan { items, goal: "Rest more".into(), priorities: vec!["a".into(), "B".into(), "c".into()], ..Default::default() };
+        let out = apply_plan(&four, &q, &n, "Active this sprint", &[]).unwrap();
+        assert!(out.contains("Rest more\n\n**Top 3 sprint priorities**\n1. a\n2. B\n3. c\n4. d\n") && out.contains("- **Cut:** The old list"), "{out}");
     }
 
     #[test]

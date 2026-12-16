@@ -21,11 +21,20 @@ function WeekPicker({ week, onChange }: { week: string; onChange: (w: string) =>
 
 // ---------- planning ----------
 
-type BowData = { week: string; monday: string; path: string; items: Item[]; change: string; days: { date: string; name: string; events: Block[] }[]; inbox: number; backlog: { title: string; area: string; group: string }[]; available: string; goal: string; wip: number; reviewed: boolean };
+/** The check's questions, in the order the server reads and writes them. */
+const CHECK = [
+  ["Cut", "What am I carrying that I shouldn't be?"],
+  ["Pace", "What's one thing I'm rushing that deserves more time?"],
+  ["Quality", "What does doing this week's work well look like?"],
+  ["Mission", "Does this week reflect what matters right now?"],
+  ["Permanent notes", "Is there one pattern to apply this week?"],
+] as const;
+
+type BowData = { week: string; monday: string; path: string; items: Item[]; change: string; days: { date: string; name: string; events: Block[] }[]; inbox: number; backlog: { title: string; area: string; group: string }[]; available: string; goal: string; priorities: string[]; check: string[]; exists: boolean; wip: number; reviewed: boolean };
 
 function Plan({ data, setWeek, reload }: { data: BowData; setWeek: (w: string) => void; reload: () => void }) {
   const key = `bow-${data.week}`;
-  const [p, set] = useDraft(key, () => ({ items: data.items, available: data.available, retro_answer: "", stubs: true }), signature(data.items));
+  const [p, set] = useDraft(key, () => ({ items: data.items, available: data.available, retro_answer: "", stubs: true, goal: data.goal, priorities: [0, 1, 2].map((i) => data.priorities[i] ?? ""), check: CHECK.map((_, i) => data.check[i] ?? "") }), signature([data.items, data.goal, data.priorities, data.check]));
   const a = useAction("bow");
   const [add, setAdd] = useState("");
   const [group, setGroup] = useState(GROUPS[3]);
@@ -46,10 +55,18 @@ function Plan({ data, setWeek, reload }: { data: BowData; setWeek: (w: string) =
   return (
     <Page title="Plan the week" command="/bow" wide extra={<><WeekPicker week={data.week} onChange={setWeek} /><button type="button" className="loki-chipbtn" onClick={() => navigate("/routine/eow")}>Close a week</button></>}>
       <Card title="Goal and last week">
-        <p className="rf-pre">{plain(data.goal) || "No goal written yet."}</p>
+        {!data.exists && <p className="mx-meta">There's no sprint note for this week yet. Saving creates it from your template.</p>}
+        <Text label="Sprint goal" hint="One sentence: what does a successful week look like?" value={p.goal} onChange={(goal) => set({ ...p, goal })} />
+        <div className="rf-field">
+          <span className="rf-label">Top 3 priorities</span>
+          {p.priorities.map((x, i) => <input type="text" key={i} value={x} placeholder={`${i + 1}`} aria-label={`Priority ${i + 1}`} onChange={(e) => set({ ...p, priorities: p.priorities.map((y, j) => (j === i ? e.target.value : y)) })} />)}
+        </div>
         <Text label={data.change ? `Last week's change: "${plain(data.change)}". Is this week set up differently because of it?` : "Is this week set up differently from last week?"} value={p.retro_answer} onChange={(retro_answer) => set({ ...p, retro_answer })} />
         {data.inbox > 0 && <button type="button" className="loki-chipbtn" onClick={() => navigate("/routine/inbox")}>{data.inbox} in the inbox: triage ▸</button>}
       </Card>
+      <details className="mx-card"><summary>Slow Productivity Check ({p.check.filter((x) => x.trim()).length} of {CHECK.length} answered, optional)</summary>
+        {CHECK.map(([label, hint], i) => <Text key={label} label={label} hint={hint} value={p.check[i]} onChange={(v) => set({ ...p, check: p.check.map((y, j) => (j === i ? v : y)) })} />)}
+      </details>
       <Card title={<>Sprint backlog <small className={active > data.wip ? "tk-err" : "mx-meta"}>Active {active}/{data.wip}</small></>}>
         {p.items.map((it, i) => (
           <div key={`${it.group}-${it.text}-${i}`} className={`rf-item ${it.state === "cut" ? "off" : ""}`}>

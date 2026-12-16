@@ -355,6 +355,45 @@ pub fn bullets(text: &str, heading: &str, label: &str) -> Vec<String> {
     field(text, heading, label).lines().map(|l| l.trim_start_matches(['-', '*']).trim().to_string()).filter(|l| !l.is_empty() && !l.to_lowercase().starts_with("nothing")).collect()
 }
 
+/// Text written on the label's own line that is a summary of several things, not one item: more than one sentence or
+/// clause, or a list of three or more. (Closing the day in chat writes these.)
+fn paragraph(text: &str, heading: &str, label: &str) -> String {
+    let mark = format!("**{label}:**");
+    let lines: Vec<String> = text.lines().map(String::from).collect();
+    let Some((a, b)) = section(&lines, heading) else { return String::new() };
+    let t = lines[a..b].iter().find_map(|l| l.strip_prefix(&mark)).unwrap_or_default().trim().to_string();
+    let outside = Regex::new(r"\([^)]*\)").unwrap().replace_all(&t, "").to_string();
+    if outside.contains(". ") || outside.contains("; ") || outside.matches(", ").count() >= 2 { t } else { String::new() }
+}
+
+/// What "Moved to backlog" hands to the next day: its items, and a summary paragraph that is shown but never made a task.
+pub fn carry_items(note: &str, n: &Names) -> (Vec<String>, String) {
+    let said = paragraph(note, &n.end_of_day, "Moved to backlog");
+    (bullets(note, &n.end_of_day, "Moved to backlog").into_iter().filter(|x| said.is_empty() || *x != said).collect(), said)
+}
+
+/// The reason after the rating on the masking line ("High — PC-B", "High (5/5); driver not set").
+fn masking_reason(line: &str) -> String {
+    let rest = Regex::new(r"^(?i:high|med|medium|low)\b").unwrap().replace(line.trim(), "").to_string();
+    rest.trim_start_matches([' ', '—', '–', '-', ';', ',', ':']).trim().to_string()
+}
+
+/// How many of the day's three are done: struck through, or finished as a task (tagged `MIT n`, or with the same words).
+/// Notes that tag tasks with MIT but don't number them are counted by their ticked tags.
+fn mits_done(three: &[String], tasks: &[&Check]) -> usize {
+    let same = |s: &str| plain(&s.replace("~~", "")).to_lowercase();
+    let by_item = three
+        .iter()
+        .enumerate()
+        .filter(|(_, m)| !m.trim().is_empty())
+        .filter(|(i, m)| {
+            let tag = Regex::new(&format!(r"MIT\s*{}\b", i + 1)).unwrap();
+            (m.starts_with("~~") && m.matches("~~").count() >= 2) || tasks.iter().any(|t| t.done && (tag.is_match(&t.text) || same(&t.text) == same(m)))
+        })
+        .count();
+    by_item.max(tasks.iter().filter(|c| c.done && c.text.contains("MIT")).count())
+}
+
 pub(crate) fn join(lines: Vec<String>) -> String {
     let mut s = lines.join("\n");
     s.push('\n');
@@ -422,7 +461,7 @@ pub fn read(note: &str, n: &Names) -> Values {
         pace: property(note, "pace"),
         depletion_state: property(note, "depletion_state"),
         masking_cost: property(note, "masking_cost"),
-        masking_why: masking.split_once(['—', '-']).map(|(_, why)| why.trim().to_string()).unwrap_or_default(),
+        masking_why: masking_reason(&masking),
         tomorrow: vec![String::new(); 3],
         extra: f(&n.reflection, "Invisible work"),
         carry: f(&n.reflection, "Carry into tomorrow"),
@@ -515,11 +554,13 @@ pub fn apply_evening(note: &str, v: &Values, n: &Names) -> Result<String, String
     if !one_line(&v.extra).is_empty() {
         done.push(format!("- {} *(not on the list)*", one_line(&v.extra)));
     }
-    // Bullets written by hand (not one of the listed tasks) stay.
+    // Bullets written by hand (not one of the listed tasks) stay; a summary paragraph stays on its own line.
+    let said = paragraph(note, &n.end_of_day, "Moved to backlog");
     let mine = |label: &str, new: &mut Vec<String>| {
         let task = |x: &str| real.iter().any(|c| plain(&c.text).eq_ignore_ascii_case(&plain(x)));
         let kept: Vec<String> = bullets(note, &n.end_of_day, label)
             .into_iter()
+            .filter(|x| label != "Moved to backlog" || *x != said)
             .filter(|x| !task(x) && !(x.ends_with("*(not on the list)*") && !one_line(&v.extra).is_empty()) && !new.iter().any(|y| y.trim_start_matches("- ").eq_ignore_ascii_case(x)))
             .map(|x| format!("- {x}"))
             .collect();
@@ -531,7 +572,7 @@ pub fn apply_evening(note: &str, v: &Values, n: &Names) -> Result<String, String
         return Err(format!("the note has no \"{}\" section", n.end_of_day));
     }
     set_block(&mut l, &n.end_of_day, "Done", "", &done)?;
-    set_block(&mut l, &n.end_of_day, "Moved to backlog", if moved.is_empty() { "nothing" } else { "" }, &moved)?;
+    set_block(&mut l, &n.end_of_day, "Moved to backlog", if !said.is_empty() { &said } else if moved.is_empty() { "nothing" } else { "" }, &moved)?;
     set_field(&mut l, &n.end_of_day, "Notes", &v.notes)?;
     set_field(&mut l, VERSUS, "Watch for → what happened", &v.watch_happened)?;
     set_field(&mut l, VERSUS, "Strive for → what happened", &v.strive_happened)?;
@@ -546,8 +587,7 @@ pub fn apply_evening(note: &str, v: &Values, n: &Names) -> Result<String, String
     for (k, val) in [("depletion_state", &v.depletion_state), ("masking_cost", &v.masking_cost), ("pace", &v.pace)] {
         set_property(&mut l, k, &one_line(val));
     }
-    let mits = real.iter().filter(|c| c.done && c.text.contains("MIT")).count();
-    set_property(&mut l, "mits_done", &mits.to_string());
+    set_property(&mut l, "mits_done", &mits_done(&numbered(note, &n.mits), &real).to_string());
     tick_routine(&mut l, n, "/eod");
     let out = join(l);
     guard(note, &out, n)?;
@@ -561,16 +601,28 @@ pub fn from_template(template: &str, date: &str, weekday: &str, month_day: &str)
         .replace("(Day MonDD)", &format!("({weekday} {month_day})"))
 }
 
-/// Tomorrow's note after the evening form: an existing note only has its blank fields filled.
+/// Marks a forecast line drafted the evening before, until the morning form confirms it.
+pub const DRAFT_MARK: &str = "*(draft, confirm in the morning)*";
+
+/// A forecast line of tomorrow's that is still the evening's draft, without its mark.
+pub fn evening_draft(note: &str, label: &str) -> Option<String> {
+    field(note, FORECAST, label).strip_prefix(DRAFT_MARK).map(|s| s.trim().to_string())
+}
+
+/// Tomorrow's note after the evening form. The form shows tomorrow's three and any drafted lines, so changes to those are
+/// written; everything else in an existing note only has its blank fields filled.
 pub fn apply_tomorrow(note: &str, v: &Values, events: &[Block], moved: &[(String, String)], weather: &str, n: &Names) -> Result<String, String> {
     let mut l: Vec<String> = note.lines().map(String::from).collect();
-    if numbered(note, &n.mits).iter().all(|s| s.is_empty()) {
-        set_numbered(&mut l, &n.mits, &v.tomorrow)?;
+    if v.tomorrow.iter().any(|s| !s.trim().is_empty()) {
+        // The form shows three; anything listed after them stays.
+        let mut three = v.tomorrow.clone();
+        three.extend(numbered(note, &n.mits).into_iter().skip(v.tomorrow.len().max(3)));
+        set_numbered(&mut l, &n.mits, &three)?;
     }
     for (label, val) in [("Watch for", &v.tomorrow_watch), ("Strive for", &v.tomorrow_strive)] {
         let val = one_line(val);
-        if !val.is_empty() && placeholder(&field(note, FORECAST, label)) {
-            set_field(&mut l, FORECAST, label, &format!("*(draft, confirm in the morning)* {val}"))?;
+        if !val.is_empty() && (placeholder(&field(note, FORECAST, label)) || evening_draft(note, label).is_some()) {
+            set_field(&mut l, FORECAST, label, &format!("{DRAFT_MARK} {val}"))?;
         }
     }
     if table(note, &n.focus).is_empty() {
@@ -861,9 +913,70 @@ mod tests {
         assert!(out.contains("| 1000–1100 | Hard commitment | Seminar |"));
         assert!(out.contains("### School\n- [ ] Memo draft *(MIT)*\n- [ ] Email the office\n- [ ] File the claim *(carried forward)*"), "{out}");
         assert!(out.contains("### Carried forward\n- [ ] Water plants *(carried forward)*\n\n---"), "{out}");
-        let other = Values { tomorrow: vec!["X".into()], tomorrow_watch: "Else".into(), ..Default::default() };
-        let again = apply_tomorrow(&out, &other, &[], &[("School".to_string(), "File the claim".to_string())], "Sun.", &n).unwrap();
+        let again = apply_tomorrow(&out, &Values::default(), &[], &[("School".to_string(), "File the claim".to_string())], "Sun.", &n).unwrap();
         assert_eq!(again, out, "nothing already there is replaced");
+    }
+
+    #[test]
+    fn changes_to_tomorrows_three_and_draft_lines_are_saved() {
+        let n = names();
+        let t = from_template(TPL, "2026-12-01", "Tuesday", "Dec01");
+        let first = Values { tomorrow: vec!["A".into(), "B".into(), "C".into()], tomorrow_watch: "Rushing".into(), ..Default::default() };
+        let out = apply_tomorrow(&t, &first, &[], &[], "", &n).unwrap();
+        // The evening form shows these and lets them be edited, so a second save must keep the edit.
+        let edited = Values { tomorrow: vec!["A".into(), "B2".into(), "C".into()], tomorrow_watch: "Skipping lunch".into(), ..Default::default() };
+        let out = apply_tomorrow(&out, &edited, &[], &[], "", &n).unwrap();
+        assert!(out.contains("1. A\n2. B2\n3. C"), "{out}");
+        assert!(out.contains("**Watch for:** *(draft, confirm in the morning)* Skipping lunch") && !out.contains("Rushing"), "{out}");
+        assert_eq!(apply_tomorrow(&out, &Values::default(), &[], &[], "", &n).unwrap(), out, "blank answers erase nothing");
+        // A line confirmed in the morning is not a draft any more, and a fourth item the form doesn't show stays.
+        let out = out.replace("*(draft, confirm in the morning)* Skipping lunch", "Skipping lunch").replace("3. C", "3. C\n4. D");
+        let out = apply_tomorrow(&out, &Values { tomorrow: vec!["A".into(), "B".into(), "C".into()], tomorrow_watch: "Else".into(), ..Default::default() }, &[], &[], "", &n).unwrap();
+        assert!(out.contains("1. A\n2. B\n3. C\n4. D") && out.contains("**Watch for:** Skipping lunch"), "{out}");
+    }
+
+    #[test]
+    fn struck_items_of_todays_three_count_as_done() {
+        let n = names();
+        let done = |three: &str, tick: &str| {
+            let note = today().replace("1. \n2. \n3. ", three);
+            let mut v = read(&note, &n);
+            v.tasks.iter_mut().for_each(|t| t.done = !tick.is_empty() && t.text.starts_with(tick));
+            property(&apply_evening(&note, &v, &n).unwrap(), "mits_done")
+        };
+        assert_eq!(done("1. ~~PC-B~~\n2. ~~Analysis~~\n3. Paper", ""), "2");
+        assert_eq!(done("1. ~~PC-B~~\n2. Email the office\n3. Paper", "Email"), "2", "a ticked task with the same words counts");
+        assert_eq!(done("1. ~~Memo draft~~\n2. Run\n3. Paper", "Memo"), "1", "struck and ticked is one, not two");
+        assert_eq!(done("1. PC-B\n2. Run\n3. Paper", ""), "0");
+    }
+
+    #[test]
+    fn a_paragraph_under_moved_to_backlog_is_not_one_task() {
+        let n = names();
+        let prose = "Carried to 12/16: password audit (reuse and 2FA), the run, and the meal train. The rest stays open.";
+        let note = today().replace("**Moved to backlog:**", &format!("**Moved to backlog:** {prose}"));
+        assert_eq!(carry_items(&note, &n), (Vec::<String>::new(), prose.to_string()));
+        // An evening save keeps the paragraph as it was instead of turning it into a bullet that is carried later.
+        let mut v = read(&note, &n);
+        v.tasks[1].moved = true;
+        let out = apply_evening(&note, &v, &n).unwrap();
+        assert_eq!(carry_items(&out, &n), (vec!["Email the office".to_string()], prose.to_string()));
+        assert_eq!(apply_evening(&out, &v, &n).unwrap(), out);
+        let one = today().replace("**Moved to backlog:**", "**Moved to backlog:** Cleanup pass (outline, then tightening), due Wed.");
+        assert_eq!(carry_items(&one, &n).0, ["Cleanup pass (outline, then tightening), due Wed."]);
+        assert!(carry_items(&today().replace("**Moved to backlog:**", "**Moved to backlog:** nothing"), &n).0.is_empty());
+    }
+
+    #[test]
+    fn masking_detail_survives_another_save() {
+        let n = names();
+        let note = set_lines(&today(), "masking_cost:", "masking_cost: High").replace("**Masking cost:** High / Med / Low — what drove it", "**Masking cost:** High (5/5); self-imposed pace");
+        let v = read(&note, &n);
+        assert_eq!(v.masking_why, "(5/5); self-imposed pace");
+        assert!(apply_evening(&note, &v, &n).unwrap().contains("**Masking cost:** High — (5/5); self-imposed pace"));
+    }
+    fn set_lines(note: &str, from: &str, to: &str) -> String {
+        note.lines().map(|l| if l == from { to } else { l }).collect::<Vec<_>>().join("\n") + "\n"
     }
 
     #[test]
