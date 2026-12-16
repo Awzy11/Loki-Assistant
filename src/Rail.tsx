@@ -1,5 +1,4 @@
 import { useState, type MouseEvent } from "react";
-import { useCalm } from "./calm";
 import { useBreachUnread } from "./BreachWatch";
 import { navigate, type Route } from "./router";
 import type { NeedsYou } from "./transport";
@@ -90,7 +89,6 @@ export default function Rail({ route, data, onTroubleshoot }: { route: Route; da
     onBlur: () => setTip(null),
   });
   const [sheet, setSheet] = useState(false);
-  const [calm, toggleCalm] = useCalm();
   const go = (href: string) => { setSheet(false); navigate(href); };
   const btn = (it: Item, tipped = false) => (
     <button type="button" key={it.key} className={`rail-btn ${it.on(route, today) ? "on" : ""}`} onClick={() => go(it.href)} aria-label={it.label} {...(tipped ? hover(it.label) : { title: it.label })}>
@@ -111,7 +109,6 @@ export default function Rail({ route, data, onTroubleshoot }: { route: Route; da
         <span className="rail-sep" />
         {PLAN.map((it) => btn(it, true))}
         <span className="rail-grow" />
-        <button type="button" className={`rail-btn ${calm ? "on" : ""}`} onClick={toggleCalm} aria-pressed={calm} aria-label="Calm layout" {...hover(calm ? "Calm layout: on" : "Calm layout")}><RailIcon name="calm" /></button>
         <button type="button" className="rail-btn" onClick={onTroubleshoot} aria-label="Troubleshoot" {...hover("Troubleshoot")}><RailIcon name="wrench" /></button>
         {SYS.map((it) => btn(it, true))}
       </nav>
@@ -128,7 +125,6 @@ export default function Rail({ route, data, onTroubleshoot }: { route: Route; da
                 <RailIcon name={it.key} size={24} /><span>{it.label}</span>
               </button>
             ))}
-            <button type="button" className={`tab-sheet-btn ${calm ? "on" : ""}`} aria-pressed={calm} onClick={toggleCalm}><RailIcon name="calm" size={24} /><span>{calm ? "Calm: on" : "Calm layout"}</span></button>
             <button type="button" className="tab-sheet-btn" onClick={() => { setSheet(false); onTroubleshoot(); }}><RailIcon name="wrench" size={24} /><span>Troubleshoot</span></button>
           </div>
         </div>
