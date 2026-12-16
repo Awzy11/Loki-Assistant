@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { navigate } from "./router";
 import { addCapture, type NeedsYou } from "./transport";
+import { ItemCheck } from "./TaskCheck";
 
 /** Now: the default Home (Segmented Layout plan, 15 Dec). About four things on screen: the one next thing, Today's 3,
  *  the rest of the day, and a row of one-line chips that open their pages. "Show everything" brings back the full
@@ -72,7 +73,7 @@ export default function NowView({ data, now, onShowAll }: { data: NeedsYou | nul
           <h3>{sd.mits_title || "Today's 3"}</h3>
           {mits.length ? (
             <ul className="now-mits">
-              {mits.map((m) => <li key={m.n} className={m.state === "done" ? "done" : ""}><span className="now-box" aria-hidden="true" />{m.text}</li>)}
+              {mits.map((m) => <li key={m.n} className={m.state === "done" ? "done" : ""}>{shape?.source_path ? <ItemCheck path={shape.source_path} list="mit" n={m.n} done={m.state === "done"} /> : <span className="now-box" aria-hidden="true" />}{m.text}</li>)}
             </ul>
           ) : <p className="now-dim">Not set yet.</p>}
         </section>
