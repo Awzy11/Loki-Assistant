@@ -17,6 +17,12 @@ Every Loki page follows these rules. They come from the Segmented Layout plan (v
 11. **Motion only for meaning.** No looping animation in the content area. Transitions under 200 ms; respect `prefers-reduced-motion`.
 12. **Phone is first-class.** Every page is checked at 390 px wide: no horizontal scroll, tap targets at least 40 px, and the primary action reachable with a thumb.
 
+## Shared pieces
+
+- `Summary` (in `src/dash.tsx`): one line of clickable counts, used instead of a row of KPI tiles.
+- `Details` (in `src/dash.tsx`): the fold for secondary parts; it remembers being open per page.
+- Every briefing page uses `Shell` in `src/dashboards.tsx`. The routine buttons ("Run in Loki") sit at the bottom, and there is no Home button, because the rail covers it.
+
 ## How a change is checked
 
 - Count the blocks on first view at 1366×900 and at 390×844 (rule 2).
@@ -28,15 +34,15 @@ Every Loki page follows these rules. They come from the Segmented Layout plan (v
 | Space | Page | Now | Change |
 | --- | --- | --- | --- |
 | Now | Overview | Done 15 Dec | — |
-| Now | Day note | Long single page | Tabs or folds: Plan (Today's 3, Focus Windows) · Tasks · Captures · Close-out; open the part that matches the time of day |
-| Now | Needs you | List with many actions per row | One item in focus with Done / Not now; the rest as a compact list |
+| Now | Day note | Summary line done 15 Dec | Tabs or folds: Plan (Today's 3, Focus Windows) · Tasks · Captures · Close-out; open the part that matches the time of day |
+| Now | Needs you | Done 15 Dec (one in focus + short list) | One item in focus with Done / Not now; the rest as a compact list |
 | Now | Meeting | Start card + vocab + past list | Vocab folded (already); past meetings collapsed after 5 |
-| Now | Fitness | Charts first | Lead with "next session" and one line on energy; charts in a fold |
-| Plan | Week | Week strip + many rows | Goal and sprint progress first; day-by-day as a fold |
-| Plan | Backlog | 6 KPI tiles, 2 charts, filter panel, then cards (about 10 blocks) | One summary line ("57 items · 1 active · 7 need a next action"), search plus Area chips, cards. Charts, KPIs and full filters behind "Details" |
+| Now | Fitness | Already one card; passes | Lead with "next session" and one line on energy; charts in a fold |
+| Plan | Week | Done 15 Dec (summary, goal, active; rest folded) | Goal and sprint progress first; day-by-day as a fold |
+| Plan | Backlog | Done 15 Dec | One summary line ("57 items · 1 active · 7 need a next action"), search plus Area chips, cards. Charts, KPIs and full filters behind "Details" |
 | Plan | Routines | Form list | Show the routine that fits the time of day first |
 | Ask | Chat | Composer with many controls | Engine, context and tools behind one "Options" button; the transcript and the box are the page |
-| Mail | Mail | Dashboard + review | Lead with "N need action" as a list; stats folded |
+| Mail | Mail | Done 15 Dec (summary, details folded, 40 at a time) | Lead with "N need action" as a list; stats folded |
 | Know | Library | Sidebar + reader | Fine as is; check the phone width |
 | Know | News | Globe + filters + list | Globe *or* list (a toggle), the date picker folded until tapped |
 | Know | Zotero / Trends / Weather | Briefing pages | Summary line first, tables folded |

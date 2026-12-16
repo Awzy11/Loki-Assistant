@@ -487,3 +487,21 @@ html.calm .rail-badge:not(:where([data-keep])) { background: var(--muted, #556);
 .mx-details[open] { padding-bottom: 14px; }
 .mx-details-tools { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
 .mx-more { text-align: center; margin: 14px 0; }
+.mx-summary button:disabled { cursor: default; }
+.bl-quick { display: flex; flex-wrap: wrap; gap: 10px 16px; align-items: center; margin: 0 0 14px; }
+.bl-quick .nw-search { max-width: 280px; }
+.bl-quick .mx-slicer { margin: 0; }
+
+/* Needs you: one in focus, the rest as a short list */
+.ny-focus { margin-bottom: 16px; min-height: max-content; }
+.ny-rest { min-height: max-content; }
+.ny-title { all: unset; cursor: pointer; }
+.ny-title:hover { text-decoration: underline; }
+.ny-why { margin: 8px 0 0; color: var(--text-dim); max-width: 70ch; }
+.ny-rest ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
+.ny-pick { width: 100%; display: flex; justify-content: space-between; gap: 12px; align-items: baseline; text-align: left; border: 0; background: none; color: var(--text); padding: 9px 6px; border-radius: 8px; font: inherit; cursor: pointer; border-bottom: 1px dashed var(--line); }
+.ny-pick:hover { background: var(--surface-2); }
+.ny-pick em { flex: none; font-style: normal; color: var(--text-faint); font-size: 0.82rem; }
+.loki-page-head { flex-wrap: wrap; gap: 8px; }
+@media (max-width: 760px) { .ny-pick { flex-direction: column; gap: 2px; } }
+.ny-page { display: block; } .ny-page > * + * { margin-top: 14px; }

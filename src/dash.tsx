@@ -1,4 +1,5 @@
 // Small building blocks shared by the dashboard tabs (Mail, News, …). Styles: `.mx-*` in App.css.
+import * as React from "react";
 export type Kpi = { n: number | string; label: string; tone?: "warn" | "bad" | ""; onClick?: () => void };
 
 export function Kpis({ items }: { items: Kpi[] }) {
@@ -44,5 +45,39 @@ export function Pills({ title, opts, active, onToggle }: { title: string; opts: 
         </button>
       ))}
     </div>
+  );
+}
+
+/** A fold for the secondary parts of a page (UI rules 2, 3, 9: about four blocks on first view, summary first, density
+ *  opt-in). Remembers whether you left it open, per page. */
+export function Details({ id, label = "Details and filters", children }: { id: string; label?: string; children: React.ReactNode }) {
+  const key = `loki.details.${id}`;
+  const [open, setOpen] = React.useState(() => {
+    try {
+      return localStorage.getItem(key) === "1";
+    } catch {
+      return false;
+    }
+  });
+  return (
+    <details className="mx-details" open={open} onToggle={(e) => {
+      const o = (e.currentTarget as HTMLDetailsElement).open;
+      setOpen(o);
+      try { localStorage.setItem(key, o ? "1" : "0"); } catch { /* private window */ }
+    }}>
+      <summary>{label}</summary>
+      {open && children}
+    </details>
+  );
+}
+
+/** One line of clickable counts that says what matters, in place of a row of KPI tiles. */
+export function Summary({ items }: { items: { n: number | string; label: string; on?: boolean; onClick?: () => void }[] }) {
+  return (
+    <p className="mx-summary">
+      {items.map((it) => (
+        <button type="button" key={it.label} className={it.on ? "on" : ""} onClick={it.onClick} disabled={!it.onClick}><b>{it.n}</b> {it.label}</button>
+      ))}
+    </p>
   );
 }

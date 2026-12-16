@@ -1,5 +1,5 @@
 import { useContext, useEffect, useMemo, useState, type ReactNode } from "react";
-import { BarList, Kpis, Pills, type Opt } from "./dash";
+import { BarList, Details, Kpis, Pills, Summary, type Opt } from "./dash";
 import { navigate } from "./router";
 import RoutineBar, { FORMS, RunContext } from "./routines";
 import BacklogItem from "./BacklogItem";
@@ -23,12 +23,11 @@ function Shell({ b, children, onAsk }: { b: Briefing; children: ReactNode; onAsk
         <div className="mx-head-actions">
           {b.note && <a className="loki-chipbtn" {...href(b.note)}>Open the note ↗</a>}
           {onAsk && <button type="button" className="loki-chipbtn" onClick={() => onAsk(`Here is the "${b.title}" card: ${b.blurb}. ${b.rows.map((r) => `${r.head}: ${r.text}`).join(" | ")}. Using only this, what stands out and what should I do first? Do not search anything.`)}>Ask Loki about this</button>}
-          <button type="button" className="loki-chipbtn" onClick={() => navigate("/")}>Home</button>
         </div>
       </div>
       <p className="loki-home-note">{b.blurb}</p>
-      <RoutineBar tab={b.kind} />
       {children}
+      <RoutineBar tab={b.kind} />
     </div>
   );
 }
@@ -106,12 +105,10 @@ function Today({ b, onAsk }: { b: Briefing; onAsk: (p: string) => void }) {
   const C = 2 * Math.PI * 34;
   return (
     <Shell b={b} onAsk={onAsk}>
-      <Kpis items={[
-        { n: cur ? cur.what.slice(0, 22) : next ? `${fmt(next.start)}` : loose.length ? "Open" : "Done", label: cur ? "Now" : next ? `Next: ${next.what.slice(0, 26)}` : loose.length ? "No set times" : "Blocks finished" },
-        timed.length ? { n: `${timed.filter((w) => w.end <= d.now_min).length}/${timed.length}`, label: "Blocks done" } : { n: `${d.windows.length}`, label: "Planned" },
-        { n: `${mitsDone}/${d.mits.length}`, label: "MITs done" },
-        { n: `${d.done}/${d.total}`, label: "Tasks done" },
-        { n: d.state || "—", label: "Starting state" },
+      <Summary items={[
+        { n: cur ? "Now" : next ? fmt(next.start) : "—", label: cur ? cur.what : next ? next.what : timed.length ? "nothing else scheduled" : "no set times" },
+        { n: `${mitsDone}/${d.mits.length}`, label: "of Today's 3" },
+        { n: `${d.done}/${d.total}`, label: "tasks" },
       ]} />
       <div className="td-grid">
         <section className="mx-card td-sched">
@@ -206,62 +203,64 @@ function Sprint({ b, onAsk }: { b: Briefing; onAsk: (p: string) => void }) {
   const total = d.domains.reduce((n, x) => n + x.total, 0), done = d.domains.reduce((n, x) => n + x.done, 0);
   return (
     <Shell b={b} onAsk={onAsk}>
-      <Kpis items={[
-        { n: d.days_left ?? "—", label: "Days left" },
-        { n: d.wip ? `${d.wip.active}/${d.wip.max}` : "—", label: "Active (WIP)" },
-        { n: d.wip?.done ?? done, label: "Done" },
-        { n: pct !== null ? `${pct}%` : "—", label: "Buffer", tone: pct !== null && pct < 20 ? "bad" : "" },
-        { n: d.queue, label: "In the queue" },
+      <Summary items={[
+        { n: d.days_left ?? "—", label: "days left" },
+        { n: d.active.length ? `${d.active.filter((a) => a.done).length}/${d.active.length}` : `${done}/${total}`, label: "done" },
+        { n: pct !== null ? `${pct}%` : "—", label: "buffer" },
       ]} />
-      <section className="mx-card" style={{ marginBottom: 14 }}>
-        <h3>Routines</h3>
-        <RoutineList path={b.source_path} routines={d.routines ?? []} want={d.routine_cmds ?? []} section={d.routines_title ?? "Routines"} />
-      </section>
       <div className="mx-charts">
         <section className="mx-card">
           <h3>Goal</h3>
           <p className="db-goal">{d.goal}</p>
           {d.priorities.length > 0 && <ol className="db-prio">{d.priorities.map((p, i) => <li key={i}>{p}</li>)}</ol>}
         </section>
-        <section className="mx-card">
-          <h3>Capacity</h3>
-          {avail > 0 ? (
-            <>
-              <div className="db-cap" role="img" aria-label="Capacity">
-                <span className="used" style={{ flexGrow: com }}>{com}h committed</span>
-                <span className="free" style={{ flexGrow: Math.max(0, avail - com) }}>{Math.max(0, +(avail - com).toFixed(1))}h buffer</span>
-              </div>
-              <p className="mx-meta">{avail}h available. Target: keep at least 20% as buffer.</p>
-            </>
-          ) : <p className="mx-meta">No capacity numbers in the note yet.</p>}
-          {d.wip && (
-            <div className="db-slots" aria-label="Work in progress">
-              {[...Array(d.wip.max)].map((_, i) => <span key={i} className={i < d.wip!.active ? "on" : ""} />)}
-              <em>{d.wip.active} of {d.wip.max} active slots</em>
-            </div>
-          )}
-        </section>
-        <section className="mx-card">
-          <h3>Progress by area <small>{done}/{total}</small></h3>
-          {d.domains.map((x) => (
-            <div key={x.name} className="db-dom"><span>{x.name}</span><Progress done={x.done} total={x.total} color={typeColor(x.name)} /><em>{x.done}/{x.total}</em></div>
-          ))}
-        </section>
       </div>
       {d.active.length > 0 && (
-        <section className="mx-card" style={{ marginTop: 14 }}>
+        <section className="mx-card" style={{ marginTop: 14, marginBottom: 14 }}>
           <h3>Active this sprint</h3>
           <div className="db-items">{d.active.map((a, i) => <div key={i} className={`db-item ${a.done ? "done" : ""}`}><ItemCheck path={b.source_path} list="active" n={i + 1} done={a.done} /><Link url={a.link}>{a.text}</Link></div>)}</div>
         </section>
       )}
-      <div className="mx-charts" style={{ marginTop: 14 }}>
-        {d.domains.map((x) => (
-          <section className="mx-card" key={x.name} style={{ borderTop: `3px solid ${typeColor(x.name)}` }}>
-            <h3>{x.name}</h3>
-            <div className="db-items">{x.items.map((it, i) => <div key={i} className={`db-item ${it.done ? "done" : ""}`}><TaskCheck path={b.source_path} text={it.text} section={x.name} done={it.done} /><Link url={it.link}>{it.text}</Link></div>)}</div>
+      <Details id="week" label="Routines, capacity and every area">
+        <section className="mx-card" style={{ marginBottom: 14 }}>
+          <h3>Routines</h3>
+          <RoutineList path={b.source_path} routines={d.routines ?? []} want={d.routine_cmds ?? []} section={d.routines_title ?? "Routines"} />
+        </section>
+  <div className="mx-charts">
+          <section className="mx-card">
+            <h3>Capacity</h3>
+            {avail > 0 ? (
+              <>
+                <div className="db-cap" role="img" aria-label="Capacity">
+                  <span className="used" style={{ flexGrow: com }}>{com}h committed</span>
+                  <span className="free" style={{ flexGrow: Math.max(0, avail - com) }}>{Math.max(0, +(avail - com).toFixed(1))}h buffer</span>
+                </div>
+                <p className="mx-meta">{avail}h available. Target: keep at least 20% as buffer.</p>
+              </>
+            ) : <p className="mx-meta">No capacity numbers in the note yet.</p>}
+            {d.wip && (
+              <div className="db-slots" aria-label="Work in progress">
+                {[...Array(d.wip.max)].map((_, i) => <span key={i} className={i < d.wip!.active ? "on" : ""} />)}
+                <em>{d.wip.active} of {d.wip.max} active slots</em>
+              </div>
+            )}
           </section>
-        ))}
-      </div>
+          <section className="mx-card">
+            <h3>Progress by area <small>{done}/{total}</small></h3>
+            {d.domains.map((x) => (
+              <div key={x.name} className="db-dom"><span>{x.name}</span><Progress done={x.done} total={x.total} color={typeColor(x.name)} /><em>{x.done}/{x.total}</em></div>
+            ))}
+          </section>
+  </div>
+        <div className="mx-charts" style={{ marginTop: 14 }}>
+          {d.domains.map((x) => (
+            <section className="mx-card" key={x.name} style={{ borderTop: `3px solid ${typeColor(x.name)}` }}>
+              <h3>{x.name}</h3>
+              <div className="db-items">{x.items.map((it, i) => <div key={i} className={`db-item ${it.done ? "done" : ""}`}><TaskCheck path={b.source_path} text={it.text} section={x.name} done={it.done} /><Link url={it.link}>{it.text}</Link></div>)}</div>
+            </section>
+          ))}
+        </div>
+  </Details>
       {d.events.length > 0 && (
         <section className="mx-card" style={{ marginTop: 14 }}>
           <h3>Events this week</h3>
@@ -326,24 +325,33 @@ function Backlog({ b, onAsk }: { b: Briefing; onAsk: (p: string) => void }) {
   );
   return (
     <Shell b={b} onAsk={onAsk}>
-      <Kpis items={[
-        { n: items.length, label: "Backlog items", onClick: () => { setArea(new Set()); setSprint(new Set()); setHas(new Set()); setQ(""); } },
-        { n: items.filter((i) => i.sprint === "active").length, label: "Active this sprint", onClick: () => setSprint(new Set(["active"])) },
-        { n: items.filter((i) => i.sprint === "queue").length, label: "Queued", onClick: () => setSprint(new Set(["queue"])) },
-        { n: items.filter((i) => !i.next_action).length, label: "Without a next action", tone: "warn", onClick: () => setHas(new Set(["no_next"])) },
-        { n: items.filter(isQuiet).length, label: `Untouched ${QUIET_DAYS}+ days`, onClick: () => setHas(new Set(["quiet"])) },
-        { n: `${Math.round(totalH * 10) / 10}h`, label: "Estimated (shown)" },
+      <Summary items={[
+        { n: items.filter((i) => i.sprint === "active").length, label: "active this sprint", on: sprint.size === 1 && sprint.has("active"), onClick: () => { setSprint(new Set(["active"])); setHas(new Set()); } },
+        { n: items.filter((i) => !i.next_action).length, label: "need a next action", on: has.size === 1 && has.has("no_next"), onClick: () => { setHas(new Set(["no_next"])); setSprint(new Set()); } },
+        { n: items.length, label: "in the backlog", on: !area.size && !sprint.size && !has.size && !q, onClick: () => { setArea(new Set()); setSprint(new Set()); setHas(new Set()); setQ(""); } },
       ]} />
-      <div className="mx-charts">
-        <section className="mx-card"><h3>By area</h3><BarList opts={areas.map((a) => opt(a, a, (i) => i.area === a, "area", AREA_COLOR[a]))} active={area} onToggle={flip(area, setArea)} /></section>
-        <section className="mx-card"><h3>Sprint status</h3><BarList opts={[opt("active", "Active", (i) => i.sprint === "active", "sprint", "#e6a04b"), opt("queue", "Queued", (i) => i.sprint === "queue", "sprint", "#6f8fb0"), opt("none", "Not in the sprint", (i) => !i.sprint, "sprint", "#6a757d")]} active={sprint} onToggle={flip(sprint, setSprint)} /></section>
-      </div>
-      <div className="mx-slicers">
-        <div className="mx-slicers-head"><h3>Filter</h3><input className="nw-search" style={{ maxWidth: 280 }} type="search" placeholder="Search items…" value={q} onChange={(e) => setQ(e.target.value)} /></div>
+      <div className="bl-quick">
+        <input className="nw-search" type="search" placeholder="Search items…" value={q} onChange={(e) => setQ(e.target.value)} />
         <Pills title="Area" opts={areas.map((a) => opt(a, a, (i) => i.area === a, "area", AREA_COLOR[a]))} active={area} onToggle={flip(area, setArea)} />
-        <Pills title="Sprint" opts={[opt("active", "Active", (i) => i.sprint === "active", "sprint"), opt("queue", "Queued", (i) => i.sprint === "queue", "sprint"), opt("none", "Not in sprint", (i) => !i.sprint, "sprint")]} active={sprint} onToggle={flip(sprint, setSprint)} />
-        <Pills title="Has" opts={[opt("next", "Next action", (i) => !!i.next_action, "has"), opt("no_next", "No next action", (i) => !i.next_action, "has"), opt("est", "Estimate", (i) => !!i.estimate, "has"), opt("unlock", "Unlocks something", (i) => !!i.unlock, "has"), opt("quiet", `Untouched ${QUIET_DAYS}+ days`, isQuiet, "has")]} active={has} onToggle={flip(has, setHas)} />
       </div>
+      <Details id="backlog">
+        <Kpis items={[
+          { n: items.length, label: "Backlog items", onClick: () => { setArea(new Set()); setSprint(new Set()); setHas(new Set()); setQ(""); } },
+          { n: items.filter((i) => i.sprint === "active").length, label: "Active this sprint", onClick: () => setSprint(new Set(["active"])) },
+          { n: items.filter((i) => i.sprint === "queue").length, label: "Queued", onClick: () => setSprint(new Set(["queue"])) },
+          { n: items.filter((i) => !i.next_action).length, label: "Without a next action", tone: "warn", onClick: () => setHas(new Set(["no_next"])) },
+          { n: items.filter(isQuiet).length, label: `Untouched ${QUIET_DAYS}+ days`, onClick: () => setHas(new Set(["quiet"])) },
+          { n: `${Math.round(totalH * 10) / 10}h`, label: "Estimated (shown)" },
+        ]} />
+        <div className="mx-charts">
+          <section className="mx-card"><h3>By area</h3><BarList opts={areas.map((a) => opt(a, a, (i) => i.area === a, "area", AREA_COLOR[a]))} active={area} onToggle={flip(area, setArea)} /></section>
+          <section className="mx-card"><h3>Sprint status</h3><BarList opts={[opt("active", "Active", (i) => i.sprint === "active", "sprint", "#e6a04b"), opt("queue", "Queued", (i) => i.sprint === "queue", "sprint", "#6f8fb0"), opt("none", "Not in the sprint", (i) => !i.sprint, "sprint", "#6a757d")]} active={sprint} onToggle={flip(sprint, setSprint)} /></section>
+        </div>
+        <div className="mx-slicers">
+          <Pills title="Sprint" opts={[opt("active", "Active", (i) => i.sprint === "active", "sprint"), opt("queue", "Queued", (i) => i.sprint === "queue", "sprint"), opt("none", "Not in sprint", (i) => !i.sprint, "sprint")]} active={sprint} onToggle={flip(sprint, setSprint)} />
+          <Pills title="Has" opts={[opt("next", "Next action", (i) => !!i.next_action, "has"), opt("no_next", "No next action", (i) => !i.next_action, "has"), opt("est", "Estimate", (i) => !!i.estimate, "has"), opt("unlock", "Unlocks something", (i) => !!i.unlock, "has"), opt("quiet", `Untouched ${QUIET_DAYS}+ days`, isQuiet, "has")]} active={has} onToggle={flip(has, setHas)} />
+        </div>
+      </Details>
       <div className="mx-toolbar bl-toolbar">
         <span>{shown.length} of {items.length} items</span>
         <div className="bl-view" role="group" aria-label="Layout">

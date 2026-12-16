@@ -16,10 +16,11 @@ export default function TopNav({ route, data, onTroubleshoot }: { route: Route; 
   // The week strip only where days are the subject; elsewhere it was one more row of things to read.
   const week = route.name === "day" || route.name === "routine" || (route.name === "brief" && route.slug === "week");
   const sp = spaceOf(route, data?.date ?? "");
+  const page = sp?.items.find((it) => it.on(route, data?.date ?? ""))?.label ?? TITLES[route.name] ?? "";
   return (
     <header className="loki-topnav">
       <div className="loki-topnav-row crumb">
-        <span className="crumb-sys">LOKI</span><span className="crumb-sep">//</span>{sp && sp.label !== TITLES[route.name] && <><span className="crumb-space">{sp.label}</span><span className="crumb-sep">//</span></>}<b>{TITLES[route.name] ?? ""}</b>
+        <span className="crumb-sys">LOKI</span><span className="crumb-sep">//</span>{sp && sp.label !== page && <><span className="crumb-space">{sp.label}</span><span className="crumb-sep">//</span></>}<b>{page}</b>
       </div>
       <SpaceTabs route={route} data={data} onTroubleshoot={onTroubleshoot ?? (() => {})} />
       {week && <NavStrip data={data} route={route} />}
