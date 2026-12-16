@@ -42,6 +42,7 @@ export type Route =
   | { name: "newsdash" }
   | { name: "leadsdash" }
   | { name: "meeting"; id?: number }
+  | { name: "fitness"; view?: string }
   | { name: "improve" }
   | { name: "reports" }
   | { name: "lessons" }
@@ -62,6 +63,8 @@ export function parseRoute(path: string): Route {
   if (p === "/news" || p === "/b/news") return { name: "newsdash" };
   if (p === "/leads" || p === "/b/leads") return { name: "leadsdash" };
   if (p === "/meeting") return { name: "meeting" };
+  if (p === "/fitness" || p === "/b/training") return { name: "fitness" };
+  if (p.startsWith("/fitness/")) return { name: "fitness", view: decodeURIComponent(p.slice(9)) };
   if (/^\/meeting\/\d+$/.test(p)) return { name: "meeting", id: Number(p.slice(9)) };
   if (p.startsWith("/b/")) return { name: "brief", slug: p.slice(3) };
   if (p === "/day" || p.startsWith("/day/")) return { name: "day", date: p.slice(5) };

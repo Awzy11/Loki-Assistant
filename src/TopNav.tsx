@@ -7,7 +7,7 @@ export { BRIEF_NAMES } from "./NavStrip";
 
 const TITLES: Record<string, string> = {
   chat: "Chat", day: "Today", routine: "Routine", routines: "Routines", breach: "Breach Watch", needs: "Needs you", needslist: "Needs you", brief: "Briefing",
-  mailreview: "Mail review", maildash: "Mail", newsdash: "News", leadsdash: "Leads", meeting: "Meeting", improve: "Improve", reports: "Reports", lessons: "Lessons",
+  mailreview: "Mail review", maildash: "Mail", newsdash: "News", leadsdash: "Leads", meeting: "Meeting", fitness: "Fitness", improve: "Improve", reports: "Reports", lessons: "Lessons",
   settings: "Settings", library: "Library",
 };
 

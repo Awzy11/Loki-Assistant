@@ -51,7 +51,7 @@ export const SPACES: Space[] = [
     { key: "today", label: "Day note", href: "/day", on: (r, t) => r.name === "routine" || (r.name === "day" && (r.date === "" || r.date === t)) },
     { key: "needs", label: "Needs you", href: "/needs", on: (r) => r.name === "needs" || r.name === "needslist" },
     { key: "meeting", label: "Meeting", href: "/meeting", on: (r) => r.name === "meeting" },
-    { key: "fitness", label: "Fitness", href: "/b/training", on: (r) => brief("training")(r) || brief("rhythm")(r) },
+    { key: "fitness", label: "Fitness", href: "/fitness", on: (r) => r.name === "fitness" || brief("training")(r) || brief("rhythm")(r) },
   ] },
   { key: "plan", label: "Plan", icon: "week", items: [
     { key: "week", label: "Week", href: "/b/week", on: (r, t) => brief("week")(r) || (r.name === "day" && r.date !== "" && r.date !== t) },

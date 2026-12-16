@@ -1,4 +1,5 @@
 import Rail, { SpaceTabs } from "./Rail";
+import FitnessPage from "./FitnessPage";
 import LibraryPage from "./LibraryPage";
 import { useEffect, useRef, useState } from "react";
 import { BlockList, Markdown } from "./Blocks";
@@ -852,6 +853,7 @@ function App() {
       {route.name === "newsdash" && <NewsDashboard data={needs.data} onAsk={askLoki} />}
       {route.name === "leadsdash" && <LeadsDashboard onAsk={askLoki} />}
       {route.name === "meeting" && <MeetingPage sessionId={route.id} />}
+      {route.name === "fitness" && <FitnessPage view={route.view} onAsk={askLoki} />}
       {route.name === "improve" && <div className="loki-improve"><Lessons /><Reports /></div>}
       {route.name === "reports" && <Reports />}
       {route.name === "lessons" && <Lessons />}

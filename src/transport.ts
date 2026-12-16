@@ -1197,3 +1197,18 @@ export async function markBreachSeen(id: string): Promise<void> {
   if (!res.ok) throw new Error((await res.text()) || `HTTP ${res.status}`);
   window.dispatchEvent(new Event(BREACH_SEEN_EVENT));
 }
+
+// ---------- fitness ----------
+export type FitnessOverview = {
+  today: string; monday: string; sunday: string;
+  program: { path: string; start: string } | null;
+  notes: { path: string; date: string; title: string; logged: boolean }[];
+  refs: { method: string; prs: string; flags: string; prs_exists: boolean; flags_exists: boolean };
+};
+export const fitnessOverview = async (week?: string): Promise<FitnessOverview> => (await authed(`/api/v1/fitness${week ? `?week=${week}` : ""}`)).json();
+export const fitnessNote = async (path: string): Promise<{ path: string; content: string; exists: boolean }> => (await authed(`/api/v1/fitness/note?path=${encodeURIComponent(path)}`)).json();
+export async function fitnessSave(path: string, content: string, base: string): Promise<string> {
+  const r = await authed("/api/v1/fitness/note", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ path, content, base }) });
+  if (!r.ok) throw new Error(await r.text());
+  return (await r.json()).content;
+}

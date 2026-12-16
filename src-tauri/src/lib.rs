@@ -45,6 +45,7 @@ pub mod routine_forms;
 pub mod forms;
 pub mod mcp_manage;
 pub mod needs_you;
+pub mod fitness;
 pub mod mcp_server;
 pub mod obsidian;
 pub mod note_ops;

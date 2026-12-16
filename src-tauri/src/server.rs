@@ -355,6 +355,8 @@ pub fn router(core: Arc<Core>, static_dir: Option<PathBuf>) -> Router {
         .route("/api/v1/files", post(v1_file_new).layer(axum::extract::DefaultBodyLimit::max(140 * 1024 * 1024)))
         .route("/api/v1/library", get(v1_library))
         .route("/api/v1/library/note", get(v1_library_note))
+        .route("/api/v1/fitness", get(v1_fitness))
+        .route("/api/v1/fitness/note", get(v1_fitness_note).post(v1_fitness_save))
         .route("/api/v1/brief", get(v1_brief))
         .route("/api/v1/brief/generate", post(v1_brief_generate))
         .route("/api/v1/notes/plan", post(v1_notes_plan))
@@ -953,6 +955,52 @@ async fn v1_notes_find(State(core): State<Arc<Core>>, axum::extract::Query(q): a
 /// `GET /api/v1/library?fresh=1` — transcripts and sources, grouped by folder.
 async fn v1_library(State(core): State<Arc<Core>>, Query(q): Query<HashMap<String, String>>) -> Json<serde_json::Value> {
     Json(serde_json::json!({ "groups": crate::library::groups(&core.obsidian, q.contains_key("fresh")).await }))
+}
+
+/// `GET /api/v1/fitness?week=YYYY-MM-DD` — the program, that week's training notes, and the reference notes.
+async fn v1_fitness(State(core): State<Arc<Core>>, Query(q): Query<HashMap<String, String>>) -> Json<serde_json::Value> {
+    let today = crate::needs_you::clock().date;
+    Json(crate::fitness::overview(&core.obsidian, &today, q.get("week").map(String::as_str)).await)
+}
+
+/// `GET /api/v1/fitness/note?path=` — a training or health-reference note. The PRs and flags notes come back as
+/// their starting templates (with `exists: false`) until the first save creates them.
+async fn v1_fitness_note(State(core): State<Arc<Core>>, Query(q): Query<HashMap<String, String>>) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    let path = q.get("path").cloned().unwrap_or_default();
+    if !crate::fitness::readable(&path) {
+        return Err((StatusCode::BAD_REQUEST, "not a training or health note".into()));
+    }
+    match core.obsidian.read_file(&path).await {
+        Ok(content) => Ok(Json(serde_json::json!({ "path": path, "content": content, "exists": true }))),
+        Err(_) if path == crate::fitness::PRS => Ok(Json(serde_json::json!({ "path": path, "content": crate::fitness::PRS_TEMPLATE, "exists": false }))),
+        Err(_) if path == crate::fitness::FLAGS => Ok(Json(serde_json::json!({ "path": path, "content": crate::fitness::FLAGS_TEMPLATE, "exists": false }))),
+        Err(e) => Err((StatusCode::NOT_FOUND, e.to_string())),
+    }
+}
+
+#[derive(Deserialize)]
+struct FitnessSave {
+    path: String,
+    content: String,
+    /// the note as it was when opened; "" when creating the PRs or flags note
+    base: String,
+}
+
+/// `POST /api/v1/fitness/note` — saves a training note (or the PRs / flags note) if it hasn't changed since it was opened.
+async fn v1_fitness_save(State(core): State<Arc<Core>>, Json(r): Json<FitnessSave>) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    if !crate::fitness::writable(&r.path) {
+        return Err((StatusCode::BAD_REQUEST, "Loki only saves training notes, Personal Records and Training Flags here".into()));
+    }
+    let cur = core.obsidian.read_file(&r.path).await.ok();
+    match &cur {
+        Some(c) if *c != r.base => return Err((StatusCode::CONFLICT, "This note changed in Obsidian since you opened it. Reopen it to see the latest, then enter again.".into())),
+        None if !r.base.is_empty() => return Err((StatusCode::CONFLICT, "This note was moved or deleted in Obsidian since you opened it.".into())),
+        None if r.path != crate::fitness::PRS && r.path != crate::fitness::FLAGS => return Err((StatusCode::NOT_FOUND, "Loki doesn't create training notes from here yet; ask Loki to prep the session.".into())),
+        _ => {}
+    }
+    crate::backlog_edit::rewrite_ok(cur.as_deref().unwrap_or(""), &r.content).map_err(|e| (StatusCode::BAD_REQUEST, e))?;
+    core.obsidian.put_content(&r.path, &r.content).await.map_err(|e| (StatusCode::BAD_GATEWAY, e.to_string()))?;
+    Ok(Json(serde_json::json!({ "message": "Saved to the note.", "content": r.content })))
 }
 
 /// `GET /api/v1/library/note?path=` — one Library note's text.
