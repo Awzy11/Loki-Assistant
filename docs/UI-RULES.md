@@ -1,0 +1,43 @@
+# Loki UI rules
+
+Every Loki page follows these rules. They come from the Segmented Layout plan (vault: `40 - Projects/Loki/Loki — Segmented Layout (Plan).md`, 15 Dec 2026) and are written for an AuDHD user (ASD level 1 + ADHD). When a change would break one, say so and ask first.
+
+## The rules
+
+1. **One job per page, said in its first line.** The top of a page answers "what is this for?" in plain words, then shows the one thing to do here. (Single primary action; ADHD task-initiation cost.)
+2. **About four blocks on first view.** Before scrolling, a page shows no more than about 4 distinct blocks (cards, charts, filter panels). Everything else is folded, on a tab, or behind "Show more". (Cowan's 4 ± 1 working-memory chunks; progressive disclosure.)
+3. **Summary first, detail on request.** Lead with a sentence or one number that says what matters ("7 items have no next action"). KPI rows of 6 tiles become one line, with detail in a fold.
+4. **Things stay where they are.** The same element is always in the same place: the six spaces in fixed order, tabs in fixed order, primary action top-right on a computer and at the bottom on a phone. Nothing jumps when data loads: reserve the space, or show a skeleton. (Predictability for the ASD side.)
+5. **Plain labels, always visible.** Text with icons, never icon-only navigation. Use words a person would say ("Needs you", not "Queue"); no jargon codes in headers.
+6. **No alarm styling for ordinary state.** Red is for real failures only (a service down, a failed save). Overdue, missed and not-done items use neutral or amber styling, never "late"/"failed" wording. No count badges on navigation; a small dot at most. (RSD; `feedback_no_alarmist_framing`.)
+7. **Every "not now" is free.** Anything that asks for action offers a no-cost way out (Not now, Move to tomorrow, Hide) that never records a failure. (Autonomy-supportive; `feedback_autonomy_supportive_systems`.)
+8. **Time is visible where plans are.** Pages about the day or week show the current time and what's next. (ADHD time blindness.)
+9. **Opt-in density.** Dense views stay available behind one switch ("Show everything", "Board", "All columns") and remember the choice. Calm is the default; dense is never removed.
+10. **Keep the character.** The circuit/root edge art, the mono uppercase headers and the green glow stay. Calm comes from fewer *competing things in the middle*, not from a blank screen.
+11. **Motion only for meaning.** No looping animation in the content area. Transitions under 200 ms; respect `prefers-reduced-motion`.
+12. **Phone is first-class.** Every page is checked at 390 px wide: no horizontal scroll, tap targets at least 40 px, and the primary action reachable with a thumb.
+
+## How a change is checked
+
+- Count the blocks on first view at 1366×900 and at 390×844 (rule 2).
+- Search the diff for `--bad`, `red` and words like *overdue / failed / late / missed* (rule 6).
+- Headless screenshots at both sizes go to the owner before any deploy, unless he has already said "deploy".
+
+## Page by page (what each needs, done in space order)
+
+| Space | Page | Now | Change |
+| --- | --- | --- | --- |
+| Now | Overview | Done 15 Dec | — |
+| Now | Day note | Long single page | Tabs or folds: Plan (Today's 3, Focus Windows) · Tasks · Captures · Close-out; open the part that matches the time of day |
+| Now | Needs you | List with many actions per row | One item in focus with Done / Not now; the rest as a compact list |
+| Now | Meeting | Start card + vocab + past list | Vocab folded (already); past meetings collapsed after 5 |
+| Now | Fitness | Charts first | Lead with "next session" and one line on energy; charts in a fold |
+| Plan | Week | Week strip + many rows | Goal and sprint progress first; day-by-day as a fold |
+| Plan | Backlog | 6 KPI tiles, 2 charts, filter panel, then cards (about 10 blocks) | One summary line ("57 items · 1 active · 7 need a next action"), search plus Area chips, cards. Charts, KPIs and full filters behind "Details" |
+| Plan | Routines | Form list | Show the routine that fits the time of day first |
+| Ask | Chat | Composer with many controls | Engine, context and tools behind one "Options" button; the transcript and the box are the page |
+| Mail | Mail | Dashboard + review | Lead with "N need action" as a list; stats folded |
+| Know | Library | Sidebar + reader | Fine as is; check the phone width |
+| Know | News | Globe + filters + list | Globe *or* list (a toggle), the date picker folded until tapped |
+| Know | Zotero / Trends / Weather | Briefing pages | Summary line first, tables folded |
+| Systems | Network / Breach Watch / Workflows / Improve / Settings | Status-heavy | One status line ("All quiet" / "1 new alert") first; detail below. Amber, not red, unless something is actually down |
