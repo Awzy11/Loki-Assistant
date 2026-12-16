@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { BarList, Kpis, Pills, type Opt } from "./dash";
+import { BarList, Details, Kpis, Pills, type Opt } from "./dash";
 import ExtractPanel from "./ExtractPanel";
 import DatePicker from "./DatePicker";
 import RoutineBar from "./routines";
@@ -103,6 +103,8 @@ export default function NewsDashboard({ data, onAsk }: { data: NeedsYou | null; 
     const x = day.layers?.hazards?.[i];
     return x && { t: x.name, b: `GDACS ${x.alert} alert`, m: "", u: x.url ?? "" };
   })();
+  const [view, setViewRaw] = useState<"globe" | "list">(() => (localStorage.getItem("loki-news-view") as "globe" | "list") || (window.innerWidth < 700 ? "list" : "globe"));
+  const setView = (v: "globe" | "list") => { localStorage.setItem("loki-news-view", v); setViewRaw(v); };
   const select = (e: Ev) => {
     setPicked(e.id);
     setFocus({ lon: e.lon, lat: e.lat, nonce: Date.now() });
@@ -127,8 +129,14 @@ export default function NewsDashboard({ data, onAsk }: { data: NeedsYou | null; 
         { n: layerCount("fires"), label: "Thermal anomalies" },
       ]} />
 
-      <div className="nw-main">
-        <section className="nw-globe">
+      <div className="mx-slicer nw-toggle" role="tablist" aria-label="News view">
+        {(["globe", "list"] as const).map((v) => (
+          <button key={v} type="button" role="tab" aria-selected={view === v} className={`mx-pill ${view === v ? "on" : ""}`} onClick={() => setView(v)}>{v === "globe" ? "Globe" : "List"}</button>
+        ))}
+      </div>
+
+      <div className={`nw-main nw-${view}`}>
+        {view === "globe" && <section className="nw-globe">
           <Globe points={points} selectedId={picked} focus={focus} spin={spin} onPick={setPicked} />
           {(pickedEv || pickedLayer) && (
             <div className="nw-card">
@@ -155,7 +163,7 @@ export default function NewsDashboard({ data, onAsk }: { data: NeedsYou | null; 
               ) : null}
             </div>
           )}
-        </section>
+        </section>}
         <section className="nw-side">
           <input className="nw-search" type="search" placeholder="Search stories, places, sources…" value={q} onChange={(e) => setQ(e.target.value)} />
           <div className="nw-list">
@@ -171,6 +179,7 @@ export default function NewsDashboard({ data, onAsk }: { data: NeedsYou | null; 
         </section>
       </div>
 
+      <Details id="news" label="Filters, day picker and charts">
       <div className="mx-charts" style={{ marginTop: 14 }}>
         <section className="mx-card"><h3>By region and topic</h3><BarList opts={catOpts} active={f.cat} onToggle={(k) => toggle("cat", k)} /></section>
         <section className="mx-card"><h3>By source</h3><BarList opts={srcOpts} active={f.src} onToggle={(k) => toggle("src", k)} /></section>
@@ -192,6 +201,8 @@ export default function NewsDashboard({ data, onAsk }: { data: NeedsYou | null; 
           <button type="button" className={`mx-pill ${spin ? "on" : ""}`} onClick={() => setSpin((s) => !s)}>Slow spin</button>
         </div>
       </div>
+
+      </Details>
 
       {digest && digest.rows.length > 0 && (
         <section className="mx-card" style={{ marginTop: 14 }}>

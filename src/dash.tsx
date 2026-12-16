@@ -2,16 +2,16 @@
 import * as React from "react";
 export type Kpi = { n: number | string; label: string; tone?: "warn" | "bad" | ""; onClick?: () => void };
 
+/** Headline numbers as one line of text (UI rule 3: a row of tiles competes with the page's
+ *  one job). Zero counts are left out unless every count is zero; each number still filters. */
 export function Kpis({ items }: { items: Kpi[] }) {
+  const shown = items.some((k) => k.n !== 0 && k.n !== "0") ? items.filter((k, i) => i === 0 || (k.n !== 0 && k.n !== "0")) : items.slice(0, 1);
   return (
-    <div className="mx-kpis">
-      {items.map((k) => (
-        <button type="button" key={k.label} className={`mx-kpi ${k.tone ?? ""}`} onClick={k.onClick} disabled={!k.onClick}>
-          <b>{k.n}</b>
-          <span>{k.label}</span>
-        </button>
+    <p className="mx-summary">
+      {shown.map((k) => (
+        <button type="button" key={k.label} className={k.tone ? `t-${k.tone}` : ""} onClick={k.onClick} disabled={!k.onClick}><b>{k.n}</b> {k.label}</button>
       ))}
-    </div>
+    </p>
   );
 }
 

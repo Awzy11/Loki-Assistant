@@ -1,3 +1,4 @@
+import { Details } from "./dash";
 import { useEffect, useState } from "react";
 import { getLessons, runImprove, setAuditAuto, updateLesson, type Lesson } from "./transport";
 
@@ -78,6 +79,13 @@ export default function Lessons() {
   return (
     <div className="loki-lessons">
       <h2>Proposals</h2>
+      {(() => {
+        const n = (st: Lesson["status"]) => lessons.filter((l) => l.status === st).length;
+        const w = n("pending");
+        return <p className="loki-breach-status">{w > 0 ? `${w} waiting for your OK` : "Nothing waiting"} · {n("approved")} in force</p>;
+      })()}
+      {group("pending", "Waiting for approval", "Suggested by audits.")}
+      <Details id="improve-how" label="How audits work and settings">
       <p className="loki-lessons-hint">
         When Claude audits a local-model answer it can suggest a short rule. Approved lessons are added to the local model's
         instructions on every turn; nothing is used until you approve it.
@@ -102,10 +110,12 @@ export default function Lessons() {
         <span className="loki-lessons-hint"> Counts failed tool calls and step-limit hits, reads the findings files’ rules, and drafts proposals that wait here. Approving a routine edit appends the line to that routine file in the vault.</span>
         {evidence && <pre className="loki-plan">{evidence}</pre>}
       </div>
+      </Details>
       {error && <div className="loki-error">{error}</div>}
-      {group("pending", "Waiting for approval", "Suggested by audits.")}
-      {group("approved", "In force", "Injected into the local model's prompt.")}
-      {group("rejected", "Rejected / disabled", "Kept so they aren't suggested again.")}
+      <Details id="improve-inforce" label="Rules in force and rejected">
+        {group("approved", "In force", "Injected into the local model's prompt.")}
+        {group("rejected", "Rejected / disabled", "Kept so they aren't suggested again.")}
+      </Details>
     </div>
   );
 }

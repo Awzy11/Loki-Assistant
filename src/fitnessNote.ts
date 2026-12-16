@@ -97,3 +97,48 @@ export function serialize(lines: string[], parts: Part[]): string {
 
 /** `[[Link]]` / `[[Link|label]]` / `**bold**` reduced to plain words for display. */
 export const plainMd = (s: string) => s.replace(/\[\[([^\]|]+)\|?([^\]]*)\]\]/g, (_, a, b) => b || a).replace(/\*\*([^*]+)\*\*/g, "$1").replace(/(^|\s)\*([^*]+)\*(?=\s|$|[.,;:])/g, "$1$2");
+
+/** A frontmatter scalar (`key: value`), or "" when absent. */
+export function fmGet(md: string, key: string): string {
+  const m = md.match(/^---\n([\s\S]*?)\n---/);
+  const l = m?.[1].split("\n").find((x) => x.startsWith(`${key}:`));
+  return l ? l.slice(key.length + 1).trim() : "";
+}
+
+/** The note with frontmatter scalars set (empty value removes the key). Adds frontmatter if missing. */
+export function fmSet(md: string, vals: Record<string, string>): string {
+  const m = md.match(/^---\n([\s\S]*?)\n---/);
+  let fm = m ? m[1].split("\n") : [];
+  for (const [k, v] of Object.entries(vals)) {
+    const i = fm.findIndex((x) => x.startsWith(`${k}:`));
+    if (!v.trim()) { if (i >= 0) fm.splice(i, 1); continue; }
+    if (i >= 0) fm[i] = `${k}: ${v.trim()}`;
+    else fm.push(`${k}: ${v.trim()}`);
+  }
+  fm = fm.filter((x, i) => x.trim() || i < fm.length - 1);
+  const head = `---\n${fm.join("\n")}\n---`;
+  return m ? md.replace(/^---\n[\s\S]*?\n---/, head) : `${head}\n\n${md}`;
+}
+
+/** The PR note with a new row placed above that lift's existing rows (newest first), or at the table's end. */
+export function addPrRow(md: string, cells: string[]): string {
+  const ls = md.split("\n");
+  const h = ls.findIndex((l) => /^\|\s*Lift/i.test(l.trim()));
+  if (h < 0) return md;
+  let end = h + 2;
+  while (ls[end]?.trim().startsWith("|")) end++;
+  const key = cells[0].trim().toLowerCase();
+  let at = end;
+  for (let i = h + 2; i < end; i++) if (cellsOf(ls[i])[0]?.toLowerCase() === key) { at = i; break; }
+  ls.splice(at, 0, row(cells));
+  return ls.join("\n");
+}
+
+export function prLifts(md: string): string[] {
+  const ls = md.split("\n");
+  const h = ls.findIndex((l) => /^\|\s*Lift/i.test(l.trim()));
+  if (h < 0) return [];
+  const out: string[] = [];
+  for (let i = h + 2; ls[i]?.trim().startsWith("|"); i++) { const c = cellsOf(ls[i])[0]; if (c && !out.includes(c)) out.push(c); }
+  return out;
+}

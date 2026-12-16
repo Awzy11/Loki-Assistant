@@ -1,3 +1,4 @@
+import { Details } from "./dash";
 import { useEffect, useRef, useState } from "react";
 import { BREACH_SEEN_EVENT, getBreaches, markBreachSeen, type Breach } from "./transport";
 
@@ -88,26 +89,7 @@ export default function BreachWatch({ focus, onBrief }: { focus?: string; onBrie
     else groups.push([b.date, [b]]);
   }
 
-  return (
-    <section className="loki-page loki-breach">
-      <div className="loki-page-head">
-        <h1>Breach Watch</h1>
-        <div className="loki-card-actions">
-          {unread > 0 && (
-            <button type="button" className="loki-chipbtn" onClick={() => markRead("all")}>
-              Mark all read ({unread})
-            </button>
-          )}
-          <button type="button" className="loki-chipbtn" onClick={() => void load()}>
-            Refresh
-          </button>
-        </div>
-      </div>
-      <p className="loki-breach-intro">Named organizations reported breached or hit by ransomware in your Cybersecurity feeds. Each card gathers every outlet's report of the same incident.</p>
-      {error && <p className="loki-breach-error">{error}</p>}
-      {list === null && !error && <p className="loki-breach-muted">Loading…</p>}
-      {list?.length === 0 && <div className="loki-breach-empty">No incidents yet. Breach Watch checks the feeds every hour from 0607 to 2207; new incidents land here and on your phone.</div>}
-      {groups.map(([date, items]) => (
+  const day = ([date, items]: [string, Breach[]]) => (
         <div key={date} className="loki-breach-day">
           <h2>{dayLabel(date)}</h2>
           {items.map((b) => (
@@ -150,7 +132,37 @@ export default function BreachWatch({ focus, onBrief }: { focus?: string; onBrie
             </article>
           ))}
         </div>
-      ))}
+  );
+  const recent = focus && groups.slice(2).some(([, it]) => it.some((x) => x.id === focus)) ? groups.length : 2;
+
+  return (
+    <section className="loki-page loki-breach">
+      <div className="loki-page-head">
+        <h1>Breach Watch</h1>
+        <div className="loki-card-actions">
+          {unread > 0 && (
+            <button type="button" className="loki-chipbtn" onClick={() => markRead("all")}>
+              Mark all read ({unread})
+            </button>
+          )}
+          <button type="button" className="loki-chipbtn" onClick={() => void load()}>
+            Refresh
+          </button>
+        </div>
+      </div>
+      {list && list.length > 0 && (
+        <p className="loki-breach-status">{unread > 0 ? `${unread} new since you last looked` : "Nothing new"} · {list.length} incident{list.length === 1 ? "" : "s"} on file</p>
+      )}
+      <p className="loki-breach-intro">Named organizations reported breached or hit by ransomware in your Cybersecurity feeds. Each card gathers every outlet's report of the same incident.</p>
+      {error && <p className="loki-breach-error">{error}</p>}
+      {list === null && !error && <p className="loki-breach-muted">Loading…</p>}
+      {list?.length === 0 && <div className="loki-breach-empty">No incidents yet. Breach Watch checks the feeds every hour from 0607 to 2207; new incidents land here and on your phone.</div>}
+      {groups.slice(0, recent).map(day)}
+      {groups.length > recent && (
+        <Details id="breach-earlier" label={`Earlier days (${groups.slice(recent).reduce((n, [, it]) => n + it.length, 0)} incidents)`}>
+          {groups.slice(recent).map(day)}
+        </Details>
+      )}
     </section>
   );
 }

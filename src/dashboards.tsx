@@ -500,6 +500,7 @@ function Workflows({ b, onAsk }: { b: Briefing; onAsk: (p: string) => void }) {
         { n: total, label: "Runs in 7 days" },
         { n: active.filter((w) => w.last_status).length, label: "Have run recently" },
       ]} />
+      <Details id="workflows-runs" label="Runs per day and latest runs">
       <div className="mx-charts">
         <section className="mx-card">
           <h3>Runs per day</h3>
@@ -520,6 +521,7 @@ function Workflows({ b, onAsk }: { b: Briefing; onAsk: (p: string) => void }) {
           <div className="db-items">{d.recent.length === 0 && <p className="mx-meta">No runs recorded.</p>}{d.recent.map((r, i) => <div key={i} className="db-item"><span className={`loki-dot loki-dot-${r.status === "success" ? "ok" : "fail"}`} aria-hidden="true" /><span>{r.workflow}</span><em className="db-dim">{r.status} · {r.ago}</em></div>)}</div>
         </section>
       </div>
+      </Details>
       <div style={{ marginTop: 14 }}><NewWorkflow /></div>
       <h3 className="db-month" style={{ marginTop: 14 }}>Active workflows</h3>
       <div className="db-cards">

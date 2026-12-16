@@ -560,3 +560,24 @@ p.fit-li::before { content: "• "; color: var(--text-faint); }
 .fit-note, .fit-note > * { min-width: 0; max-width: 100%; }
 .fit-table-wrap { max-width: 100%; }
 .fit-intro p { margin: 6px 0; }
+.fit-totals { display: flex; flex-wrap: wrap; gap: 10px 18px; align-items: center; padding: 10px 12px; margin: 6px 0 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface-2); }
+.fit-totals label { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--text-dim); }
+.fit-totals input { width: 64px; font: inherit; color: var(--text); background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 4px 8px; }
+.fit-pr { display: inline-flex; gap: 8px; align-items: center; margin-left: auto; }
+.fit-pr-msg { font-size: 12px; color: var(--accent); }
+.fit-pr-form { display: flex; flex-wrap: wrap; gap: 6px; width: 100%; }
+.fit-pr-form input { flex: 1 1 160px; width: auto; }
+.mx-summary button.t-warn b, .mx-summary button.t-bad b { color: var(--warn, #e0a030); }
+.nw-main.nw-list { grid-template-columns: 1fr; }
+.nw-main.nw-list .nw-list { max-height: none; }
+.nw-toggle { margin: 0 0 10px; }
+.nw-main.nw-list .nw-side { height: auto; max-height: 75vh; }
+.loki-opts-btn { margin-left: auto; }
+.loki-opts-btn.on { border-color: var(--accent); }
+.mx-more { position: relative; display: inline-block; }
+.mx-more > summary { list-style: none; cursor: pointer; padding: 4px 10px; border: 1px solid var(--line-2); border-radius: 8px; color: var(--text-dim); font-size: 13px; }
+.mx-more > summary::-webkit-details-marker { display: none; }
+.mx-more[open] > summary { border-color: var(--accent); color: var(--text); }
+.mx-more-menu { position: absolute; right: 0; z-index: 20; margin-top: 4px; display: flex; flex-direction: column; gap: 4px; padding: 6px; min-width: 170px; background: var(--surface, #111); border: 1px solid var(--line-2); border-radius: 10px; box-shadow: 0 8px 24px rgba(0,0,0,.5); }
+.mx-more-menu > * { text-align: left; }
+.loki-breach-status { font-size: 15px; color: var(--text); margin: 2px 0 6px; }

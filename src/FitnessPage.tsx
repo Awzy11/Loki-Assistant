@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { navigate } from "./router";
 import { fitnessNote, fitnessOverview, fitnessSave, type FitnessOverview } from "./transport";
-import { parse, plainMd, serialize, type Part } from "./fitnessNote";
+import { addPrRow, fmGet, fmSet, parse, plainMd, prLifts, serialize, type Part } from "./fitnessNote";
 
 /** `/fitness` — the week's sessions on the lean page; each session, the program, methodology, PRs and flags one tap
  *  away (`/fitness/s:<path>`, `/fitness/program`, …). The week comes from the training notes dated in it, since BOW,
@@ -128,19 +128,54 @@ function Week({ onAsk }: { onAsk: (prompt: string) => void }) {
 
 /** A note as a form: tables become rows of inputs, `**Label:**` lines become fields, and the rest reads as text.
  *  `session` = a training note; `list` = PRs / Flags (every column editable, rows can be added); `read` = view only. */
+const PRS_PATH = "80 - Reference/Health/Personal Records.md";
+
+/** "Log a PR": adds a dated row to Personal Records, linked to this session, above that lift's older rows. */
+function PrLogger({ session }: { session: string }) {
+  const [open, setOpen] = useState(false);
+  const [lifts, setLifts] = useState<string[]>([]);
+  const [f, setF] = useState({ lift: "", best: "", notes: "" });
+  const [msg, setMsg] = useState("");
+  const date = session.match(/\d{4}-\d{2}-\d{2}/)?.[0] ?? new Date().toISOString().slice(0, 10);
+  useEffect(() => { if (open) fitnessNote(PRS_PATH).then((n) => setLifts(prLifts(n.content))).catch(() => {}); }, [open]);
+  const add = async () => {
+    try {
+      const n = await fitnessNote(PRS_PATH);
+      await fitnessSave(PRS_PATH, addPrRow(n.content, [f.lift, f.best, date, `[[${session}]]`, f.notes]), n.exists ? n.content : "");
+      setMsg(`Logged: ${f.lift} ${f.best}`);
+      setF({ lift: "", best: "", notes: "" });
+      setOpen(false);
+    } catch (e) { setMsg(String(e).replace(/^Error: /, "")); }
+  };
+  if (!open) return <span className="fit-pr"><button type="button" className="loki-chipbtn" onClick={() => setOpen(true)}>★ Log a PR</button>{msg && <span className="fit-pr-msg">{msg}</span>}</span>;
+  return (
+    <div className="fit-pr-form">
+      <input list="fit-pr-lifts" placeholder="Lift or event" value={f.lift} onChange={(e) => setF({ ...f, lift: e.target.value })} />
+      <datalist id="fit-pr-lifts">{lifts.map((l) => <option key={l} value={l} />)}</datalist>
+      <input placeholder="Best (e.g. 275 lb × 5, 18:56)" value={f.best} onChange={(e) => setF({ ...f, best: e.target.value })} />
+      <input placeholder="Notes (optional)" value={f.notes} onChange={(e) => setF({ ...f, notes: e.target.value })} />
+      <button type="button" className="now-btn primary" disabled={!f.lift.trim() || !f.best.trim()} onClick={() => void add()}>Add to PRs</button>
+      <button type="button" className="loki-chipbtn" onClick={() => setOpen(false)}>Cancel</button>
+    </div>
+  );
+}
+
 function NoteView({ path, kind }: { path: string; kind: "session" | "list" | "read" }) {
   const [base, setBase] = useState<string | null>(null);
   const [exists, setExists] = useState(true);
   const [parts, setParts] = useState<Part[]>([]);
   const [lines, setLines] = useState<string[]>([]);
   const [dirty, setDirty] = useState(false);
+  const name = path.split("/").pop()!.replace(/\.md$/, "");
   const [msg, setMsg] = useState("");
+  const [totals, setTotals] = useState({ duration_min: "", session_rpe: "" });
   const load = useCallback(() => {
     fitnessNote(path)
       .then((n) => {
         const p = parse(n.content);
         if (kind === "list") p.parts.forEach((x) => x.kind === "table" && x.rows.forEach((r) => r.forEach((c) => (c.edit = true))));
         setBase(n.content);
+        setTotals({ duration_min: fmGet(n.content, "duration_min"), session_rpe: fmGet(n.content, "session_rpe") });
         setExists(n.exists);
         setLines(p.lines);
         setParts(p.parts);
@@ -173,6 +208,7 @@ function NoteView({ path, kind }: { path: string; kind: "session" | "list" | "re
       ls.splice(at, 0, ...extra.map((r) => `| ${r.map((c) => c.text.replace(/\|/g, "/")).join(" | ")} |`));
       content = ls.join("\n");
     }
+    if (kind === "session") content = fmSet(content, totals);
     try {
       await fitnessSave(path, content, exists ? base : "");
       setMsg("Saved to the note.");
@@ -182,7 +218,6 @@ function NoteView({ path, kind }: { path: string; kind: "session" | "list" | "re
     }
   };
 
-  const name = path.split("/").pop()!.replace(/\.md$/, "");
   const ro = kind === "read";
   return (
     <div className="loki-page fit fit-note">
@@ -193,6 +228,21 @@ function NoteView({ path, kind }: { path: string; kind: "session" | "list" | "re
       </div>
       {msg && <p className="loki-home-note" role="status">{msg}</p>}
       {base === null && !msg && <p className="loki-home-note">Opening…</p>}
+      {kind === "session" && base !== null && (
+        <div className="fit-totals">
+          <label>Duration <input inputMode="numeric" placeholder="min" value={totals.duration_min}
+            onChange={(e) => { setTotals((t) => ({ ...t, duration_min: e.target.value.replace(/[^0-9]/g, "") })); setDirty(true); }} /> min</label>
+          <label>Session RPE
+            <span className="loki-form-pills">
+              {["5", "6", "7", "8", "9", "10"].map((n) => (
+                <button key={n} type="button" className={totals.session_rpe === n ? "on" : ""}
+                  onClick={() => { setTotals((t) => ({ ...t, session_rpe: t.session_rpe === n ? "" : n })); setDirty(true); }}>{n}</button>
+              ))}
+            </span>
+          </label>
+          <PrLogger session={name} />
+        </div>
+      )}
       {(() => {
         const firstH2 = parts.findIndex((x) => x.kind === "text" && x.style === "h2");
         const intro = parts.slice(0, firstH2 < 0 ? 0 : firstH2).filter((x) => x.kind === "text" && x.style !== "h1") as Extract<Part, { kind: "text" }>[];

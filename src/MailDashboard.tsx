@@ -243,13 +243,18 @@ export default function MailDashboard() {
         <div className="mx-acts">
           <button type="button" title="Read it here" onClick={() => void openMessage(i)}>👁 View</button>
           <a className="mx-link" href={gmailLink(i)} target="_blank" rel="noreferrer noopener" title="Open this message in Gmail">Gmail ↗</a>
-          <button type="button" title={i.unread ? "Mark read" : "Mark unread"} disabled={!!busy} onClick={() => void act([i], i.unread ? "read" : "unread")}>{i.unread ? "✓ Mark read" : "Mark unread"}</button>
-          <button type="button" title="Draft a reply with the local model (saved to Gmail drafts, never sent)" disabled={dr === "busy"} onClick={() => void draft(i)}>{dr === "busy" ? "Drafting…" : "✎ Draft"}</button>
           {i.archived
             ? <button type="button" title="Put it back in the inbox" disabled={!!busy} onClick={() => void act([i], "unarchive")}>↩ To inbox</button>
             : <button type="button" title="Archive: out of the inbox, still in All Mail" disabled={!!busy} onClick={() => void act([i], "archive")}>🗄 Archive</button>}
-          <button type="button" title="Move to Trash" disabled={!!busy} onClick={() => void act([i], "trash")}>🗑 Trash</button>
-          <NewsletterPick compact value={nl[addressOf(i.from)] ?? ""} busy={!!busy} onPick={(b) => void tagSenders([i], b)} />
+          <details className="mx-more">
+            <summary>More</summary>
+            <div className="mx-more-menu">
+              <button type="button" title={i.unread ? "Mark read" : "Mark unread"} disabled={!!busy} onClick={() => void act([i], i.unread ? "read" : "unread")}>{i.unread ? "✓ Mark read" : "Mark unread"}</button>
+              <button type="button" title="Draft a reply with the local model (saved to Gmail drafts, never sent)" disabled={dr === "busy"} onClick={() => void draft(i)}>{dr === "busy" ? "Drafting…" : "✎ Draft"}</button>
+              <button type="button" title="Move to Trash" disabled={!!busy} onClick={() => void act([i], "trash")}>🗑 Trash</button>
+              <NewsletterPick compact value={nl[addressOf(i.from)] ?? ""} busy={!!busy} onPick={(b) => void tagSenders([i], b)} />
+            </div>
+          </details>
         </div>
       </div>
     );

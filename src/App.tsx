@@ -172,6 +172,9 @@ function App() {
     sessionsRef.current = sessions;
   }, [sessions]);
   const [engineList, setEngineList] = useState<EngineList | null>(null);
+  // Ask page (UI rule: the transcript and the box are the page): model, usage and context live behind one button.
+  const [showOpts, setShowOpts] = useState(() => localStorage.getItem("loki-chat-options") === "1");
+  const toggleOpts = () => setShowOpts((v) => { localStorage.setItem("loki-chat-options", v ? "0" : "1"); return !v; });
   const [currentId, setCurrentId] = useState<string | null>(getCurrentSessionId());
   // Refreshed when the conversation changes and after every turn (sending flips back to false).
   useEffect(() => {
@@ -868,11 +871,16 @@ function App() {
             Conversations
           </button>
         )}
-        <span className="loki-subtitle">
-          {engineList?.summary ?? "Auto"}
-          {usageChip(usage)}
-          <ContextChip report={ctxReport} onClick={() => setShowCtx(true)} />
-        </span>
+        <button type="button" className={`loki-chipbtn loki-opts-btn${showOpts ? " on" : ""}`} aria-expanded={showOpts} onClick={toggleOpts}>
+          Options {showOpts ? "▴" : "▾"}
+        </button>
+        {showOpts && (
+          <span className="loki-subtitle">
+            {engineList?.summary ?? "Auto"}
+            {usageChip(usage)}
+            <ContextChip report={ctxReport} onClick={() => setShowCtx(true)} />
+          </span>
+        )}
       </div>
       {forceLocal ? (
         <div className="loki-routine-banner loki-local-banner">
@@ -993,7 +1001,10 @@ function App() {
         </div>
       )}
 
-      {engineList && (
+      {engineList && !showOpts && engineList.warning && engineList.engines.some((en) => en.id === (engineList.session ?? engineList.default) && !en.cloud) && (
+        <div className="loki-engine-warn" role="alert">⚠ {engineList.warning} Open Options to pick a ☁ model, or wait.</div>
+      )}
+      {engineList && showOpts && (
         <div className="loki-engine-row">
           <label className="loki-engine-chip" title="Model for this conversation">
             <span className="loki-sr">Model</span>
