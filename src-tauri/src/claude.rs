@@ -289,7 +289,7 @@ impl ClaudeClient {
                 args.push(DISALLOWED_BUILTINS.join(" "));
             }
             args.push("--append-system-prompt".to_string());
-            args.push(if server_tools { BRIDGE_SYSTEM_PROMPT_SERVER_TOOLS } else { BRIDGE_SYSTEM_PROMPT }.to_string());
+            args.push(format!("{}\n\n{}", if server_tools { BRIDGE_SYSTEM_PROMPT_SERVER_TOOLS } else { BRIDGE_SYSTEM_PROMPT }, crate::agent::ui_hint()));
         }
         args.push("--allowedTools".to_string());
         args.push(allowed.join(" "));
@@ -537,7 +537,7 @@ mod activity_tests {
 
 /// One stream-json user message for the CLI's stdin: each photo as an image block, then the text.
 /// The media type is read from the image's first bytes (JPEG, PNG, GIF or WebP; JPEG otherwise).
-fn image_message(text: &str, images: &[String]) -> String {
+pub(crate) fn image_message(text: &str, images: &[String]) -> String {
     let media = |b64: &str| match b64.get(..4).unwrap_or("") {
         "iVBO" => "image/png",
         "R0lG" => "image/gif",

@@ -110,6 +110,7 @@ impl ClaudeCliProvider {
         system: &str,
         prompt: &str,
         session: SessionFlag<'_>,
+        images: &[String],
         on_delta: &mut (dyn for<'s> FnMut(&'s str) + Send),
     ) -> anyhow::Result<String> {
         let sys_file = PrivateTemp::write("loki-sys", "txt", system.as_bytes())?;
@@ -136,6 +137,14 @@ impl ClaudeCliProvider {
         if let Some(m) = &self.model {
             cmd.args(["--model", m]);
         }
+        // Photos can't ride in a plain-text transcript: send one stream-json user message
+        // holding the image blocks and the transcript text instead.
+        let stdin_body = if images.is_empty() {
+            prompt.to_string()
+        } else {
+            cmd.args(["--input-format", "stream-json"]);
+            format!("{}\n", crate::claude::image_message(prompt, images))
+        };
         // The CLI's newer experimental wire format re-renders earlier messages between
         // requests (a trailing system-role message carries the only cache breakpoint and is
         // re-rendered as a plain string on the next call), so a resumed session's history never
@@ -147,7 +156,7 @@ impl ClaudeCliProvider {
 
         // The transcript goes over stdin: it can exceed the per-argument size limit.
         let mut stdin = child.stdin.take().expect("piped");
-        let prompt_owned = prompt.to_string();
+        let prompt_owned = stdin_body;
         let writer = tokio::spawn(async move {
             let _ = stdin.write_all(prompt_owned.as_bytes()).await;
             let _ = stdin.shutdown().await;
@@ -234,13 +243,16 @@ impl ClaudeCliProvider {
             (None, Some(_)) => (fresh_system.clone(), render_transcript(messages), Some((true, new_uuid()))),
             (None, None) => (fresh_system.clone(), render_transcript(messages), None),
         };
+        // Photos the CLI hasn't seen yet: those in the messages this call sends.
+        let sent_from = reusable.as_ref().map(|i| i.consumed).unwrap_or(0);
+        let photos = photos_in(&convo[sent_from..]);
         let flag = match &flag_owned {
             None => SessionFlag::None,
             Some((true, id)) => SessionFlag::New(id),
             Some((false, id)) => SessionFlag::Resume(id),
         };
 
-        let text = match self.run_once(&system, &prompt, flag, on_delta).await {
+        let text = match self.run_once(&system, &prompt, flag, &photos, on_delta).await {
             Ok(t) => t,
             Err(e) if reusable.is_some() => {
                 // The CLI may have lost the session (pruned, different machine). Forget it and
@@ -264,7 +276,7 @@ impl ClaudeCliProvider {
                 self.forget_session();
                 let mut repair = render_transcript(messages);
                 repair.push_str(&repair_note(&text, &problem, tools));
-                let text2 = self.run_once(&fresh_system, &repair, SessionFlag::None, &mut |_| {}).await?;
+                let text2 = self.run_once(&fresh_system, &repair, SessionFlag::None, &photos_in(&convo), &mut |_| {}).await?;
                 parse_reply(&text2, tools).map_err(|p| anyhow::anyhow!("claude produced an invalid tool call twice: {p}"))
             }
         }
@@ -281,7 +293,7 @@ impl ClaudeCliProvider {
         let system = render_system(messages, tools);
         let id = new_uuid();
         let flag = if self.sessions.is_some() { SessionFlag::New(&id) } else { SessionFlag::None };
-        let text = self.run_once(&system, &render_transcript(messages), flag, on_delta).await?;
+        let text = self.run_once(&system, &render_transcript(messages), flag, &photos_in(&convo), on_delta).await?;
         let reply = parse_reply(&text, tools).map_err(|p| anyhow::anyhow!("claude produced an invalid tool call: {p}"))?;
         self.remember_session(self.sessions.as_ref().map(|_| id), &system, &convo, &reply);
         Ok(reply)
@@ -309,6 +321,14 @@ enum SessionFlag<'a> {
     None,
     New(&'a str),
     Resume(&'a str),
+}
+
+/// The photos attached to user messages, newest last, capped so a long photo-heavy chat
+/// doesn't resend everything on a fresh session.
+fn photos_in(msgs: &[&Message]) -> Vec<String> {
+    let all: Vec<String> = msgs.iter().filter(|m| m.role == "user").flat_map(|m| m.images.iter().cloned()).collect();
+    let skip = all.len().saturating_sub(6);
+    all.into_iter().skip(skip).collect()
 }
 
 fn new_uuid() -> String {

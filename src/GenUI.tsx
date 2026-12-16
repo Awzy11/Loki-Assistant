@@ -1,5 +1,6 @@
 import { useMemo, useState, type ReactNode } from "react";
 import { UiChart, type ChartSpec } from "./GenChart";
+import { UiForm, validForm, type FormSpec } from "./GenForm";
 import {
   UiChoices, UiDecisions, UiSchedule, UiTimeline, toMin,
   type ChoicesSpec, type DecisionsSpec, type PlanDay, type ScheduleSpec, type TimelineSpec,
@@ -22,7 +23,7 @@ export interface CardsSpec {
   title?: string;
   items: { title: string; subtitle?: string; badge?: string; fields?: Record<string, Cell>; body?: string }[];
 }
-export type UiSpec = TableSpec | ChartSpec | CardsSpec | ChoicesSpec | DecisionsSpec | TimelineSpec | ScheduleSpec;
+export type UiSpec = TableSpec | ChartSpec | CardsSpec | ChoicesSpec | DecisionsSpec | TimelineSpec | ScheduleSpec | FormSpec;
 
 /** Checks a days list for timeline/schedule; times are "HH:MM", omitted start = all day. */
 function badDays(days: unknown): string | null {
@@ -112,12 +113,16 @@ export function parseUiSpec(raw: string): UiSpec | string {
         return "schedule.unscheduled must be [{title, minutes?}]";
       return o as unknown as ScheduleSpec;
     }
+    case "form": {
+      const bad = validForm(o);
+      return bad ?? (o as unknown as FormSpec);
+    }
     case "cards": {
       if (!Array.isArray(o.items) || !o.items.every((i) => i && isStr(i.title))) return "cards.items must each have a title";
       return o as unknown as CardsSpec;
     }
     default:
-      return `unknown type ${JSON.stringify(o.type)} (use table, chart, cards, choices, decisions, timeline or schedule)`;
+      return `unknown type ${JSON.stringify(o.type)} (use table, chart, cards, choices, decisions, timeline, schedule or form)`;
   }
 }
 
@@ -237,6 +242,7 @@ export function UiBlock({ raw }: { raw: string }) {
   else if (spec.type === "decisions") body = <UiDecisions spec={spec} />;
   else if (spec.type === "timeline") body = <UiTimeline spec={spec} />;
   else if (spec.type === "schedule") body = <UiSchedule spec={spec} />;
+  else if (spec.type === "form") body = <UiForm spec={spec} />;
   else body = <UiCards spec={spec} />;
   return (
     <div className={`loki-ui loki-ui-kind-${spec.type}`}>

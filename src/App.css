@@ -2059,3 +2059,20 @@ button.hd-box.on::after { content: "✓"; position: absolute; inset: 0; display:
   /* Live blur is very slow in mobile Chrome; use the solid backgrounds instead. */
   * { backdrop-filter: none !important; -webkit-backdrop-filter: none !important; }
 }
+/* form (src/GenForm.tsx) — one question per block, answers sent together */
+.loki-form { display: flex; flex-direction: column; gap: 12px; }
+.loki-form-field { display: flex; flex-direction: column; gap: 4px; }
+.loki-form-field label { font-weight: 600; font-size: 14px; }
+.loki-form-hint { font-size: 12px; color: var(--text-dim); }
+.loki-form-field input, .loki-form-field textarea {
+  font: inherit; color: var(--text); background: var(--surface-2); border: 1px solid var(--line);
+  border-radius: 8px; padding: 7px 9px; width: 100%; box-sizing: border-box; resize: vertical;
+}
+.loki-form-field input:focus, .loki-form-field textarea:focus { outline: none; border-color: var(--accent); }
+.loki-form-pills { display: flex; flex-wrap: wrap; gap: 6px; }
+.loki-form-pills button {
+  font: inherit; font-size: 13px; cursor: pointer; color: var(--text); background: var(--surface-2);
+  border: 1px solid var(--line); border-radius: 999px; padding: 4px 12px; min-width: 36px;
+}
+.loki-form-pills button.on { border-color: var(--accent); background: var(--user); font-weight: 600; }
+.loki-form-pills button:disabled { cursor: default; opacity: 0.6; }

@@ -8,7 +8,7 @@ import { createContext, useContext, useMemo, useState, type DragEvent } from "re
 /** Set by the chat screen; null elsewhere (notes, reports), where the buttons are disabled. */
 export const UiSendContext = createContext<((text: string) => void) | null>(null);
 
-function useSend() {
+export function useSend() {
   const send = useContext(UiSendContext);
   const [sent, setSent] = useState<string | null>(null);
   return {
@@ -22,7 +22,7 @@ function useSend() {
   };
 }
 
-function SentNote({ sent, can }: { sent: string | null; can: boolean }) {
+export function SentNote({ sent, can }: { sent: string | null; can: boolean }) {
   if (sent) return <div className="loki-ui-note">Sent: {sent}</div>;
   if (!can) return <div className="loki-ui-note">Buttons work in the chat.</div>;
   return null;
