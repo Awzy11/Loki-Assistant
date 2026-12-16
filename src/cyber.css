@@ -189,6 +189,11 @@ a { color: var(--accent-2); }
   .tab-sheet-btn.on { color: var(--accent); border-color: var(--accent); }
   .loki-shell, .loki-home { padding-bottom: calc(72px + env(safe-area-inset-bottom)) !important; }
   .nd { bottom: calc(70px + env(safe-area-inset-bottom)) !important; }
+  /* The round ✎ sits on the right edge, clear of the tab bar; pages leave room under their last field and Save button so
+     nothing has to stay under it. On the chat page it rides above the message box. */
+  .loki-app .nd:not(.open) { left: auto !important; right: 10px; bottom: calc(76px + env(safe-area-inset-bottom)) !important; }
+  .loki-app:has(.loki-input-row) .nd:not(.open) { bottom: calc(9.5rem + env(safe-area-inset-bottom)) !important; }
+  .loki-page { padding-bottom: calc(132px + env(safe-area-inset-bottom)) !important; }
   .hud { padding: 12px 14px; }
   .hud-time { font-size: 28px; }
   .hud-chips { margin-left: 0; }
