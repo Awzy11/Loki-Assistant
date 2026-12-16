@@ -1,3 +1,4 @@
+import PrBoard from "./PrBoard";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { navigate } from "./router";
 import { fitnessNote, fitnessOverview, fitnessSave, type FitnessOverview } from "./transport";
@@ -43,7 +44,8 @@ const matches = (session: string, noteTitle: string) => {
 
 export default function FitnessPage({ view, onAsk }: { view?: string; onAsk: (prompt: string) => void }) {
   if (view?.startsWith("s:")) return <NoteView path={view.slice(2)} kind="session" />;
-  if (view === "prs") return <NoteView path="80 - Reference/Health/Personal Records.md" kind="list" />;
+  if (view === "prs") return <PrBoard />;
+  if (view === "prs-edit") return <NoteView path="80 - Reference/Health/Personal Records.md" kind="list" />;
   if (view === "flags") return <NoteView path="80 - Reference/Health/Training Flags.md" kind="list" />;
   if (view?.startsWith("read:")) return <NoteView path={view.slice(5)} kind="read" />;
   return <Week onAsk={onAsk} />;
