@@ -434,8 +434,8 @@ export function MeetingPill({ onMeetingPage }: { onMeetingPage: boolean }) {
   }, [rec.recording]);
   if (!rec.recording || onMeetingPage) return null;
   return (
-    <button type="button" className="mt-pill" onClick={() => navigate(`/meeting/${rec.sessionId}`)} title="Recording a meeting: open it">
-      ● {mmss((now - rec.startedAt) / 1000)} · {rec.title}
+    <button type="button" className={`mt-pill${rec.error ? " warn" : ""}`} onClick={() => navigate(`/meeting/${rec.sessionId}`)} title={rec.error ?? "Recording a meeting: open it"}>
+      {rec.error ? "⚠ Audio problem" : "●"} {mmss((now - rec.startedAt) / 1000)} · {rec.title}
     </button>
   );
 }

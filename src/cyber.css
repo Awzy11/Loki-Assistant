@@ -374,6 +374,7 @@ a { color: var(--accent-2); }
 .mt-st-ready{color:#4cd69a;opacity:.85}
 .mt-st-failed{color:#ff8a80;opacity:1}
 .mt-pill{position:fixed;top:12px;left:50%;transform:translateX(-50%);z-index:70;background:#2a0d0b;border:1px solid #c0392b;color:#ff8a80;border-radius:999px;padding:6px 14px;font:inherit;font-size:.85rem;font-variant-numeric:tabular-nums;cursor:pointer;max-width:80vw;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.mt-pill.warn{background:#3a2a00;border-color:#f0b429;color:#ffd666}
 @media (max-width:700px){
   .mt{padding:12px 12px 140px}
   .mt-head{flex-direction:column}
