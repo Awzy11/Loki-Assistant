@@ -3,6 +3,7 @@ import { plain } from "./plainTitle";
 import type { PreviewLine } from "./Carousel";
 import { Icon } from "./Icons";
 import HomeDashboard from "./HomeDashboard";
+import NowView, { SHOW_ALL_KEY } from "./NowView";
 import BriefPanel from "./BriefPanel";
 import { BRIEF_NAMES } from "./NavStrip";
 import { briefingPrompt } from "./askPrompts";
@@ -53,6 +54,21 @@ export default function HomePage({ data, error, onAsk, refresh }: { data: NeedsY
   const refreshNow = () => refresh?.();
   const now = useClock();
   const [showAll, setShowAll] = useState(() => readShowAll());
+  const [everything, setEverything] = useState(() => {
+    try {
+      return localStorage.getItem(SHOW_ALL_KEY) === "1";
+    } catch {
+      return false;
+    }
+  });
+  const setEv = (v: boolean) => {
+    setEverything(v);
+    try {
+      localStorage.setItem(SHOW_ALL_KEY, v ? "1" : "0");
+    } catch {
+      /* private window */
+    }
+  };
   const all = data?.briefings ?? [];
   const everyday = all.filter((b) => EVERYDAY.includes(b.kind));
   // A vault with none of the everyday cards still gets its cards.
@@ -87,15 +103,17 @@ export default function HomePage({ data, error, onAsk, refresh }: { data: NeedsY
         </div>
       </header>
 
-      <BriefPanel today={today} />
+      {!everything && <NowView data={data} now={now} onShowAll={() => setEv(true)} />}
+      {everything && <p className="now-back"><button type="button" className="now-chip ghost" onClick={() => setEv(false)}>Back to the calm view</button></p>}
+      {everything && <BriefPanel today={today} />}
 
 
       {data?.state.note && <p className="loki-home-note">{data.state.note}</p>}
       {error && <p className="loki-home-err">{error}</p>}
 
-      <HomeDashboard data={data} now={now} onAsk={onAsk} refresh={refreshNow} />
+      {everything && <HomeDashboard data={data} now={now} onAsk={onAsk} refresh={refreshNow} />}
 
-      {showAll && <section className="loki-dash" aria-label="All briefings">
+      {everything && showAll && <section className="loki-dash" aria-label="All briefings">
         {(data?.focus.current || data?.focus.next) && (
           <div className="loki-dash-now">
             {data?.focus.current && <span><b>Now</b> {data.focus.current.start}–{data.focus.current.end} · {data.focus.current.what}</span>}
@@ -147,13 +165,13 @@ export default function HomePage({ data, error, onAsk, refresh }: { data: NeedsY
         {data && briefs.length === 0 && <p className="loki-home-foot">No briefings today</p>}
       </section>}
 
-      {all.length > 0 && (
+      {everything && all.length > 0 && (
         <p className="loki-home-foot">
           <button type="button" className="loki-home-all" onClick={toggleAll}>{showAll ? "Hide all briefings" : `All briefings (${all.length})`}</button>
         </p>
       )}
 
-      {data && (data.hidden_by_capacity > 0 || data.snoozed > 0) && (
+      {everything && data && (data.hidden_by_capacity > 0 || data.snoozed > 0) && (
         <p className="loki-home-foot">
           {data.hidden_by_capacity > 0 && `${data.hidden_by_capacity} more held back to keep today light. `}
           {data.snoozed > 0 && `${data.snoozed} set aside or deferred.`}

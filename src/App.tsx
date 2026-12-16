@@ -1,4 +1,4 @@
-import Rail from "./Rail";
+import Rail, { SpaceTabs } from "./Rail";
 import LibraryPage from "./LibraryPage";
 import { useEffect, useRef, useState } from "react";
 import { BlockList, Markdown } from "./Blocks";
@@ -834,6 +834,7 @@ function App() {
     <main className={`loki-shell ${route.name === "home" ? "loki-shell-home" : ""}`}>
       <Toast toast={toast} onClose={() => setToast(null)} />
       {route.name !== "home" && <TopNav route={route} data={needs.data} onTroubleshoot={() => setShowTroubleshoot(true)} />}
+      {route.name === "home" && <SpaceTabs route={route} data={needs.data} onTroubleshoot={() => setShowTroubleshoot(true)} />}
       {showTroubleshoot && <Troubleshoot onClose={() => setShowTroubleshoot(false)} />}
       {showCtx && ctxReport && currentId && (
         <ContextPanel sessionId={currentId} report={ctxReport} onClose={() => setShowCtx(false)} onChanged={setCtxReport} onCompact={() => void send("/compact")} />

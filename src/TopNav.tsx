@@ -1,4 +1,5 @@
 import NavStrip from "./NavStrip";
+import { SpaceTabs, spaceOf } from "./Rail";
 import { type Route } from "./router";
 import type { NeedsYou } from "./transport";
 
@@ -11,13 +12,16 @@ const TITLES: Record<string, string> = {
 };
 
 /** Above every page except Home: a breadcrumb, and the week strip on the day and briefing pages. Navigation itself is the rail (`Rail`). */
-export default function TopNav({ route, data }: { route: Route; data: NeedsYou | null; onTroubleshoot?: () => void }) {
-  const week = route.name === "day" || route.name === "brief" || route.name === "routine";
+export default function TopNav({ route, data, onTroubleshoot }: { route: Route; data: NeedsYou | null; onTroubleshoot?: () => void }) {
+  // The week strip only where days are the subject; elsewhere it was one more row of things to read.
+  const week = route.name === "day" || route.name === "routine" || (route.name === "brief" && route.slug === "week");
+  const sp = spaceOf(route, data?.date ?? "");
   return (
     <header className="loki-topnav">
       <div className="loki-topnav-row crumb">
-        <span className="crumb-sys">LOKI</span><span className="crumb-sep">//</span><b>{TITLES[route.name] ?? ""}</b>
+        <span className="crumb-sys">LOKI</span><span className="crumb-sep">//</span>{sp && <><span className="crumb-space">{sp.label}</span><span className="crumb-sep">//</span></>}<b>{TITLES[route.name] ?? ""}</b>
       </div>
+      <SpaceTabs route={route} data={data} onTroubleshoot={onTroubleshoot ?? (() => {})} />
       {week && <NavStrip data={data} route={route} />}
     </header>
   );

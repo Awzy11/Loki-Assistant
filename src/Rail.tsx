@@ -1,4 +1,3 @@
-import { useState, type MouseEvent } from "react";
 import { useBreachUnread } from "./BreachWatch";
 import { navigate, type Route } from "./router";
 import type { NeedsYou } from "./transport";
@@ -43,92 +42,85 @@ export function RailIcon({ name, size = 21 }: { name: string; size?: number }) {
 type Item = { key: string; label: string; href: string; on: (r: Route, today: string) => boolean };
 const brief = (slug: string) => (r: Route) => r.name === "brief" && r.slug === slug;
 
-const MAIN: Item[] = [
-  { key: "home", label: "Home", href: "/", on: (r) => r.name === "home" },
-  { key: "chat", label: "Chat", href: "/chat", on: (r) => r.name === "chat" },
-  { key: "today", label: "Today", href: "/day", on: (r, t) => r.name === "routine" || (r.name === "day" && (r.date === "" || r.date === t)) },
-  { key: "needs", label: "Needs you", href: "/needs", on: (r) => r.name === "needs" || r.name === "needslist" },
+/** Six spaces, each holding a few pages (Segmented Layout plan, 15 Dec). The rail and the phone tab bar show only the
+ *  spaces, always labelled and always in this order; a space's pages appear as a tab row above the page. */
+export type Space = { key: string; label: string; icon: string; items: Item[] };
+export const SPACES: Space[] = [
+  { key: "now", label: "Now", icon: "today", items: [
+    { key: "home", label: "Overview", href: "/", on: (r) => r.name === "home" },
+    { key: "today", label: "Day note", href: "/day", on: (r, t) => r.name === "routine" || (r.name === "day" && (r.date === "" || r.date === t)) },
+    { key: "needs", label: "Needs you", href: "/needs", on: (r) => r.name === "needs" || r.name === "needslist" },
+    { key: "meeting", label: "Meeting", href: "/meeting", on: (r) => r.name === "meeting" },
+    { key: "fitness", label: "Fitness", href: "/b/training", on: (r) => brief("training")(r) || brief("rhythm")(r) },
+  ] },
+  { key: "plan", label: "Plan", icon: "week", items: [
+    { key: "week", label: "Week", href: "/b/week", on: (r, t) => brief("week")(r) || (r.name === "day" && r.date !== "" && r.date !== t) },
+    { key: "backlog", label: "Backlog", href: "/b/backlog", on: brief("backlog") },
+    { key: "routines", label: "Routines", href: "/routines", on: (r) => r.name === "routines" },
+  ] },
+  { key: "ask", label: "Ask", icon: "chat", items: [
+    { key: "chat", label: "Chat", href: "/chat", on: (r) => r.name === "chat" },
+  ] },
+  { key: "mail", label: "Mail", icon: "mail", items: [
+    { key: "mail", label: "Mail", href: "/mail", on: (r) => r.name === "maildash" || r.name === "mailreview" },
+  ] },
+  { key: "know", label: "Know", icon: "library", items: [
+    { key: "library", label: "Library", href: "/library", on: (r) => r.name === "library" },
+    { key: "news", label: "News", href: "/news", on: (r) => r.name === "newsdash" },
+    { key: "zotero", label: "Zotero", href: "/b/zotero", on: brief("zotero") },
+    { key: "trends", label: "Trends", href: "/b/trends", on: brief("trends") },
+    { key: "weather", label: "Weather", href: "/b/weather", on: brief("weather") },
+  ] },
+  { key: "systems", label: "Systems", icon: "network", items: [
+    { key: "network", label: "Network", href: "/b/network", on: brief("network") },
+    { key: "breach", label: "Breach Watch", href: "/breach", on: (r) => r.name === "breach" },
+    { key: "workflows", label: "Workflows", href: "/b/workflows", on: brief("workflows") },
+    { key: "improve", label: "Improve", href: "/improve", on: (r) => r.name === "improve" || r.name === "reports" || r.name === "lessons" },
+    { key: "settings", label: "Settings", href: "/settings", on: (r) => r.name === "settings" },
+  ] },
 ];
-const KNOW: Item[] = [
-  { key: "library", label: "Library", href: "/library", on: (r) => r.name === "library" },
-  { key: "mail", label: "Mail", href: "/mail", on: (r) => r.name === "maildash" || r.name === "mailreview" },
-  { key: "news", label: "News", href: "/news", on: (r) => r.name === "newsdash" },
-  { key: "fitness", label: "Fitness", href: "/b/training", on: (r) => brief("training")(r) || brief("rhythm")(r) },
-  { key: "weather", label: "Weather", href: "/b/weather", on: brief("weather") },
-  { key: "network", label: "Network", href: "/b/network", on: brief("network") },
-  { key: "trends", label: "Trends", href: "/b/trends", on: brief("trends") },
-  { key: "zotero", label: "Zotero", href: "/b/zotero", on: brief("zotero") },
-];
-const PLAN: Item[] = [
-  { key: "meeting", label: "Meeting", href: "/meeting", on: (r) => r.name === "meeting" },
-  { key: "week", label: "Week", href: "/b/week", on: (r, t) => brief("week")(r) || (r.name === "day" && r.date !== "" && r.date !== t) },
-  { key: "backlog", label: "Backlog", href: "/b/backlog", on: brief("backlog") },
-  { key: "routines", label: "Routines", href: "/routines", on: (r) => r.name === "routines" },
-  { key: "breach", label: "Breach Watch", href: "/breach", on: (r) => r.name === "breach" },
-  { key: "workflows", label: "Workflows", href: "/b/workflows", on: brief("workflows") },
-];
-const SYS: Item[] = [
-  { key: "improve", label: "Improve", href: "/improve", on: (r) => r.name === "improve" || r.name === "reports" || r.name === "lessons" },
-  { key: "settings", label: "Settings", href: "/settings", on: (r) => r.name === "settings" },
-];
-const TABS = ["home", "chat", "today", "needs", "library"];
+export const spaceOf = (r: Route, today: string) => SPACES.find((s) => s.items.some((it) => it.on(r, today))) ?? null;
 
-/** The app's navigation: an icon rail down the left on a computer, a tab bar along the bottom on a phone
- *  (five tabs plus "more", which opens every other page as a labelled grid). Hover or long-press shows names. */
-export default function Rail({ route, data, onTroubleshoot }: { route: Route; data: NeedsYou | null; onTroubleshoot: () => void }) {
+/** The current space's pages, as a quiet tab row above the page. Hidden for one-page spaces. */
+export function SpaceTabs({ route, data, onTroubleshoot }: { route: Route; data: NeedsYou | null; onTroubleshoot: () => void }) {
+  const today = data?.date ?? "";
+  const sp = spaceOf(route, today);
+  if (!sp || sp.items.length < 2) return null;
+  const waiting = data?.items.length ?? 0;
+  return (
+    <nav className="space-tabs" aria-label={`${sp.label} pages`}>
+      {sp.items.map((it) => (
+        <button type="button" key={it.key} className={`space-tab ${it.on(route, today) ? "on" : ""}`} aria-current={it.on(route, today) ? "page" : undefined} onClick={() => navigate(it.href)}>
+          {it.label}{it.key === "needs" && waiting > 0 && <span className="space-count"> · {waiting}</span>}
+        </button>
+      ))}
+      {sp.key === "systems" && <button type="button" className="space-tab" onClick={onTroubleshoot}>Troubleshoot</button>}
+    </nav>
+  );
+}
+
+/** The app's navigation: six labelled spaces down the left on a computer, along the bottom on a phone. No per-icon red
+ *  counts: Now shows a quiet dot while something needs you; Systems shows an amber dot for new breach alerts. */
+export default function Rail({ route, data }: { route: Route; data: NeedsYou | null; onTroubleshoot: () => void }) {
   const today = data?.date ?? "";
   const waiting = data?.items.length ?? 0;
   const breaches = useBreachUnread();
-  // One floating label beside the hovered icon. The rail scrolls on short windows, which would clip a label
-  // inside each button; native title tooltips don't show in the Linux desktop webview.
-  const [tip, setTip] = useState<{ label: string; y: number } | null>(null);
-  const hover = (label: string) => ({
-    onMouseEnter: (e: MouseEvent<HTMLElement>) => { const r = e.currentTarget.getBoundingClientRect(); setTip({ label, y: r.top + r.height / 2 }); },
-    onMouseLeave: () => setTip(null),
-    onFocus: (e: { currentTarget: HTMLElement }) => { const r = e.currentTarget.getBoundingClientRect(); setTip({ label, y: r.top + r.height / 2 }); },
-    onBlur: () => setTip(null),
-  });
-  const [sheet, setSheet] = useState(false);
-  const go = (href: string) => { setSheet(false); navigate(href); };
-  const btn = (it: Item, tipped = false) => (
-    <button type="button" key={it.key} className={`rail-btn ${it.on(route, today) ? "on" : ""}`} onClick={() => go(it.href)} aria-label={it.label} {...(tipped ? hover(it.label) : { title: it.label })}>
-      <RailIcon name={it.key} />
-      {it.key === "needs" && waiting > 0 && <span className="rail-badge">{waiting}</span>}
-      {it.key === "breach" && breaches > 0 && <span className="rail-badge">{breaches}</span>}
+  const cur = spaceOf(route, today);
+  const btn = (sp: Space) => (
+    <button type="button" key={sp.key} className={`rail-btn space ${cur?.key === sp.key ? "on" : ""}`} aria-current={cur?.key === sp.key ? "true" : undefined} onClick={() => navigate(sp.items[0].href)}>
+      <RailIcon name={sp.icon} />
+      <span className="rail-label">{sp.label}</span>
+      {sp.key === "now" && waiting > 0 && <span className="rail-dot" aria-label={`${waiting} need you`} />}
+      {sp.key === "systems" && breaches > 0 && <span className="rail-dot warn" aria-label="New breach alert" />}
     </button>
   );
-  const all = [...MAIN, ...KNOW, ...PLAN, ...SYS];
-  const rest = all.filter((it) => !TABS.includes(it.key));
   return (
     <>
       <nav className="rail" aria-label="Main">
-        <button type="button" className="rail-brand" onClick={() => go("/")} title="Loki" aria-label="Loki home"><img src="/loki.svg?v=2" alt="" width={34} height={34} /></button>
-        {MAIN.map((it) => btn(it, true))}
-        <span className="rail-sep" />
-        {KNOW.map((it) => btn(it, true))}
-        <span className="rail-sep" />
-        {PLAN.map((it) => btn(it, true))}
-        <span className="rail-grow" />
-        <button type="button" className="rail-btn" onClick={onTroubleshoot} aria-label="Troubleshoot" {...hover("Troubleshoot")}><RailIcon name="wrench" /></button>
-        {SYS.map((it) => btn(it, true))}
+        <button type="button" className="rail-brand" onClick={() => navigate("/")} title="Loki" aria-label="Loki home"><img src="/loki.svg?v=2" alt="" width={34} height={34} /></button>
+        {SPACES.map(btn)}
       </nav>
-      {tip && <span className="rail-tip" style={{ top: tip.y }} aria-hidden="true">{tip.label}</span>}
-      <nav className="tabbar" aria-label="Main">
-        {all.filter((it) => TABS.includes(it.key)).map((it) => btn(it))}
-        <button type="button" className={`rail-btn ${sheet || rest.some((it) => it.on(route, today)) ? "on" : ""}`} onClick={() => setSheet(!sheet)} aria-expanded={sheet} title="More" aria-label="More pages"><RailIcon name="more" /></button>
-      </nav>
-      {sheet && (
-        <div className="tab-sheet" role="dialog" aria-label="All pages" onClick={() => setSheet(false)}>
-          <div className="tab-sheet-grid" onClick={(e) => e.stopPropagation()}>
-            {rest.map((it) => (
-              <button type="button" key={it.key} className={`tab-sheet-btn ${it.on(route, today) ? "on" : ""}`} onClick={() => go(it.href)}>
-                <RailIcon name={it.key} size={24} /><span>{it.label}</span>
-              </button>
-            ))}
-            <button type="button" className="tab-sheet-btn" onClick={() => { setSheet(false); onTroubleshoot(); }}><RailIcon name="wrench" size={24} /><span>Troubleshoot</span></button>
-          </div>
-        </div>
-      )}
+      <nav className="tabbar" aria-label="Main">{SPACES.map(btn)}</nav>
     </>
   );
 }
