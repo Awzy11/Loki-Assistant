@@ -1,7 +1,7 @@
 import PrBoard from "./PrBoard";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { navigate } from "./router";
-import { fitnessNote, fitnessOverview, fitnessSave, type FitnessOverview } from "./transport";
+import { fitnessNote, fitnessOverview, fitnessSave, getNeedsYou, type FitnessOverview } from "./transport";
 import { addPrRow, fmGet, fmSet, parse, plainMd, prLifts, serialize, type Part } from "./fitnessNote";
 
 /** `/fitness` — the week's sessions on the lean page; each session, the program, methodology, PRs and flags one tap
@@ -67,6 +67,8 @@ function Week({ onAsk }: { onAsk: (prompt: string) => void }) {
       .catch((e) => setErr(String(e)));
   }, [week]);
 
+  const [energy, setEnergy] = useState("");
+  useEffect(() => { getNeedsYou().then((n) => setEnergy(n.state.starting_state ? `Starting state today: ${n.state.starting_state}.` : "No starting state logged today.")).catch(() => {}); }, []);
   const unplaced = useMemo(() => (prog?.sessions ?? []).filter((s) => !(ov?.notes ?? []).some((n) => matches(s.name, n.title))), [prog, ov]);
   if (!ov) return <div className="loki-page fit"><p className="loki-home-note">{err || "Loading the week…"}</p></div>;
   const done = ov.notes.filter((n) => n.logged).length;
@@ -83,6 +85,22 @@ function Week({ onAsk }: { onAsk: (prompt: string) => void }) {
         </div>
         <button type="button" className="fit-nav" aria-label="Next week" onClick={() => setWeek(shift(ov.monday, 7))}>›</button>
       </div>
+
+      {(() => {
+        const open = ov.notes.filter((n) => !n.logged).sort((a, b) => a.date.localeCompare(b.date));
+        const next = open.find((n) => n.date >= ov.today) ?? open[open.length - 1];
+        return (
+          <section className="now-card fit-next">
+            <h3>Next up</h3>
+            {next ? (
+              <button type="button" className="fit-sess" onClick={() => navigate(`/fitness/s:${next.path}`)}>
+                <b>{next.title}</b><span>{next.date === ov.today ? "Today · fill in" : `${WD[(new Date(next.date + "T12:00").getDay() + 6) % 7]} ${md(next.date)}${next.date < ov.today ? " · not filled in yet" : ""}`}</span>
+              </button>
+            ) : <p className="loki-home-note">{ov.notes.length ? "Everything placed this week is logged." : "Nothing placed this week yet."}</p>}
+            {energy && <p className="fit-energy">{energy} <button type="button" className="loki-chipbtn" onClick={() => navigate("/b/rhythm")}>Energy and sleep</button></p>}
+          </section>
+        );
+      })()}
 
       <section className="fit-days">
         {WD.map((w, i) => {
@@ -122,7 +140,6 @@ function Week({ onAsk }: { onAsk: (prompt: string) => void }) {
         <button type="button" className="now-chip" onClick={() => navigate(`/fitness/read:${ov.refs.method}`)}>Methodology</button>
         <button type="button" className="now-chip" onClick={() => navigate("/fitness/prs")}>PRs</button>
         <button type="button" className="now-chip" onClick={() => navigate("/fitness/flags")}>Flags</button>
-        <button type="button" className="now-chip ghost" onClick={() => navigate("/b/rhythm")}>Energy and sleep</button>
       </nav>
     </div>
   );
@@ -224,7 +241,7 @@ function NoteView({ path, kind }: { path: string; kind: "session" | "list" | "re
   return (
     <div className="loki-page fit fit-note">
       <div className="fit-bar">
-        <button type="button" className="loki-chipbtn" onClick={() => navigate("/fitness")}>‹ Week</button>
+        <button type="button" className="loki-chipbtn" onClick={() => navigate(path === PRS_PATH ? "/fitness/prs" : "/fitness")}>{path === PRS_PATH ? "‹ Records" : "‹ Week"}</button>
         <b className="fit-name">{name}</b>
         {!ro && <button type="button" className="now-btn primary" disabled={!dirty} onClick={() => void save()}>{dirty ? "Save" : "Saved"}</button>}
       </div>

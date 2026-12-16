@@ -37,16 +37,16 @@ Every Loki page follows these rules. They come from the Segmented Layout plan (v
 | Space | Page | Now | Change |
 | --- | --- | --- | --- |
 | Now | Overview | Done 15 Dec | — |
-| Now | Day note | Summary line done 15 Dec | Tabs or folds: Plan (Today's 3, Focus Windows) · Tasks · Captures · Close-out; open the part that matches the time of day |
+| Now | Day note | Done 16 Dec (Plan / Tasks / Close-out parts; close-out opens from 1600) | Tabs or folds: Plan (Today's 3, Focus Windows) · Tasks · Captures · Close-out; open the part that matches the time of day |
 | Now | Needs you | Done 15 Dec (one in focus + short list) | One item in focus with Done / Not now; the rest as a compact list |
-| Now | Meeting | Start card + vocab + past list | Vocab folded (already); past meetings collapsed after 5 |
-| Now | Fitness | Already one card; passes | Lead with "next session" and one line on energy; charts in a fold |
+| Now | Meeting | Done 16 Dec (past meetings collapse after 5) | Vocab folded (already); past meetings collapsed after 5 |
+| Now | Fitness | Done 16 Dec (Next up + energy line first; PR board) | Lead with "next session" and one line on energy; charts in a fold |
 | Plan | Week | Done 15 Dec (summary, goal, active; rest folded) | Goal and sprint progress first; day-by-day as a fold |
 | Plan | Backlog | Done 15 Dec | One summary line ("57 items · 1 active · 7 need a next action"), search plus Area chips, cards. Charts, KPIs and full filters behind "Details" |
-| Plan | Routines | Form list | Show the routine that fits the time of day first |
+| Plan | Routines | Done 16 Dec (Right now card: BOD before 1100, EOD after; BOW Mon, EOW weekend, BOM/BOQ first week) | Show the routine that fits the time of day first |
 | Ask | Chat | Done 15 Dec (model, usage, context behind Options; busy warning stays) | Engine, context and tools behind one "Options" button; the transcript and the box are the page |
 | Mail | Mail | Done 15 Dec (summary, details folded, 40 at a time) | Lead with "N need action" as a list; stats folded |
-| Know | Library | Sidebar + reader | Fine as is; check the phone width |
+| Know | Library | Done 16 Dec (checked at 390 px) | Fine as is; check the phone width |
 | Know | News | Done 15 Dec (Globe/List toggle, remembered; filters, day picker and charts folded) | Globe *or* list (a toggle), the date picker folded until tapped |
 | Know | Zotero / Trends / Weather | Done 15 Dec (KPI tiles are now one summary line app-wide) | Summary line first, tables folded |
 | Systems | Network / Breach Watch / Workflows / Improve / Settings | Done 15 Dec (status line first on Breach Watch and Improve; older days, rules in force and run charts folded) | One status line ("All quiet" / "1 new alert") first; detail below. Amber, not red, unless something is actually down |

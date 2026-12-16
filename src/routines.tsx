@@ -86,6 +86,19 @@ export default function RoutineBar({ tab }: { tab: string }) {
 const CHAT_CONTROLS = new Set(["clear", "context", "needsyou", "trust", "untrust", "trusted", "compact", "cloud", "exit"]);
 const PERIODS: [string, string][] = [["daily", "Daily"], ["weekly", "Weekly"], ["monthly", "Monthly"], ["quarterly", "Quarterly"], ["anytime", "Anytime"]];
 
+/** The routines that fit this moment (UI rule 8): before 1100 → BOD, after → EOD, Monday → BOW, weekend → EOW,
+ *  first days of a month or quarter → BOM / BOQ. A suggestion only; every routine stays in its group below. */
+export function routinesForNow(d = new Date()): string[] {
+  const h = d.getHours(), wd = d.getDay(), md = d.getDate(), m = d.getMonth();
+  const out: string[] = [];
+  if (md <= 7 && m % 3 === 0) out.push("boq");
+  else if (md <= 7) out.push("bom");
+  if (wd === 1 && h < 14) out.push("bow");
+  if (wd === 0 || wd === 6) out.push("eow");
+  out.push(h < 11 ? "bod" : "eod");
+  return out;
+}
+
 /** Every routine on one page, grouped by how often it comes round, then the other slash commands. */
 export function RoutinesPage() {
   const { start, note } = useStart();
@@ -104,6 +117,20 @@ export function RoutinesPage() {
     <div className="loki-page rf">
       <div className="loki-page-head"><h2>Routines</h2></div>
       {!list.length && <p className="mx-meta">Loading…</p>}
+      {(() => {
+        const now = routinesForNow().map((id) => list.find((r) => r.id === id)).filter((r): r is NonNullable<typeof r> => !!r);
+        return now.length > 0 && (
+          <section className="mx-card rt-now">
+            <h3>Right now</h3>
+            {now.map((r) => (
+              <div key={r.id} className="rt-row">
+                <div><b>{r.label}</b><small className="mx-meta">{r.hint}</small></div>
+                <RoutineButton r={r} note={note[r.id]} start={start}>{kindOfRoutine(r) === "form" ? "Open" : "Run"} ▸</RoutineButton>
+              </div>
+            ))}
+          </section>
+        );
+      })()}
       {groups.map(([period, title]) => {
         const here = list.filter((r) => r.period === period);
         if (!here.length) return null;

@@ -593,3 +593,8 @@ p.fit-li::before { content: "• "; color: var(--text-faint); }
 .pr-hist { margin: 4px 0 0; padding-left: 18px; display: flex; flex-direction: column; gap: 6px; border-top: 1px solid var(--line); padding-top: 8px; }
 .pr-hist li span { display: block; font-size: 12px; color: var(--text-dim); }
 .pr-hist li small { display: block; font-size: 11px; color: var(--text-dim); opacity: .8; }
+.rt-now { border-color: var(--accent); }
+.td-parts { margin: 0 0 12px; }
+.fit-next { margin-bottom: 12px; }
+.fit-next .fit-sess { width: 100%; }
+.fit-energy { font-size: 13px; color: var(--text-dim); margin: 8px 0 0; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }

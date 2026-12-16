@@ -34,6 +34,7 @@ export default function MeetingPage({ sessionId }: { sessionId?: number }) {
   const rec = useMeetingRecorder();
   const [packs, setPacks] = useState<Pack[]>([]);
   const [sessions, setSessions] = useState<Session[]>([]);
+  const [showAll, setShowAll] = useState(false);
   const [packId, setPackId] = useState<number | null>(null);
   const [title, setTitle] = useState("");
   const [vocab, setVocab] = useState<string | null>(null);
@@ -124,7 +125,7 @@ export default function MeetingPage({ sessionId }: { sessionId?: number }) {
             <h3>Past meetings</h3>
             {sessions.length ? (
               <ul className="mt-sessions">
-                {sessions.map((s) => (
+                {sessions.slice(0, showAll ? undefined : 5).map((s) => (
                   <li key={s.id}>
                     <button type="button" className="mt-link" onClick={() => navigate(`/meeting/${s.id}`)}>{s.title}</button>
                     <small>{day(s.started)}{s.ended ? "" : " · open"}</small>
@@ -134,6 +135,9 @@ export default function MeetingPage({ sessionId }: { sessionId?: number }) {
                 ))}
               </ul>
             ) : <p className="mt-dim">No meetings yet.</p>}
+            {sessions.length > 5 && (
+              <button type="button" className="loki-chipbtn" onClick={() => setShowAll((v) => !v)}>{showAll ? "Show fewer" : `Show all ${sessions.length}`}</button>
+            )}
           </section>
         </>
       ) : (

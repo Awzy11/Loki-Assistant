@@ -103,6 +103,14 @@ function Today({ b, onAsk }: { b: Briefing; onAsk: (p: string) => void }) {
   const mitsDone = d.mits.filter((m) => m.state === "done").length;
   const pct = d.total ? d.done / d.total : 0;
   const C = 2 * Math.PI * 34;
+  // One part at a time (UI rule 2), opened to fit the time of day (rule 8): plan in the morning, close-out from 1600.
+  const [part, setPart] = useState<"plan" | "tasks" | "close">(() => (new Date().getHours() >= 16 ? "close" : "plan"));
+  const routinesCard = (
+    <section className="mx-card">
+      <h3>Routines</h3>
+      <RoutineList path={b.source_path} routines={d.routines ?? []} want={d.routine_cmds ?? []} section={d.routines_title ?? "Routines"} />
+    </section>
+  );
   return (
     <Shell b={b} onAsk={onAsk}>
       <Summary items={[
@@ -110,7 +118,12 @@ function Today({ b, onAsk }: { b: Briefing; onAsk: (p: string) => void }) {
         { n: `${mitsDone}/${d.mits.length}`, label: "of Today's 3" },
         { n: `${d.done}/${d.total}`, label: "tasks" },
       ]} />
-      <div className="td-grid">
+      <div className="mx-slicer td-parts" role="tablist" aria-label="Part of the day">
+        {([["plan", "Plan"], ["tasks", `Tasks ${d.done}/${d.total}`], ["close", "Close-out"]] as const).map(([k, l]) => (
+          <button key={k} type="button" role="tab" aria-selected={part === k} className={`mx-pill ${part === k ? "on" : ""}`} onClick={() => setPart(k)}>{l}</button>
+        ))}
+      </div>
+      {part === "plan" && <div className="td-grid">
         <section className="mx-card td-sched">
           <h3>Today's schedule</h3>
           {loose.length > 0 && (
@@ -147,10 +160,6 @@ function Today({ b, onAsk }: { b: Briefing; onAsk: (p: string) => void }) {
               </div>
             </div>
           </section>
-          <section className="mx-card">
-            <h3>Routines</h3>
-            <RoutineList path={b.source_path} routines={d.routines ?? []} want={d.routine_cmds ?? []} section={d.routines_title ?? "Routines"} />
-          </section>
           {(d.savers?.length ?? 0) > 0 && (
             <section className="mx-card">
               <h3>SAVERS <small>{d.savers!.filter((s) => s.done).length}/{d.savers!.length}</small></h3>
@@ -168,8 +177,9 @@ function Today({ b, onAsk }: { b: Briefing; onAsk: (p: string) => void }) {
             </section>
           )}
         </div>
-      </div>
-      <div className="mx-charts" style={{ marginTop: 14 }}>
+      </div>}
+      {part === "close" && routinesCard}
+      {part === "tasks" && <div className="mx-charts" style={{ marginTop: 14 }}>
         {d.sections.map((s) => (
           <section className="mx-card" key={s.name}>
             <h3>{s.name} <small>{s.done}/{s.total}</small></h3>
@@ -179,7 +189,7 @@ function Today({ b, onAsk }: { b: Briefing; onAsk: (p: string) => void }) {
             </div>
           </section>
         ))}
-      </div>
+      </div>}
     </Shell>
   );
 }
