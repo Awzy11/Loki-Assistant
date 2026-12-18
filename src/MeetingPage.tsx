@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Markdown } from "./Blocks";
 import { navigate } from "./router";
-import { meetingApi, startMeeting, stopMeeting, useMeetingRecorder } from "./meetingRecorder";
+import { meetingApi, saveMeetingToVault, startMeeting, stopMeeting, useMeetingRecorder } from "./meetingRecorder";
 
 /** Meeting assistant (the meeting worker, Mimir, behind Loki). Record a meeting against a scenario pack; the talk turns into
  *  clean live notes; Ask AI answers from the pack and the meeting so far. The raw transcript stays hidden behind a button
@@ -22,12 +22,14 @@ const clock = (ms: number) => new Date(ms).toLocaleTimeString([], { hour: "2-dig
 const day = (s: number) => new Date(s * 1000).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", hour12: false });
 
 async function download(path: string, name: string) {
-  const blob = await (await meetingApi(path)).blob();
+  const res = await meetingApi(path);
+  const blob = await res.blob();
   const a = document.createElement("a");
   a.href = URL.createObjectURL(blob);
-  a.download = name;
+  a.download = /filename="([^"]+)"/.exec(res.headers.get("content-disposition") ?? "")?.[1] ?? name;
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+  return a.download;
 }
 
 export default function MeetingPage({ sessionId }: { sessionId?: number }) {
@@ -154,6 +156,8 @@ function SessionView({ sid }: { sid: number }) {
   const live = rec.recording && rec.sessionId === sid;
   const [s, setS] = useState<Session | null>(null);
   const [notes, setNotes] = useState<Notes | null>(null);
+  const [exporting, setExporting] = useState(false);
+  const [dl, setDl] = useState<{ ok: boolean; text: string } | null>(null);
   const [segs, setSegs] = useState<Seg[]>([]);
   const [qa, setQa] = useState<QA[]>([]);
   const [showTx, setShowTx] = useState(false);
@@ -210,6 +214,17 @@ function SessionView({ sid }: { sid: number }) {
     }
   };
 
+  const vault = rec.vault?.sid === sid ? rec.vault : null;
+  const saving = vault?.phase === "saving";
+  const exportFile = () => {
+    setExporting(true);
+    setDl(null);
+    download(`sessions/${sid}/export`, `${s?.title ?? "meeting"}.md`)
+      .then((name) => setDl({ ok: true, text: `Downloaded ${name} to this device's downloads.` }))
+      .catch((e) => setDl({ ok: false, text: `Download failed: ${e instanceof Error ? e.message : String(e)}` }))
+      .finally(() => setExporting(false));
+  };
+
   const startedMs = (s?.started ?? 0) * 1000;
   const lastT1 = s?.last_t1 ?? 0;
   const lastClock = lastT1 ? clock(startedMs + lastT1 * 1000) : "—";
@@ -228,11 +243,21 @@ function SessionView({ sid }: { sid: number }) {
               <button type="button" className="mt-btn mt-stop" onClick={() => void stopMeeting()}>Stop</button>
             </>
           ) : s && !s.ended ? <span className="mt-dim">Not recording</span> : null}
-          <button type="button" className="mt-btn" onClick={() => void download(`sessions/${sid}/export`, `${s?.title ?? "meeting"}.md`)}>Export</button>
+          <button type="button" className="mt-btn" disabled={saving} onClick={() => void saveMeetingToVault(sid)}>{saving ? "Saving…" : "Save to vault"}</button>
+          <button type="button" className="mt-btn" disabled={exporting} onClick={exportFile}>{exporting ? "Preparing…" : "Download"}</button>
           {s?.ended && <button type="button" className="mt-btn" onClick={() => void download(`sessions/${sid}/audio`, `meeting-${sid}.opus`)}>Audio</button>}
         </div>
       </div>
       {(err || rec.error) && live && <p className="mt-err" role="alert">{rec.error ?? err}</p>}
+      {vault && vault.phase !== "saving" && (
+        <p className={vault.phase === "saved" ? "mt-ok" : "mt-err"} role={vault.phase === "saved" ? "status" : "alert"}>
+          {vault.phase === "saved"
+            ? `Saved to the vault: ${vault.path}${vault.status === "in progress" ? " (still recording; save again after Stop for the final copy)" : ""}`
+            : `Couldn't save to the vault: ${vault.error}`}
+        </p>
+      )}
+      {saving && <p className="mt-dim" role="status">Saving to the vault… this can take up to a minute while a meeting is recording.</p>}
+      {dl && <p className={dl.ok ? "mt-ok" : "mt-err"} role="status">{dl.text}</p>}
       {s && <SessionVocab sid={sid} initial={s.vocab ?? ""} />}
 
       <div className="mt-grid">

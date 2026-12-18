@@ -345,6 +345,7 @@ pub fn router(core: Arc<Core>, static_dir: Option<PathBuf>) -> Router {
         .route("/api/v1/forms/csc/pdf", post(v1_csc_pdf).layer(axum::extract::DefaultBodyLimit::max(15 * 1024 * 1024)))
         .route("/api/v1/forms/{name}", get(v1_form).post(v1_form_post))
         .route("/api/v1/leads/{*rest}", axum::routing::any(v1_leads_proxy))
+        .route("/api/v1/meeting-vault/{id}", post(v1_meeting_vault))
         .route("/api/v1/meeting/{*rest}", axum::routing::any(v1_meeting_proxy).layer(axum::extract::DefaultBodyLimit::max(300 * 1024 * 1024)))
         .route("/api/v1/tasks/mark", post(v1_tasks_mark))
         .route("/api/v1/tasks/mark-item", post(v1_tasks_mark_item))
@@ -1283,6 +1284,40 @@ pub fn meeting_path_ok(method: &Method, rest: &str) -> bool {
 
 fn meeting_url() -> String {
     std::env::var("LOKI_MEETING_URL").unwrap_or_else(|_| "http://127.0.0.1:8431".into())
+}
+
+/// `POST /api/v1/meeting-vault/{id}` — save a meeting (notes, questions, transcript) from the meeting worker to the vault's
+/// transcripts folder. Returns `{ path, status }`. Each meeting has one note, so saving again updates it.
+async fn v1_meeting_vault(State(core): State<Arc<Core>>, Path(id): Path<String>) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    if id.is_empty() || id.len() >= 10 || !id.chars().all(|c| c.is_ascii_digit()) {
+        return Err((StatusCode::NOT_FOUND, "no such meeting".into()));
+    }
+    let client = reqwest::Client::builder()
+        .connect_timeout(std::time::Duration::from_secs(5))
+        .timeout(std::time::Duration::from_secs(120))
+        .build()
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    let base = format!("{}/api/sessions/{id}", meeting_url());
+    let get = |path: &str| {
+        let (client, url) = (client.clone(), format!("{base}{path}"));
+        async move {
+            let r = client.get(url).send().await
+                .map_err(|e| (StatusCode::BAD_GATEWAY, format!("the meeting assistant didn't answer: {e}")))?;
+            if !r.status().is_success() {
+                let code = r.status().as_u16();
+                return Err((if code == 404 { StatusCode::NOT_FOUND } else { StatusCode::BAD_GATEWAY }, format!("the meeting assistant answered {code}")));
+            }
+            r.text().await.map_err(|e| (StatusCode::BAD_GATEWAY, e.to_string()))
+        }
+    };
+    let session: serde_json::Value = serde_json::from_str(&get("").await?).map_err(|e| (StatusCode::BAD_GATEWAY, format!("unreadable meeting: {e}")))?;
+    let export = get("/export").await?;
+    let folder = crate::profile::get().vault.transcripts.clone().unwrap_or_else(|| "Transcripts".to_string());
+    let path = crate::meeting_vault::note_path(&folder, &session, &export);
+    let note = crate::meeting_vault::meeting_note(&session, &export);
+    core.obsidian.put_content(&path, &note).await.map_err(|e| (StatusCode::BAD_GATEWAY, format!("couldn't write the note: {e}")))?;
+    let status = if session["ended"].is_null() { "in progress" } else { "final" };
+    Ok(Json(serde_json::json!({ "path": path, "status": status })))
 }
 
 /// `/api/v1/meeting/*` — the Meeting assistant. Forwards to the meeting worker (Mimir) on this server, behind Loki's sign-in.

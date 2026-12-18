@@ -63,6 +63,7 @@ pub mod server;
 pub mod skills;
 pub mod speech;
 pub mod recordings;
+pub mod meeting_vault;
 pub mod pdf_export;
 pub mod daily_brief;
 pub mod files;

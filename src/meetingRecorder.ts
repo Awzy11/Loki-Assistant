@@ -17,9 +17,13 @@ export type RecState = {
   error: string | null;
   lastSentAt: number; // ms epoch of the last chunk the server accepted
   recovering: boolean; // the mic dropped and the recorder is getting it back
+  vault: VaultSave | null; // the latest save of a meeting to the vault, so its result shows wherever you are
 };
 
-let state: RecState = { sessionId: null, title: "", startedAt: 0, recording: false, sent: 0, inFlight: 0, error: null, lastSentAt: 0, recovering: false };
+/** A meeting being written to the vault: `saving`, then `saved` with the note's path, or `failed` with the reason. */
+export type VaultSave = { sid: number; phase: "saving" | "saved" | "failed"; path?: string; status?: string; error?: string; at: number };
+
+let state: RecState = { sessionId: null, title: "", startedAt: 0, recording: false, sent: 0, inFlight: 0, error: null, lastSentAt: 0, recovering: false, vault: null };
 const subs = new Set<() => void>();
 const set = (p: Partial<RecState>) => {
   state = { ...state, ...p };
@@ -166,6 +170,25 @@ export async function stopMeeting() {
   // wait for the last uploads before telling the worker to finish the session
   for (let i = 0; i < 120 && state.inFlight > 0; i++) await new Promise((r) => setTimeout(r, 500));
   await meetingApi(`sessions/${sid}/stop`, { method: "POST" }).catch(() => {});
+  await saveMeetingToVault(sid);
+}
+
+/** Writes the meeting (notes, questions, transcript) to the vault's transcripts folder through Loki. Runs after Stop
+ *  and from the Save to vault button; saving again updates the same note. The result stays in `state.vault`. */
+export async function saveMeetingToVault(sid: number): Promise<VaultSave> {
+  if (state.vault?.sid === sid && state.vault.phase === "saving") return state.vault;
+  set({ vault: { sid, phase: "saving", at: Date.now() } });
+  let v: VaultSave;
+  try {
+    const r = await fetch(`/api/v1/meeting-vault/${sid}`, { method: "POST", headers: { Authorization: `Bearer ${getStoredApiToken()}` } });
+    if (!r.ok) throw new Error((await r.text()) || `error ${r.status}`);
+    const j = (await r.json()) as { path: string; status: string };
+    v = { sid, phase: "saved", path: j.path, status: j.status, at: Date.now() };
+  } catch (e) {
+    v = { sid, phase: "failed", error: e instanceof Error ? e.message : String(e), at: Date.now() };
+  }
+  set({ vault: v });
+  return v;
 }
 
 export function useMeetingRecorder(): RecState {

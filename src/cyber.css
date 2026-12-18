@@ -316,6 +316,7 @@ a { color: var(--accent-2); }
 .mt-head h1{margin:0;font-size:1.4rem}
 .mt-sub,.mt-dim{opacity:.65;margin:4px 0 0;font-size:.9rem}
 .mt-err{color:#ff8a80;margin:0}
+.mt-ok{color:#9be7a5;margin:0}
 .mt-card{border:1px solid var(--border,#2a3340);border-radius:12px;background:rgba(10,16,22,.78);padding:14px 16px;min-width:0}
 .mt-card h3{margin:0 0 10px;font-size:.8rem;letter-spacing:.14em;text-transform:uppercase;opacity:.8}
 .mt-btn{background:none;border:1px solid var(--border,#2a3340);color:inherit;border-radius:8px;padding:7px 14px;font:inherit;cursor:pointer;white-space:nowrap}
