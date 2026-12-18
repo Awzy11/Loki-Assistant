@@ -25,9 +25,9 @@ struct Stat {
 
 static STATS: Mutex<Option<HashMap<String, Stat>>> = Mutex::new(None);
 
-/// Paths whose slowness is expected: model work and long-lived streams.
+/// Paths whose slowness is expected: model work (including meeting transcription) and long-lived streams.
 fn slow_is_normal(path: &str) -> bool {
-    ["/api/v1/ai/", "/api/v1/chat", "/api/v1/stt", "/api/v1/troubleshoot", "/api/v1/brief/generate", "/api/v1/forms/csc/pdf"].iter().any(|p| path.starts_with(p))
+    ["/api/v1/ai/", "/api/v1/chat", "/api/v1/stt", "/api/v1/troubleshoot", "/api/v1/brief/generate", "/api/v1/forms/csc/pdf", "/api/v1/meeting/", "/api/v1/meeting-vault/"].iter().any(|p| path.starts_with(p))
         || path.contains("stream")
         || path.contains("/events")
 }
@@ -112,5 +112,8 @@ mod tests {
         assert!(f[0].contains("needs-you") && f[0].contains("4.2 s"));
         assert!(f[1].contains("recordings") && f[1].contains("5000"));
         assert!(slow_is_normal("/api/v1/ai/fabric") && !slow_is_normal("/api/v1/needs-you"));
+        // meeting uploads wait for transcription on the GPU box (~4 s each), and saving fetches the whole export
+        assert!(slow_is_normal("/api/v1/meeting/sessions/5/chunk") && slow_is_normal("/api/v1/meeting-vault/5"));
+        assert!(!slow_is_normal("/api/v1/meetings-list"), "only the meeting endpoints, not anything that starts alike");
     }
 }
