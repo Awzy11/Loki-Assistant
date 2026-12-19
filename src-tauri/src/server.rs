@@ -1026,7 +1026,7 @@ async fn v1_library_note(State(core): State<Arc<Core>>, Query(q): Query<HashMap<
 /// `GET /api/v1/brief?date=` — that day's brief, or the newest one. The audio link carries its key.
 async fn v1_brief(Query(q): Query<HashMap<String, String>>) -> Json<serde_json::Value> {
     let b = q.get("date").and_then(|d| crate::daily_brief::load(d)).or_else(crate::daily_brief::latest);
-    Json(serde_json::json!({ "brief": b.map(|b| { let url = b.audio.then(|| format!("/api/v1/brief/audio/{}?k={}", b.date, b.key)); let mut v = serde_json::to_value(&b).unwrap_or_default(); v["audio_url"] = serde_json::json!(url); v.as_object_mut().map(|o| o.remove("key")); v }) }))
+    Json(serde_json::json!({ "brief": b.map(|b| { let url = b.audio.then(|| format!("/api/v1/brief/audio/{}?k={}", b.date, b.key)); let mut v = serde_json::to_value(&b).unwrap_or_default(); if let Some(m) = crate::finance_brief::load_text(&b.date).filter(|_| !b.markdown.is_empty()) { v["markdown"] = serde_json::json!(format!("{}\n\n{}", b.markdown.trim_end(), m)); } v["audio_url"] = serde_json::json!(url); v.as_object_mut().map(|o| o.remove("key")); v }) }))
 }
 
 /// `POST /api/v1/brief/generate` — write (and voice) today's brief now, in the background. `{"push": true}` also notifies the phone.

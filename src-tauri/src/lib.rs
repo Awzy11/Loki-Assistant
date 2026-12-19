@@ -66,6 +66,7 @@ pub mod recordings;
 pub mod meeting_vault;
 pub mod pdf_export;
 pub mod daily_brief;
+pub mod finance_brief;
 pub mod files;
 pub mod request_watch;
 pub mod library;

@@ -131,6 +131,8 @@ pub fn forbidden(path: &Path) -> bool {
         || s.contains("credential")
         || s.contains("password")
         || s.contains("private")
+        || s.ends_with(".money.json")
+        || s.contains("finance-notified")
         || s.ends_with(".env")
         || s.contains("/.env")
         || s.ends_with(".pem")
