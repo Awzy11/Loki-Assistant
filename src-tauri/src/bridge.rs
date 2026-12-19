@@ -293,6 +293,11 @@ pub fn permission_decision(allow: bool, input: &Value) -> Value {
     }
 }
 
+/// A deny that Loki decides by itself (no one was asked), with the reason for the model.
+pub fn permission_refusal(why: &str) -> Value {
+    json!({ "behavior": "deny", "message": format!("Loki refused this action: {why}.") })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

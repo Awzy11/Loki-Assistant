@@ -136,6 +136,64 @@ fn is_command(name: &str) -> bool {
     matches!(short(name), "remote_run_command" | "device_run_command")
 }
 
+/// Names that point at the finance stack (the Ledger at finance.home, its SQLite copy, Firefly III, the SimpleFIN link) wherever
+/// they appear. Finance is Tier 3: only local models may see it, and the name-based SENSITIVE list does not cover a command,
+/// a browser or a file tool that reaches it by address.
+const FINANCE_MARKERS: &[&str] = &[
+    "finance.lan", "money.db", "money-dashboard", "simplefin", "firefly", "docker exec money", "docker exec -i money", "docker exec -it money",
+    "docker logs money", "docker cp money", "docker inspect money",
+];
+/// homeserver, by any of its names. Its loopback ports below are only finance ports there (on loki-host the same numbers are MCP proxies).
+const FINANCE_HOST_NAMES: &[&str] = &["homeserver", "homeserver-alt", "100.64.0.11", "192.168.50.10"];
+/// The Ledger (8097), Firefly III (8095) and Firefly's data importer (8096) on homeserver's loopback.
+const FINANCE_PORTS: &[&str] = &["8097", "8095", "8096"];
+
+/// Tools that can read a machine, a file or an address directly, so their arguments decide what they reach. Vault tools are
+/// left out: a note that merely mentions Firefly is the user's own writing, not their bank data. Claude Code's own tools
+/// (Bash, Read, Grep, Glob, WebFetch) come through the bridge approval and are covered too.
+fn reaches_data(name: &str) -> bool {
+    let s = short(name);
+    is_command(name) || is_fetch(name) || s.starts_with("device_") || name.starts_with("mcp__playwright__")
+        || matches!(name, "Bash" | "Read" | "Grep" | "Glob" | "WebFetch" | "BashOutput")
+}
+
+fn collect_text(v: &Value, out: &mut String) {
+    match v {
+        Value::String(s) => {
+            out.push_str(s);
+            out.push('\n');
+        }
+        Value::Array(a) => a.iter().for_each(|x| collect_text(x, out)),
+        Value::Object(m) => m.values().for_each(|x| collect_text(x, out)),
+        _ => {}
+    }
+}
+
+/// True when a call would reach financial data: any finance name in its arguments, or one of the finance ports together
+/// with homeserver (named in the arguments, or the remote command's target host). String matching is a guard against the
+/// obvious routes, not a sandbox: a command written to hide its target can still get past it, which is why cloud models
+/// also lose the trusted-mode allowance for commands (`check`).
+pub fn touches_finance(name: &str, args: &Value) -> bool {
+    if !reaches_data(name) {
+        return false;
+    }
+    let mut text = String::new();
+    collect_text(args, &mut text);
+    let text = text.to_ascii_lowercase();
+    if FINANCE_MARKERS.iter().any(|m| text.contains(m)) {
+        return true;
+    }
+    let on_homeserver = FINANCE_HOST_NAMES.iter().any(|h| text.contains(h)) || (short(name) == "remote_run_command" && args["host"].as_str().is_some_and(|h| FINANCE_HOST_NAMES.iter().any(|n| h.eq_ignore_ascii_case(n))));
+    on_homeserver && FINANCE_PORTS.iter().any(|p| text.match_indices(p).any(|(i, _)| {
+        let before = text[..i].chars().last();
+        let after = text[i + p.len()..].chars().next();
+        !before.is_some_and(|c| c.is_ascii_digit()) && !after.is_some_and(|c| c.is_ascii_digit())
+    }))
+}
+
+/// Why a finance call is refused on a cloud model; also shown to Claude Code when its own tools try.
+pub const FINANCE_REFUSAL: &str = "financial data (the Ledger, Firefly III, SimpleFIN) stays on local models; this model is a cloud model, so the call was refused. Ask the user to look at finance.home, or switch to a local engine";
+
 /// Trusted mode: everything runs except private-data reads and outward or hard-to-undo actions, which ask
 /// (a saved "always allow" can answer); commands ask again once outside content is in the conversation.
 async fn check_trusted(c: &SafetyConfig, name: &str, args: &Value, tainted: bool) -> Decision {
@@ -161,6 +219,11 @@ async fn check_trusted(c: &SafetyConfig, name: &str, args: &Value, tainted: bool
 
 /// The extra check for one call, made before the tier gate.
 pub async fn check(c: &SafetyConfig, name: &str, tier: Tier, args: &Value, history: &[Message], tainted: bool, cloud: bool) -> Decision {
+    // Finance is Tier 3 whatever the tool: a cloud model never gets it, and a local model asks every time (no saved rule, trusted
+    // mode or folder answers). This runs before everything else so no setting can switch it off.
+    if touches_finance(name, args) {
+        return if cloud { Decision::Refuse(FINANCE_REFUSAL.into()) } else { Decision::AskAgain };
+    }
     // A command's output goes to whichever model is answering. The permission model keeps private data off cloud models, and a command
     // can read anything, so saved rules, trusted hosts and the read-only allowance do not answer for a cloud model.
     if cloud && c.cloud_commands_ask && matches!(short(name), "remote_run_command" | "device_run_command") {
@@ -324,5 +387,57 @@ mod trusted_writes_tests {
         assert_eq!(check(&c, "remote_run_command", Tier::ConfirmRequired, &json!({}), &[], true, false).await, Decision::AskAgain);
         assert_eq!(check(&c, "append_content", Tier::FreeWrite, &json!({}), &[], true, false).await, Decision::Allow);
         assert!(matches!(check(&c, "mcp__fetch__fetch", Tier::Ambient, &json!({"url":"http://127.0.0.1/"}), &[], false, false).await, Decision::Refuse(_)));
+    }
+
+    /// The live config (trusted mode, cloud commands not asked) used to let a cloud model run any command on homeserver,
+    /// including a read of the Ledger. Finance is refused on cloud models and asked every time on local ones.
+    #[tokio::test]
+    async fn financial_data_never_reaches_a_cloud_model_whatever_the_settings() {
+        let mut c = SafetyConfig::default();
+        c.trusted = true;
+        c.cloud_commands_ask = false;
+        c.after_outside_content = false;
+        let reaching = [
+            ("remote_run_command", json!({"host": "homeserver", "command": "curl -s http://127.0.0.1:8097/api/overview"})),
+            ("remote_run_command", json!({"host": "homeserver", "command": "curl -s localhost:8095/api/v1/transactions"})),
+            ("remote_run_command", json!({"host": "loki-host", "command": "ssh homeserver 'curl -s 127.0.0.1:8097/api/spending'"})),
+            ("remote_run_command", json!({"host": "homeserver", "command": "sqlite3 ~/docker/money-dashboard/data/money.db .tables"})),
+            ("remote_run_command", json!({"host": "homeserver", "command": "docker exec -i money python3 -"})),
+            ("remote_run_command", json!({"host": "homeserver", "command": "docker exec firefly-db pg_dump -U firefly firefly"})),
+            ("device_run_command", json!({"command": "ssh 100.64.0.11 curl 127.0.0.1:8097/api/transactions.csv"})),
+            ("device_read_file", json!({"path": "/home/user/docker/money-dashboard/data/simplefin.json"})),
+            ("mcp__playwright__browser_navigate", json!({"url": "https://finance.lan/"})),
+            ("mcp__fetch__fetch", json!({"url": "https://finance.lan/api/overview"})),
+        ];
+        for (name, args) in &reaching {
+            assert!(touches_finance(name, args), "{name} {args}");
+            assert_eq!(check(&c, name, Tier::ConfirmRequired, args, &[], false, true).await, Decision::Refuse(FINANCE_REFUSAL.into()), "cloud: {name} {args}");
+            assert_eq!(check(&c, name, Tier::ConfirmRequired, args, &[], false, false).await, Decision::AskAgain, "local: {name} {args}");
+        }
+        // Claude Code's own tools, seen by the bridge approval route.
+        assert!(touches_finance("Bash", &json!({"command": "ssh homeserver curl -s 127.0.0.1:8097/api/overview"})));
+        assert!(touches_finance("WebFetch", &json!({"url": "https://finance.lan/", "prompt": "x"})));
+    }
+
+    #[tokio::test]
+    async fn ordinary_work_is_not_mistaken_for_finance() {
+        let mut c = SafetyConfig::default();
+        c.trusted = true;
+        c.cloud_commands_ask = false;
+        let fine = [
+            // the same port numbers are MCP proxies on loki-host
+            ("remote_run_command", json!({"host": "loki-host", "command": "curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8097/mcp"})),
+            ("remote_run_command", json!({"host": "homeserver", "command": "docker ps --format '{{.Names}}'"})),
+            ("remote_run_command", json!({"host": "homeserver", "command": "ss -ltn | grep 18097"})),
+            ("device_run_command", json!({"command": "uptime"})),
+        ];
+        for (name, args) in &fine {
+            assert!(!touches_finance(name, args), "{name} {args}");
+            assert_eq!(check(&c, name, Tier::ConfirmRequired, args, &[], false, true).await, Decision::Allow, "{name} {args}");
+        }
+        // vault notes may mention Firefly or finance.lan: the user's own writing, not bank data
+        for (name, args) in [("write_note", json!({"path": "30 - Backlog/Tech/Firefly III.md", "content": "set up finance.lan"})), ("mcp__obsidian__obsidian_simple_search", json!({"query": "firefly"}))] {
+            assert!(!touches_finance(name, &args), "{name}");
+        }
     }
 }
