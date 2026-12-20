@@ -44,7 +44,7 @@ async-trait = "0.1"
 chacha20poly1305 = "0.10"
 rand = "0.8"
 argon2 = "0.5"
-base64 = "0.22"
+base64 = "0.23"
 rusqlite = { version = "0.44", features = ["bundled", "serde_json"] }
 sqlite-vec = "0.1.9"
 rmcp = { version = "3.9", features = ["server", "client", "transport-io", "transport-child-process", "transport-streamable-http-client-reqwest", "reqwest", "macros"] }
