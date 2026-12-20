@@ -22,7 +22,7 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run build
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: web
           path: dist
@@ -67,7 +67,7 @@ jobs:
           chmod +x "$D/loki.sh"
           tar czf "$D.tar.gz" "$D"
           if command -v sha256sum >/dev/null; then sha256sum "$D.tar.gz" > "$D.tar.gz.sha256"; else shasum -a 256 "$D.tar.gz" > "$D.tar.gz.sha256"; fi
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: loki-${{ matrix.name }}
           path: loki-*.tar.gz*
