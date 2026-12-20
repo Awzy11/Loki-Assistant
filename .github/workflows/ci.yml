@@ -41,6 +41,9 @@ jobs:
       - name: Server and tools build
         run: cargo build --bin loki-server --bin loki-cli --bin loki-mcp --bin loki-bridge-mcp
         working-directory: src-tauri
+      - name: Headless server build (what the Docker image and release archives ship)
+        run: cargo build --no-default-features --bin loki-server --bin loki-cli --bin loki-mcp --bin loki-bridge-mcp
+        working-directory: src-tauri
 
   licenses:
     runs-on: ubuntu-latest
