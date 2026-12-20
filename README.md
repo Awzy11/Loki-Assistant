@@ -27,9 +27,9 @@ Loki is early software (v0.2). It is in daily use by its author, but expect roug
 
 Pick one. Each ends the same way: open <http://localhost:8420> (the source build below uses 8420 too) and finish setup in the browser. Platform notes are in [docs/INSTALL.md](docs/INSTALL.md).
 
-- **Docker** (Linux, macOS, Windows): `docker compose up -d` using the [compose.yaml](compose.yaml) in this repository. Nothing to compile.
-- **Download** (Linux x86_64 and Raspberry Pi, macOS Apple silicon and Intel): unpack the archive from the [Releases](https://github.com/Awzy11/Loki-Assistant/releases) page and run `./loki.sh`.
-- **From source**: below.
+1. **Docker (recommended)**, Linux, macOS or Windows, on amd64 and arm64 (including Raspberry Pi): `docker compose up -d` using the [compose.yaml](compose.yaml) in this repository. It pulls the prebuilt image `ghcr.io/awzy11/loki-assistant:latest`; nothing to compile.
+2. **Download**, Linux x86_64 and aarch64 (Raspberry Pi), macOS Apple silicon and Intel: unpack the archive for your system from the [Releases](https://github.com/Awzy11/Loki-Assistant/releases) page (each release lists them with `SHA256SUMS`) and run `./loki.sh`.
+3. **From source**: below.
 
 Something not working? See [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md).
 
