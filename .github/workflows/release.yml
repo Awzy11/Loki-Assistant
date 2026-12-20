@@ -115,7 +115,7 @@ jobs:
           T="${{ steps.img.outputs.name }}:${{ github.ref_name }}"
           case "$GITHUB_REF_NAME" in *-*) ;; *) T="$T,${{ steps.img.outputs.name }}:latest" ;; esac
           echo "tags=$T" >> "$GITHUB_OUTPUT"
-      - uses: docker/build-push-action@v6
+      - uses: docker/build-push-action@v7
         with:
           context: ctx
           platforms: linux/amd64,linux/arm64
