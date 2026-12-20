@@ -1,7 +1,7 @@
 // Dev-only: the mail dashboard with invented sample messages (no real mail). npm run dev → /preview-mail.html
 import { createRoot } from "react-dom/client";
 import "./App.css";
-import MailDashboard from "./MailDashboard";
+import MailDashboard from "./features/mail/MailDashboard";
 
 const now = Date.now();
 const d = (days: number) => now - days * 86_400_000;

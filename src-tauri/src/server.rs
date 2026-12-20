@@ -329,11 +329,6 @@ pub fn router(core: Arc<Core>, static_dir: Option<PathBuf>) -> Router {
         .route("/api/v1/proactive", get(v1_proactive))
         .route("/api/v1/needs-you/decision", post(v1_needs_you_decision))
         .route("/api/v1/day", get(v1_day))
-        .route("/api/v1/mail/status", get(v1_mail_status))
-        .route("/api/v1/mail/review/start", post(v1_mail_review_start))
-        .route("/api/v1/mail/review/status", get(v1_mail_review_status))
-        .route("/api/v1/mail/review", get(v1_mail_review))
-        .route("/api/v1/mail/plan", get(v1_mail_plan))
         .route("/api/v1/improve/run", post(v1_improve_run))
         .route("/api/v1/news/geo", get(v1_news_geo))
         .route("/api/v1/news/render", post(v1_news_render))
@@ -341,42 +336,11 @@ pub fn router(core: Arc<Core>, static_dir: Option<PathBuf>) -> Router {
         .route("/api/v1/ai/claude", post(v1_ai_claude))
         .route("/api/v1/workflows/run", post(v1_workflow_run))
         .route("/api/v1/tools/call", post(v1_tools_call))
-        .route("/api/v1/routines", get(v1_routines))
-        .route("/api/v1/routine-form", get(v1_routine_form).post(v1_routine_form_save))
-        .route("/api/v1/routine-form/draft", post(v1_routine_form_draft))
-        .route("/api/v1/forms/csc/pdf", post(v1_csc_pdf).layer(axum::extract::DefaultBodyLimit::max(15 * 1024 * 1024)))
-        .route("/api/v1/forms/{name}", get(v1_form).post(v1_form_post))
         .route("/api/v1/leads/{*rest}", axum::routing::any(v1_leads_proxy))
-        .route("/api/v1/meeting-vault/{id}", post(v1_meeting_vault))
-        .route("/api/v1/meeting/{*rest}", axum::routing::any(v1_meeting_proxy).layer(axum::extract::DefaultBodyLimit::max(300 * 1024 * 1024)))
-        .route("/api/v1/tasks/mark", post(v1_tasks_mark))
-        .route("/api/v1/tasks/mark-item", post(v1_tasks_mark_item))
-        .route("/api/v1/backlog/item", get(v1_backlog_item).post(v1_backlog_edit))
-        .route("/api/v1/captures", get(v1_captures).post(v1_add_capture))
-        .route("/api/v1/notes/find", get(v1_notes_find))
-        .route("/api/v1/notes/pdf", get(v1_notes_pdf))
         .route("/api/v1/files", post(v1_file_new).layer(axum::extract::DefaultBodyLimit::max(140 * 1024 * 1024)))
-        .route("/api/v1/library", get(v1_library))
-        .route("/api/v1/library/note", get(v1_library_note))
-        .route("/api/v1/fitness", get(v1_fitness))
-        .route("/api/v1/fitness/note", get(v1_fitness_note).post(v1_fitness_save))
         .route("/api/v1/brief", get(v1_brief))
         .route("/api/v1/brief/generate", post(v1_brief_generate))
-        .route("/api/v1/notes/plan", post(v1_notes_plan))
-        .route("/api/v1/notes/apply", post(v1_notes_apply))
-        .route("/api/v1/tasks/ensure-routines", post(v1_ensure_routines))
         .route("/api/v1/finance/sync", post(v1_finance_sync))
-        .route("/api/v1/extract", post(v1_extract))
-        .route("/api/v1/extract/apply", post(v1_extract_apply))
-        .route("/api/v1/mail/inbox", get(v1_mail_inbox))
-        .route("/api/v1/mail/newsletters", get(v1_newsletters))
-        .route("/api/v1/mail/newsletters/digested", post(v1_newsletters_digested))
-        .route("/api/v1/mail/newsletters/senders", get(v1_newsletter_senders).post(v1_newsletter_sender_set))
-        .route("/api/v1/mail/inbox/status", get(v1_mail_inbox_status))
-        .route("/api/v1/mail/inbox/scan", post(v1_mail_inbox_scan))
-        .route("/api/v1/mail/inbox/act", post(v1_mail_inbox_act))
-        .route("/api/v1/mail/inbox/message", get(v1_mail_inbox_message))
-        .route("/api/v1/mail/inbox/draft", post(v1_mail_inbox_draft))
         .route("/api/v1/context", get(v1_context))
         .route("/api/v1/context/settings", post(v1_context_settings))
         .route("/api/v1/troubleshoot", post(v1_troubleshoot).layer(axum::extract::DefaultBodyLimit::max(40 * 1024 * 1024)))
@@ -387,16 +351,6 @@ pub fn router(core: Arc<Core>, static_dir: Option<PathBuf>) -> Router {
         .route("/api/v1/push/unsubscribe", post(v1_push_unsubscribe))
         .route("/api/v1/push/test", post(v1_push_test))
         .route("/api/v1/notify", post(v1_notify))
-        .route("/api/v1/breaches", get(v1_breaches).post(v1_add_breach))
-        .route("/api/v1/breaches/{id}/seen", post(v1_breach_seen))
-        .route("/api/v1/speech/status", get(v1_speech_status))
-        .route("/api/v1/recordings", get(v1_recordings_list).post(v1_recordings_add).layer(axum::extract::DefaultBodyLimit::max(600 * 1024 * 1024)))
-        .route("/api/v1/recordings/{id}", post(v1_recordings_act))
-        .route("/api/v1/stt", post(v1_stt).layer(axum::extract::DefaultBodyLimit::max(25 * 1024 * 1024)))
-        .route("/api/v1/tts", post(v1_tts))
-        .route("/api/v1/voice/stt", post(v1_voice_stt))
-        .route("/api/v1/voice/tts", post(v1_voice_tts))
-        .route("/api/v1/voice/warm", post(v1_voice_warm))
         .route("/api/v1/reports", get(v1_reports))
         .route("/api/v1/reports/{id}", get(v1_report))
         .route("/api/v1/reports/{id}/fix-record", post(v1_fix_record))
@@ -413,6 +367,14 @@ pub fn router(core: Arc<Core>, static_dir: Option<PathBuf>) -> Router {
         .route("/api/v1/permissions/hosts", get(hosts_list))
         .route("/api/v1/permissions/hosts/grant", post(hosts_grant))
         .route("/api/v1/permissions/hosts/revoke", post(hosts_revoke))
+        .merge(crate::fitness::routes())
+        .merge(crate::library::routes())
+        .merge(crate::breach::routes())
+        .merge(crate::features::meeting_vault::routes::routes())
+        .merge(crate::features::notes::routes::routes())
+        .merge(crate::features::routines::routes::routes())
+        .merge(crate::features::mail::routes::routes())
+        .merge(crate::features::voice::routes::routes())
         .route_layer(middleware::from_fn(crate::auth::require_bearer_token))
         .with_state(core.clone());
 
@@ -801,229 +763,10 @@ async fn v1_needs_you(State(core): State<Arc<Core>>) -> Json<serde_json::Value> 
     Json(core.needs_you().await)
 }
 
-/// `POST /api/v1/mail/review/start` — begin the local-only inbox review (the local model reads a sample of unread mail).
-async fn v1_mail_review_start(State(core): State<Arc<Core>>) -> Result<StatusCode, (StatusCode, String)> {
-    core.start_mail_review().map(|_| StatusCode::ACCEPTED).map_err(|e| (StatusCode::CONFLICT, e))
-}
-
-/// `GET /api/v1/mail/review/status` — progress and estimated counts per class. Counts only.
-async fn v1_mail_review_status(State(core): State<Arc<Core>>) -> Json<serde_json::Value> {
-    Json(core.mail_review_status())
-}
-
-/// `GET /api/v1/mail/review` — the review as a page (contains senders and subjects: the user's screens only).
-async fn v1_mail_review(State(core): State<Arc<Core>>) -> Json<crate::needs_you::Briefing> {
-    Json(core.mail_review_page())
-}
-
 /// `GET /api/v1/mail/plan` — the drafted cleanup plan as plain text.
 /// `POST /api/v1/finance/sync` — asks the Ledger to sync now, then re-reads it.
 async fn v1_finance_sync() -> Result<Json<serde_json::Value>, (StatusCode, String)> {
     crate::homelab::finance_sync_now().await.map(|m| Json(serde_json::json!({ "message": m }))).map_err(|e| (StatusCode::BAD_GATEWAY, e))
-}
-
-#[derive(Deserialize)]
-struct EnsureRoutinesRequest {
-    path: String,
-}
-
-/// `POST /api/v1/tasks/ensure-routines` — adds the day's (or sprint's) routine to-dos to its note if they're missing.
-async fn v1_ensure_routines(State(core): State<Arc<Core>>, Json(req): Json<EnsureRoutinesRequest>) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
-    core.ensure_routines(&req.path).await.map(|added| Json(serde_json::json!({ "added": added }))).map_err(|e| (StatusCode::BAD_REQUEST, e))
-}
-
-#[derive(Deserialize)]
-struct TaskMarkRequest {
-    path: String,
-    text: String,
-    #[serde(default)]
-    section: String,
-    /// true = tick, false = reopen, absent = comment only
-    #[serde(default)]
-    done: Option<bool>,
-    #[serde(default)]
-    comment: String,
-}
-
-/// `POST /api/v1/tasks/mark` — tick, reopen or comment on one checkbox task in a daily or sprint note.
-#[derive(Deserialize)]
-struct RoutineFormQuery {
-    kind: String,
-    #[serde(default)]
-    date: String,
-}
-
-#[derive(Deserialize)]
-struct RoutineFormRequest {
-    kind: String,
-    #[serde(default)]
-    date: String,
-    #[serde(default)]
-    field: String,
-    #[serde(default)]
-    values: crate::routine_forms::Values,
-}
-
-/// `GET /api/v1/routine-form` — what the morning or evening form starts with.
-async fn v1_routine_form(State(core): State<Arc<Core>>, Query(q): Query<RoutineFormQuery>) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
-    core.routine_form(&q.kind, &q.date).await.map(Json).map_err(|e| (StatusCode::BAD_REQUEST, e))
-}
-
-/// `POST /api/v1/routine-form` — writes a submitted form into the daily note.
-async fn v1_routine_form_save(State(core): State<Arc<Core>>, Json(r): Json<RoutineFormRequest>) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
-    core.routine_form_save(&r.kind, &r.date, r.values).await.map(|done| Json(serde_json::json!({ "done": done }))).map_err(|e| (StatusCode::BAD_REQUEST, e))
-}
-
-/// `POST /api/v1/routine-form/draft` — a local model drafts one field. Nothing is written.
-async fn v1_routine_form_draft(State(core): State<Arc<Core>>, Json(r): Json<RoutineFormRequest>) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
-    core.routine_form_draft(&r.kind, &r.date, &r.field, r.values).await.map(|text| Json(serde_json::json!({ "text": text }))).map_err(|e| (StatusCode::BAD_REQUEST, e))
-}
-
-/// `GET /api/v1/forms/{name}` — what a routine form starts with (journal, csc, bow, eow, inbox, backlog, bom, boq).
-async fn v1_form(State(core): State<Arc<Core>>, Path(name): Path<String>, Query(q): Query<HashMap<String, String>>) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
-    core.form_get(&name, &q).await.map(Json).map_err(|e| (StatusCode::BAD_REQUEST, e))
-}
-
-/// `POST /api/v1/forms/{name}` — a form's action (`apply`, `save`, or an optional model suggestion).
-async fn v1_form_post(State(core): State<Arc<Core>>, Path(name): Path<String>, Json(body): Json<serde_json::Value>) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
-    core.form_post(&name, body).await.map(Json).map_err(|e| (StatusCode::BAD_REQUEST, e))
-}
-
-/// `POST /api/v1/forms/csc/pdf` — a schedule PDF as the request body; its dated items are returned for review. Nothing is stored.
-async fn v1_csc_pdf(State(core): State<Arc<Core>>, body: axum::body::Bytes) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
-    core.csc_pdf(body.to_vec()).await.map(Json).map_err(|e| (StatusCode::BAD_REQUEST, e))
-}
-
-async fn v1_tasks_mark(State(core): State<Arc<Core>>, Json(req): Json<TaskMarkRequest>) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
-    core.mark_task(&req.path, &req.text, &req.section, req.done, &req.comment).await.map(|m| Json(serde_json::json!({ "message": m }))).map_err(|e| (StatusCode::BAD_REQUEST, e))
-}
-
-#[derive(Deserialize)]
-struct TaskItemRequest {
-    path: String,
-    list: String,
-    n: usize,
-    done: bool,
-}
-
-/// `POST /api/v1/tasks/mark-item` — tick or reopen one of today's 3, or one of the sprint's active items.
-async fn v1_tasks_mark_item(State(core): State<Arc<Core>>, Json(req): Json<TaskItemRequest>) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
-    core.mark_item(&req.path, &req.list, req.n, req.done).await.map(|m| Json(serde_json::json!({ "message": m }))).map_err(|e| (StatusCode::BAD_REQUEST, e))
-}
-
-#[derive(Deserialize)]
-struct BacklogPathQuery {
-    path: String,
-}
-
-/// `GET /api/v1/backlog/item?path=` — the whole backlog note.
-async fn v1_backlog_item(State(core): State<Arc<Core>>, axum::extract::Query(q): axum::extract::Query<BacklogPathQuery>) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
-    core.backlog_item(&q.path).await.map(|c| Json(serde_json::json!({ "content": c }))).map_err(|e| (StatusCode::BAD_REQUEST, e))
-}
-
-#[derive(Deserialize)]
-struct BacklogEditRequest {
-    path: String,
-    action: String,
-    #[serde(default)]
-    content: String,
-    #[serde(default)]
-    base: String,
-    #[serde(default)]
-    comment: String,
-    #[serde(default)]
-    status: String,
-}
-
-/// `POST /api/v1/backlog/item` — save, comment on, set the status of, or close one backlog item.
-async fn v1_backlog_edit(State(core): State<Arc<Core>>, Json(r): Json<BacklogEditRequest>) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
-    core.backlog_edit(&r.path, &r.action, &r.content, &r.base, &r.comment, &r.status).await.map(|m| Json(serde_json::json!({ "message": m }))).map_err(|e| (StatusCode::BAD_REQUEST, e))
-}
-
-/// `GET /api/v1/captures` — today's captures.
-async fn v1_captures(State(core): State<Arc<Core>>) -> Json<serde_json::Value> {
-    Json(core.captures().await)
-}
-
-#[derive(Deserialize)]
-struct CaptureRequest {
-    text: String,
-}
-
-/// `POST /api/v1/captures` — add one capture to today's note.
-async fn v1_add_capture(State(core): State<Arc<Core>>, Json(r): Json<CaptureRequest>) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
-    core.add_capture(&r.text).await.map(Json).map_err(|e| (StatusCode::BAD_REQUEST, e))
-}
-
-#[derive(Deserialize)]
-struct NotesFindQuery {
-    q: String,
-}
-
-/// `GET /api/v1/notes/find?q=` — vault notes matching a search, for choosing where a note is added.
-async fn v1_notes_find(State(core): State<Arc<Core>>, axum::extract::Query(q): axum::extract::Query<NotesFindQuery>) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
-    core.notes_find(&q.q).await.map(|p| Json(serde_json::json!({ "paths": p }))).map_err(|e| (StatusCode::BAD_REQUEST, e))
-}
-
-/// `GET /api/v1/library?fresh=1` — transcripts and sources, grouped by folder.
-async fn v1_library(State(core): State<Arc<Core>>, Query(q): Query<HashMap<String, String>>) -> Json<serde_json::Value> {
-    Json(serde_json::json!({ "groups": crate::library::groups(&core.obsidian, q.contains_key("fresh")).await }))
-}
-
-/// `GET /api/v1/fitness?week=YYYY-MM-DD` — the program, that week's training notes, and the reference notes.
-async fn v1_fitness(State(core): State<Arc<Core>>, Query(q): Query<HashMap<String, String>>) -> Json<serde_json::Value> {
-    let today = crate::needs_you::clock().date;
-    Json(crate::fitness::overview(&core.obsidian, &today, q.get("week").map(String::as_str)).await)
-}
-
-/// `GET /api/v1/fitness/note?path=` — a training or health-reference note. The PRs and flags notes come back as
-/// their starting templates (with `exists: false`) until the first save creates them.
-async fn v1_fitness_note(State(core): State<Arc<Core>>, Query(q): Query<HashMap<String, String>>) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
-    let path = q.get("path").cloned().unwrap_or_default();
-    if !crate::fitness::readable(&path) {
-        return Err((StatusCode::BAD_REQUEST, "not a training or health note".into()));
-    }
-    match core.obsidian.read_file(&path).await {
-        Ok(content) => Ok(Json(serde_json::json!({ "path": path, "content": content, "exists": true }))),
-        Err(_) if path == crate::fitness::PRS => Ok(Json(serde_json::json!({ "path": path, "content": crate::fitness::PRS_TEMPLATE, "exists": false }))),
-        Err(_) if path == crate::fitness::FLAGS => Ok(Json(serde_json::json!({ "path": path, "content": crate::fitness::FLAGS_TEMPLATE, "exists": false }))),
-        Err(e) => Err((StatusCode::NOT_FOUND, e.to_string())),
-    }
-}
-
-#[derive(Deserialize)]
-struct FitnessSave {
-    path: String,
-    content: String,
-    /// the note as it was when opened; "" when creating the PRs or flags note
-    base: String,
-}
-
-/// `POST /api/v1/fitness/note` — saves a training note (or the PRs / flags note) if it hasn't changed since it was opened.
-async fn v1_fitness_save(State(core): State<Arc<Core>>, Json(r): Json<FitnessSave>) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
-    if !crate::fitness::writable(&r.path) {
-        return Err((StatusCode::BAD_REQUEST, "Loki only saves training notes, Personal Records and Training Flags here".into()));
-    }
-    let cur = core.obsidian.read_file(&r.path).await.ok();
-    match &cur {
-        Some(c) if *c != r.base => return Err((StatusCode::CONFLICT, "This note changed in Obsidian since you opened it. Reopen it to see the latest, then enter again.".into())),
-        None if !r.base.is_empty() => return Err((StatusCode::CONFLICT, "This note was moved or deleted in Obsidian since you opened it.".into())),
-        None if r.path != crate::fitness::PRS && r.path != crate::fitness::FLAGS => return Err((StatusCode::NOT_FOUND, "Loki doesn't create training notes from here yet; ask Loki to prep the session.".into())),
-        _ => {}
-    }
-    crate::backlog_edit::rewrite_ok(cur.as_deref().unwrap_or(""), &r.content).map_err(|e| (StatusCode::BAD_REQUEST, e))?;
-    core.obsidian.put_content(&r.path, &r.content).await.map_err(|e| (StatusCode::BAD_GATEWAY, e.to_string()))?;
-    Ok(Json(serde_json::json!({ "message": "Saved to the note.", "content": r.content })))
-}
-
-/// `GET /api/v1/library/note?path=` — one Library note's text.
-async fn v1_library_note(State(core): State<Arc<Core>>, Query(q): Query<HashMap<String, String>>) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
-    let path = q.get("path").cloned().unwrap_or_default();
-    if !crate::library::readable(&path) {
-        return Err((StatusCode::BAD_REQUEST, "not a Library note".into()));
-    }
-    let content = core.obsidian.read_file(&path).await.map_err(|e| (StatusCode::NOT_FOUND, e.to_string()))?;
-    Ok(Json(serde_json::json!({ "path": path, "content": content })))
 }
 
 /// `GET /api/v1/brief?date=` — that day's brief, or the newest one. The audio link carries its key.
@@ -1155,85 +898,6 @@ mod range_tests {
     }
 }
 
-#[derive(Deserialize)]
-struct NotePdfQuery {
-    path: String,
-}
-
-/// `GET /api/v1/notes/pdf?path=` — a vault note as a PDF handout (pandoc + WeasyPrint on this machine).
-async fn v1_notes_pdf(State(core): State<Arc<Core>>, axum::extract::Query(q): axum::extract::Query<NotePdfQuery>) -> Result<axum::response::Response, (StatusCode, String)> {
-    use axum::response::IntoResponse;
-    if !q.path.ends_with(".md") || q.path.contains("..") {
-        return Err((StatusCode::BAD_REQUEST, "not a note path".into()));
-    }
-    let text = core.obsidian.read_file(&q.path).await.map_err(|e| (StatusCode::NOT_FOUND, e.to_string()))?;
-    let pdf = crate::pdf_export::render(&text).await.map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
-    let name = q.path.rsplit('/').next().unwrap_or("note.md").trim_end_matches(".md").replace(['"', '\\'], "");
-    Ok(([
-        (axum::http::header::CONTENT_TYPE, "application/pdf".to_string()),
-        (axum::http::header::CONTENT_DISPOSITION, format!("attachment; filename=\"{name}.pdf\"")),
-    ], pdf).into_response())
-}
-
-#[derive(Deserialize)]
-struct NotesPlanRequest {
-    #[serde(default)]
-    title: String,
-    text: String,
-    #[serde(default)]
-    mode: String,
-    #[serde(default)]
-    targets: Vec<String>,
-}
-
-/// `POST /api/v1/notes/plan` — the local model proposes how to file a note. Writes nothing.
-async fn v1_notes_plan(State(core): State<Arc<Core>>, Json(r): Json<NotesPlanRequest>) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
-    core.notes_plan(&r.title, &r.text, &r.mode, &r.targets).await.map(Json).map_err(|e| (StatusCode::BAD_REQUEST, e))
-}
-
-#[derive(Deserialize)]
-struct NotesApplyRequest {
-    proposals: Vec<crate::notes_ai::NoteProposal>,
-}
-
-/// `POST /api/v1/notes/apply` — writes only what the user approved.
-async fn v1_notes_apply(State(core): State<Arc<Core>>, Json(r): Json<NotesApplyRequest>) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
-    core.notes_apply(r.proposals).await.map(|x| Json(serde_json::json!({ "results": x }))).map_err(|e| (StatusCode::BAD_REQUEST, e))
-}
-
-#[derive(Deserialize)]
-struct ExtractRequest {
-    source: String,
-    #[serde(default)]
-    account: String,
-    #[serde(default)]
-    id: String,
-    #[serde(default)]
-    text: String,
-    #[serde(default)]
-    label: String,
-}
-
-/// `POST /api/v1/extract` — the local model proposes action items and events from a message or text. Writes nothing.
-async fn v1_extract(State(core): State<Arc<Core>>, Json(req): Json<ExtractRequest>) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
-    core.extract_run(&req.source, &req.account, &req.id, &req.text, &req.label).await.map(Json).map_err(|e| (StatusCode::BAD_REQUEST, e))
-}
-
-#[derive(Deserialize)]
-struct ExtractApplyRequest {
-    key: String,
-    #[serde(default)]
-    label: String,
-    #[serde(default)]
-    link: String,
-    proposals: Vec<crate::extract::Proposal>,
-}
-
-/// `POST /api/v1/extract/apply` — writes only what the user approved.
-async fn v1_extract_apply(State(core): State<Arc<Core>>, Json(req): Json<ExtractApplyRequest>) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
-    core.extract_apply(&req.key, &req.label, &req.link, req.proposals).await.map(|r| Json(serde_json::json!({ "results": r }))).map_err(|e| (StatusCode::BAD_REQUEST, e))
-}
-
 /// Only the leads app's own API paths the dashboard needs; everything else is refused before anything is forwarded.
 pub fn leads_path_ok(rest: &str) -> bool {
     let seg: Vec<&str> = rest.split('/').collect();
@@ -1294,73 +958,8 @@ pub fn meeting_path_ok(method: &Method, rest: &str) -> bool {
     }
 }
 
-fn meeting_url() -> String {
+pub(crate) fn meeting_url() -> String {
     std::env::var("LOKI_MEETING_URL").unwrap_or_else(|_| "http://127.0.0.1:8431".into())
-}
-
-/// `POST /api/v1/meeting-vault/{id}` — save a meeting (notes, questions, transcript) from the meeting worker to the vault's
-/// transcripts folder. Returns `{ path, status }`. Each meeting has one note, so saving again updates it.
-async fn v1_meeting_vault(State(core): State<Arc<Core>>, Path(id): Path<String>) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
-    if id.is_empty() || id.len() >= 10 || !id.chars().all(|c| c.is_ascii_digit()) {
-        return Err((StatusCode::NOT_FOUND, "no such meeting".into()));
-    }
-    let client = reqwest::Client::builder()
-        .connect_timeout(std::time::Duration::from_secs(5))
-        .timeout(std::time::Duration::from_secs(120))
-        .build()
-        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
-    let base = format!("{}/api/sessions/{id}", meeting_url());
-    let get = |path: &str| {
-        let (client, url) = (client.clone(), format!("{base}{path}"));
-        async move {
-            let r = client.get(url).send().await
-                .map_err(|e| (StatusCode::BAD_GATEWAY, format!("the meeting assistant didn't answer: {e}")))?;
-            if !r.status().is_success() {
-                let code = r.status().as_u16();
-                return Err((if code == 404 { StatusCode::NOT_FOUND } else { StatusCode::BAD_GATEWAY }, format!("the meeting assistant answered {code}")));
-            }
-            r.text().await.map_err(|e| (StatusCode::BAD_GATEWAY, e.to_string()))
-        }
-    };
-    let session: serde_json::Value = serde_json::from_str(&get("").await?).map_err(|e| (StatusCode::BAD_GATEWAY, format!("unreadable meeting: {e}")))?;
-    let export = get("/export").await?;
-    let folder = crate::profile::get().vault.transcripts.clone().unwrap_or_else(|| "Transcripts".to_string());
-    let path = crate::meeting_vault::note_path(&folder, &session, &export);
-    let note = crate::meeting_vault::meeting_note(&session, &export);
-    core.obsidian.put_content(&path, &note).await.map_err(|e| (StatusCode::BAD_GATEWAY, format!("couldn't write the note: {e}")))?;
-    let status = if session["ended"].is_null() { "in progress" } else { "final" };
-    Ok(Json(serde_json::json!({ "path": path, "status": status })))
-}
-
-/// `/api/v1/meeting/*` — the Meeting assistant. Forwards to the meeting worker (Mimir) on this server, behind Loki's sign-in.
-/// Request bodies go through unchanged with their Content-Type (chunk and file uploads are multipart); replies are streamed
-/// (meeting audio, exports). Ask can take two Claude calls plus an engine run, so the wait is long.
-async fn v1_meeting_proxy(method: Method, Path(rest): Path<String>, RawQuery(query): RawQuery, headers_in: HeaderMap, body: Bytes) -> Result<axum::response::Response, (StatusCode, String)> {
-    if !meeting_path_ok(&method, &rest) {
-        return Err((StatusCode::NOT_FOUND, "not a meeting endpoint".into()));
-    }
-    let url = format!("{}/api/{rest}{}", meeting_url(), query.map(|q| format!("?{q}")).unwrap_or_default());
-    let client = reqwest::Client::builder()
-        .connect_timeout(std::time::Duration::from_secs(5))
-        .timeout(std::time::Duration::from_secs(300))
-        .build()
-        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
-    let mut req = client.request(method, &url);
-    if !body.is_empty() {
-        let ct = headers_in.get("content-type").and_then(|v| v.to_str().ok()).unwrap_or("application/json").to_string();
-        req = req.header("content-type", ct).body(body.to_vec());
-    }
-    let up = req.send().await.map_err(|e| (StatusCode::BAD_GATEWAY, format!("the meeting assistant didn't answer: {e}")))?;
-    let status = StatusCode::from_u16(up.status().as_u16()).unwrap_or(StatusCode::BAD_GATEWAY);
-    let mut headers = HeaderMap::new();
-    for h in ["content-type", "content-disposition", "content-length"] {
-        if let Some(v) = up.headers().get(h) {
-            if let Ok(v) = axum::http::HeaderValue::from_bytes(v.as_bytes()) {
-                headers.insert(axum::http::HeaderName::from_static(h), v);
-            }
-        }
-    }
-    Ok((status, headers, axum::body::Body::from_stream(up.bytes_stream())).into_response())
 }
 
 /// `GET /api/v1/news/geo?date=index|YYYY-MM-DD` — the news globe's geocoded events (public news, read from the home server).
@@ -1383,11 +982,6 @@ async fn v1_news_render() -> Result<Json<serde_json::Value>, (StatusCode, String
         return Err((StatusCode::BAD_GATEWAY, tail(&out.stderr)));
     }
     Ok(Json(serde_json::json!({ "ok": true, "log": tail(&out.stdout) })))
-}
-
-/// `GET /api/v1/routines` — the routines in the profile: what each tab's buttons run.
-async fn v1_routines() -> Json<serde_json::Value> {
-    Json(serde_json::json!({ "routines": crate::profile::get().routines }))
 }
 
 #[derive(Deserialize)]
@@ -1706,109 +1300,8 @@ async fn v1_ai_fabric(Json(req): Json<AiFabricRequest>) -> Json<serde_json::Valu
     Json(serde_json::json!({ "ok": !text.trim().is_empty(), "text": text, "limit": false, "engine": engine, "error": if text.trim().is_empty() { "stream ended with no content" } else { "" } }))
 }
 
-/// `GET /api/v1/mail/newsletters?bucket=news|market&limit=` — recent messages from the senders tagged for that bucket, for the
-/// morning workflows. The text is for a local model only; the n8n workflows summarize it on the local model and nowhere else.
-async fn v1_newsletters(Query(params): Query<HashMap<String, String>>) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
-    let bucket = params.get("bucket").map(String::as_str).unwrap_or("news");
-    let limit = params.get("limit").and_then(|l| l.parse().ok()).unwrap_or(12);
-    crate::newsletters::pending(bucket, limit).await.map(Json).map_err(|e| (StatusCode::BAD_REQUEST, e))
-}
-
-#[derive(Deserialize)]
-struct DigestedRequest {
-    ids: Vec<String>,
-}
-
-/// `POST /api/v1/mail/newsletters/digested` — the workflow reports which messages made it into a digest.
-async fn v1_newsletters_digested(Json(req): Json<DigestedRequest>) -> StatusCode {
-    crate::newsletters::mark_digested(&req.ids).await;
-    StatusCode::NO_CONTENT
-}
-
-/// `GET /api/v1/mail/newsletters/senders` — who writes to the inbox (names and counts only) and which bucket each is tagged for.
-async fn v1_newsletter_senders() -> Json<serde_json::Value> {
-    Json(crate::newsletters::senders_json())
-}
-
-#[derive(Deserialize)]
-struct SenderSetRequest {
-    address: String,
-    #[serde(default)]
-    name: String,
-    #[serde(default)]
-    bucket: String,
-}
-
-/// `POST /api/v1/mail/newsletters/senders` — tag a sender `news`, `market` or `ignore` (empty bucket clears it).
-async fn v1_newsletter_sender_set(Json(req): Json<SenderSetRequest>) -> Result<StatusCode, (StatusCode, String)> {
-    crate::newsletters::set_bucket(&req.address, &req.name, &req.bucket).map(|_| StatusCode::NO_CONTENT).map_err(|e| (StatusCode::BAD_REQUEST, e))
-}
-
-/// `GET /api/v1/mail/inbox` — every inbox message with its sorting, for the dashboard (the signed-in user's own mail).
-async fn v1_mail_inbox() -> Json<serde_json::Value> {
-    Json(crate::mail_inbox::page_json())
-}
-
-/// `GET /api/v1/mail/inbox/status` — counts only.
-async fn v1_mail_inbox_status() -> Json<serde_json::Value> {
-    Json(crate::mail_inbox::status_json())
-}
-
-#[derive(Deserialize)]
-struct InboxScanRequest {
-    #[serde(default)]
-    matrix: bool,
-}
-
-async fn v1_mail_inbox_scan(State(core): State<Arc<Core>>, Json(req): Json<InboxScanRequest>) -> Result<StatusCode, (StatusCode, String)> {
-    let Some(p) = core.local_llm() else { return Err((StatusCode::SERVICE_UNAVAILABLE, "no local model is available".into())) };
-    tokio::spawn(crate::mail_inbox::scan(p, req.matrix));
-    Ok(StatusCode::ACCEPTED)
-}
-
-/// `GET /api/v1/mail/inbox/message?account=&id=` — one message's text for the in-app viewer.
-async fn v1_mail_inbox_message(Query(params): Query<HashMap<String, String>>) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
-    let (Some(a), Some(i)) = (params.get("account"), params.get("id")) else { return Err((StatusCode::BAD_REQUEST, "account and id are required".into())) };
-    crate::mail::read_message(a, i).await.map(Json).map_err(|e| (StatusCode::BAD_REQUEST, e))
-}
-
-#[derive(Deserialize)]
-struct InboxActRequest {
-    account: String,
-    ids: Vec<String>,
-    action: String,
-}
-
-async fn v1_mail_inbox_act(Json(req): Json<InboxActRequest>) -> Result<String, (StatusCode, String)> {
-    crate::mail_inbox::act(&req.account, &req.ids, &req.action).await.map_err(|e| (StatusCode::BAD_REQUEST, e))
-}
-
-#[derive(Deserialize)]
-struct InboxDraftRequest {
-    account: String,
-    id: String,
-}
-
-async fn v1_mail_inbox_draft(State(core): State<Arc<Core>>, Json(req): Json<InboxDraftRequest>) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
-    let Some(p) = core.local_llm() else { return Err((StatusCode::SERVICE_UNAVAILABLE, "no local model is available".into())) };
-    crate::mail_inbox::draft(p, &req.account, &req.id).await.map(Json).map_err(|e| (StatusCode::BAD_REQUEST, e))
-}
-
 async fn v1_improve_run(State(core): State<Arc<Core>>) -> String {
     core.improve_run().await
-}
-
-async fn v1_mail_plan(State(core): State<Arc<Core>>) -> String {
-    core.mail_plan()
-}
-
-/// `GET /api/v1/mail/status` — which mail accounts are authorized and their unread counts. Counts only: no sender,
-/// subject or text ever comes out of this endpoint.
-async fn v1_mail_status() -> Json<serde_json::Value> {
-    let Some(data) = crate::mail::dashboard_data().await else { return Json(serde_json::json!({ "configured": false, "accounts": [] })) };
-    let accounts: Vec<serde_json::Value> = data.iter().map(|(email, unread, msgs)| serde_json::json!({ "email": email, "unread": unread, "shown": msgs.len() })).collect();
-    let labels: serde_json::Map<String, serde_json::Value> = crate::mail::label_stats().await.into_iter().collect();
-    Json(serde_json::json!({ "configured": true, "accounts": accounts, "labels": labels }))
 }
 
 /// `GET /api/v1/day?date=YYYY-MM-DD` — one calendar day as a briefing page (from the vault).
@@ -2011,87 +1504,6 @@ async fn v1_notify(Json(req): Json<NotifyRequest>) -> Result<StatusCode, (Status
     crate::proactive::remember(&message, &crate::needs_you::clock().date);
     crate::push::send_in_background(message);
     Ok(StatusCode::OK)
-}
-
-/// `GET /api/v1/breaches` — Breach Watch incidents, newest first, with the unread count.
-async fn v1_breaches() -> Json<serde_json::Value> {
-    Json(crate::breach::list_json())
-}
-
-/// `POST /api/v1/breaches` — the n8n Breach Watch workflow reports one hit; Loki merges it into an incident, keeps the week's
-/// vault log, and notifies only for a new incident (the tap opens `/breach/<id>`).
-async fn v1_add_breach(State(core): State<Arc<Core>>, Json(r): Json<crate::breach::Report>) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
-    let o = crate::breach::record(&core.obsidian, r).await.map_err(|e| (StatusCode::BAD_REQUEST, e))?;
-    Ok(Json(serde_json::json!({ "id": o.incident.id, "new": o.is_new, "sources": o.incident.sources.len() })))
-}
-
-/// `POST /api/v1/breaches/{id}/seen` — marks one incident (or `all`) as seen.
-async fn v1_breach_seen(axum::extract::Path(id): axum::extract::Path<String>) -> Result<StatusCode, (StatusCode, String)> {
-    crate::breach::mark_seen(&id).await.map(|_| StatusCode::OK).map_err(|e| (StatusCode::NOT_FOUND, e))
-}
-
-async fn v1_speech_status(State(core): State<Arc<Core>>) -> Json<serde_json::Value> {
-    Json(serde_json::json!({ "configured": crate::speech::configured(), "voice": core.speech_config().tts_voice }))
-}
-
-/// `POST /api/v1/stt` — the raw recording (webm/ogg/mp4/wav) in the body; answers `{ "text": … }`
-/// from the speech-to-text model on the model server. Dictation: the text goes into the input box, not straight
-/// into the conversation.
-async fn v1_stt(State(core): State<Arc<Core>>, headers: axum::http::HeaderMap, body: axum::body::Bytes) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
-    if body.is_empty() {
-        return Err((StatusCode::BAD_REQUEST, "empty recording".into()));
-    }
-    let ct = headers.get(axum::http::header::CONTENT_TYPE).and_then(|v| v.to_str().ok()).unwrap_or("audio/webm").to_string();
-    match crate::speech::transcribe(core.speech_config(), body.to_vec(), &ct).await {
-        Ok(text) => Ok(Json(serde_json::json!({ "text": text }))),
-        Err(e) if e.contains("isn't set up") => Err((StatusCode::SERVICE_UNAVAILABLE, e)),
-        Err(e) => Err((StatusCode::BAD_GATEWAY, e)),
-    }
-}
-
-#[derive(Deserialize)]
-struct TtsRequest {
-    text: String,
-    #[serde(default)]
-    voice: Option<String>,
-}
-
-/// `POST /api/v1/tts` — `{ text, voice? }` → audio bytes (Kokoro on the model server) to play on the client.
-async fn v1_tts(State(core): State<Arc<Core>>, Json(req): Json<TtsRequest>) -> Result<axum::response::Response, (StatusCode, String)> {
-    match crate::speech::synthesize(core.speech_config(), &req.text, req.voice.as_deref()).await {
-        Ok((bytes, ct)) => Ok(([(axum::http::header::CONTENT_TYPE, ct)], bytes).into_response()),
-        Err(e) if e.contains("isn't set up") => Err((StatusCode::SERVICE_UNAVAILABLE, e)),
-        Err(e) => Err((StatusCode::BAD_GATEWAY, e)),
-    }
-}
-
-/// `POST /api/v1/voice/stt` — live voice mode: one short utterance in the body → `{ "text" }`,
-/// from the worker's resident fast model (sub-second), not the dictation job queue.
-async fn v1_voice_stt(State(core): State<Arc<Core>>, headers: axum::http::HeaderMap, body: axum::body::Bytes) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
-    if body.is_empty() {
-        return Err((StatusCode::BAD_REQUEST, "empty recording".into()));
-    }
-    let ct = headers.get(axum::http::header::CONTENT_TYPE).and_then(|v| v.to_str().ok()).unwrap_or("audio/wav").to_string();
-    match crate::speech::rt_transcribe(core.speech_config(), body.to_vec(), &ct).await {
-        Ok(text) => Ok(Json(serde_json::json!({ "text": text }))),
-        Err(e) if e.contains("isn't set up") => Err((StatusCode::SERVICE_UNAVAILABLE, e)),
-        Err(e) => Err((StatusCode::BAD_GATEWAY, e)),
-    }
-}
-
-/// `POST /api/v1/voice/warm` — voice mode opened: load the local model's prompt cache now.
-async fn v1_voice_warm(State(core): State<Arc<Core>>) -> StatusCode {
-    core.warm_local_model();
-    StatusCode::ACCEPTED
-}
-
-/// `POST /api/v1/voice/tts` — live voice mode: `{ text, voice? }` (one sentence) → WAV.
-async fn v1_voice_tts(State(core): State<Arc<Core>>, Json(req): Json<TtsRequest>) -> Result<axum::response::Response, (StatusCode, String)> {
-    match crate::speech::rt_speak(core.speech_config(), &req.text, req.voice.as_deref()).await {
-        Ok(bytes) => Ok(([(axum::http::header::CONTENT_TYPE, "audio/wav".to_string())], bytes).into_response()),
-        Err(e) if e.contains("isn't set up") => Err((StatusCode::SERVICE_UNAVAILABLE, e)),
-        Err(e) => Err((StatusCode::BAD_GATEWAY, e)),
-    }
 }
 
 async fn v1_reports() -> Json<serde_json::Value> {
@@ -2348,69 +1760,3 @@ mod workflow_done_tests {
 
 // ---------- recordings (Echo in Loki) ----------
 
-async fn v1_recordings_list() -> Json<serde_json::Value> {
-    Json(serde_json::json!({ "recordings": crate::recordings::list(), "worker": crate::speech::configured() }))
-}
-
-/// `POST /api/v1/recordings` — multipart: `file` (audio), optional `title`, `recorded_at`
-/// (`YYYY-MM-DD HH:MM`, local), `duration` (seconds), `source`, and `transcribe` ("1" starts now; otherwise held).
-async fn v1_recordings_add(State(core): State<Arc<Core>>, mut multipart: Multipart) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
-    let (mut bytes, mut ext, mut title, mut at, mut dur, mut source, mut now) = (None, String::from("bin"), None, None, None, String::from("upload"), false);
-    while let Some(field) = multipart.next_field().await.map_err(|e| (StatusCode::BAD_REQUEST, format!("malformed upload: {e}")))? {
-        let name = field.name().unwrap_or("").to_string();
-        if name == "file" {
-            if let Some(f) = field.file_name() {
-                ext = f.rsplit('.').next().unwrap_or("bin").to_lowercase();
-            }
-            bytes = Some(field.bytes().await.map_err(|e| (StatusCode::BAD_REQUEST, format!("couldn't read the audio: {e}")))?.to_vec());
-        } else {
-            let v = field.text().await.unwrap_or_default();
-            match name.as_str() {
-                "title" => title = Some(v),
-                "recorded_at" => at = Some(v),
-                "duration" => dur = v.trim().parse::<f64>().ok(),
-                "source" => source = v.chars().take(40).collect(),
-                "transcribe" => now = matches!(v.trim(), "1" | "true" | "yes"),
-                _ => {}
-            }
-        }
-    }
-    let bytes = bytes.filter(|b| !b.is_empty()).ok_or((StatusCode::BAD_REQUEST, "no audio in the upload".to_string()))?;
-    let rec = crate::recordings::add(core.clone(), bytes, &ext, title, at, dur, &source, now).await.map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
-    Ok(Json(serde_json::json!({ "recording": rec })))
-}
-
-#[derive(Deserialize)]
-struct RecordingAction {
-    /// transcribe | rename | accept_suggestion | reject_suggestion | dismiss
-    action: String,
-    #[serde(default)]
-    title: String,
-}
-
-async fn v1_recordings_act(State(core): State<Arc<Core>>, axum::extract::Path(id): axum::extract::Path<String>, Json(req): Json<RecordingAction>) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
-    let nf = || (StatusCode::NOT_FOUND, "no such recording".to_string());
-    match req.action.as_str() {
-        "transcribe" => crate::recordings::start(core, &id).map_err(|e| (StatusCode::BAD_REQUEST, e))?,
-        "rename" => {
-            crate::recordings::rename(&id, &req.title).ok_or_else(nf)?;
-        }
-        "accept_suggestion" => {
-            let s = crate::recordings::get(&id).and_then(|r| r.suggested_title).ok_or_else(nf)?;
-            crate::recordings::rename(&id, &s).ok_or_else(nf)?;
-        }
-        "suggest" => {
-            crate::recordings::resuggest(&core, &id).await.ok_or_else(nf)?;
-        }
-        "reject_suggestion" => {
-            crate::recordings::reject_suggestion(&id).ok_or_else(nf)?;
-        }
-        "dismiss" => {
-            if !crate::recordings::remove(&id) {
-                return Err(nf());
-            }
-        }
-        _ => return Err((StatusCode::BAD_REQUEST, "unknown action".into())),
-    }
-    Ok(Json(serde_json::json!({ "recording": crate::recordings::get(&id) })))
-}

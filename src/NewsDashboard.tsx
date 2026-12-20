@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { BarList, Details, Kpis, Pills, type Opt } from "./dash";
-import ExtractPanel from "./ExtractPanel";
+import ExtractPanel from "./features/notes/ExtractPanel";
 import DatePicker from "./DatePicker";
-import RoutineBar from "./routines";
+import RoutineBar from "./features/routines/routines";
 import Globe, { type GlobeFocus, type GlobePoint } from "./Globe";
 import { newsGeoDay, newsGeoIndex, type GeoDay, type GeoEvent, type NeedsYou } from "./transport";
 

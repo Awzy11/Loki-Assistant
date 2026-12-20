@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { BarList, Kpis, Pills, type Opt } from "./dash";
-import RoutineBar from "./routines";
+import RoutineBar from "./features/routines/routines";
 import { leadsApi, leadsDownload, type Lead, type LeadDetail, type LeadFacets, type LeadFamily, type LeadStep } from "./transport";
 
 type Dim = "kind" | "source" | "tool" | "status" | "process" | "effort" | "flags";

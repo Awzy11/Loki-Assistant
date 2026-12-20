@@ -1,5 +1,5 @@
 import { useContext, useState } from "react";
-import { RunContext } from "./routines";
+import { RunContext } from "./features/routines/routines";
 
 // Hands the description to Loki's chat, which drafts the workflow with the n8n tools (creating one asks you first).
 const prompt = (what: string) => `Build me a new n8n workflow. What I want: ${what.trim()}

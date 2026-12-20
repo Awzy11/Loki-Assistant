@@ -1,8 +1,8 @@
 import { useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import { BarList, Details, Kpis, Pills, Summary, type Opt } from "./dash";
 import { navigate } from "./router";
-import RoutineBar, { FORMS, RunContext } from "./routines";
-import BacklogItem from "./BacklogItem";
+import RoutineBar, { FORMS, RunContext } from "./features/routines/routines";
+import BacklogItem from "./features/notes/BacklogItem";
 import NewWorkflow from "./NewWorkflow";
 import TaskCheck, { ItemCheck } from "./TaskCheck";
 import { RefreshContext } from "./refresh";

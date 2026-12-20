@@ -1,6 +1,6 @@
 import { useRef, useState } from "react";
 import { Markdown } from "./Blocks";
-import ExtractPanel from "./ExtractPanel";
+import ExtractPanel from "./features/notes/ExtractPanel";
 import { auditTurn, rateTurn, synthesizeSpeech, type EngineList, type Turn } from "./transport";
 
 /** Copy / thumbs / redo / audit row under an assistant message, plus the audit result panel. */

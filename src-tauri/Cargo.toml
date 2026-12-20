@@ -69,6 +69,10 @@ name = "loki-device"
 path = "src/bin/device.rs"
 
 [[bin]]
+name = "loki-tool"
+path = "src/bin/tool.rs"
+
+[[bin]]
 name = "loki-cli"
 path = "src/bin/cli.rs"
 

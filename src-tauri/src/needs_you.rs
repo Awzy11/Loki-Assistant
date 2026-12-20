@@ -542,7 +542,7 @@ pub struct Row {
     pub heading: bool,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Default, Serialize)]
 pub struct Briefing {
     pub id: String,
     pub kind: String,
@@ -1820,7 +1820,7 @@ pub async fn build_briefings(obs: &ObsidianClient, now: &Clock, day: &str, week:
         let text = obs.read_file(&path).await.ok()?;
         leads_briefing(&text, &path, leads_stats().await.as_ref())
     };
-    let (shape, sprint, countdowns, backlog, rhythm, news, leads, home, training) = tokio::join!(shape, sprint, countdowns, backlog, rhythm, news, leads, crate::homelab::briefings(), training);
+    let (shape, sprint, countdowns, backlog, rhythm, news, leads, home, training) = tokio::join!(shape, sprint, countdowns, backlog, rhythm, news, leads, crate::briefing_providers::collect(), training);
     let mut out: Vec<Briefing> = [shape, sprint, countdowns, backlog].into_iter().flatten().collect();
     out.extend(rhythm);
     out.extend(training);

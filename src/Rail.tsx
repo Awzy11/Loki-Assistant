@@ -1,4 +1,4 @@
-import { useBreachUnread } from "./BreachWatch";
+import { useBreachUnread } from "./features/breach/BreachWatch";
 import { navigate, type Route } from "./router";
 import type { NeedsYou } from "./transport";
 
@@ -39,8 +39,14 @@ export function RailIcon({ name, size = 21 }: { name: string; size?: number }) {
   );
 }
 
-type Item = { key: string; label: string; href: string; on: (r: Route, today: string) => boolean };
-const brief = (slug: string) => (r: Route) => r.name === "brief" && r.slug === slug;
+import { brief, type NavItem as Item } from "./navItem";
+import { meetingNav } from "./features/meeting_vault/nav";
+import { fitnessNav } from "./features/fitness/nav";
+import { routinesNav } from "./features/routines/nav";
+import { mailNav } from "./features/mail/nav";
+import { libraryNav } from "./features/library/nav";
+import { breachNav } from "./features/breach/nav";
+import { notesNav } from "./features/notes/nav";
 
 /** Six spaces, each holding a few pages (Segmented Layout plan, 15 Dec). The rail and the phone tab bar show only the
  *  spaces, always labelled and always in this order; a space's pages appear as a tab row above the page. */
@@ -50,22 +56,22 @@ export const SPACES: Space[] = [
     { key: "home", label: "Overview", href: "/", on: (r) => r.name === "home" },
     { key: "today", label: "Day note", href: "/day", on: (r, t) => r.name === "routine" || (r.name === "day" && (r.date === "" || r.date === t)) },
     { key: "needs", label: "Needs you", href: "/needs", on: (r) => r.name === "needs" || r.name === "needslist" },
-    { key: "meeting", label: "Meeting", href: "/meeting", on: (r) => r.name === "meeting" },
-    { key: "fitness", label: "Fitness", href: "/fitness", on: (r) => r.name === "fitness" || brief("training")(r) || brief("rhythm")(r) },
+    meetingNav.meeting,
+    fitnessNav.fitness,
   ] },
   { key: "plan", label: "Plan", icon: "week", items: [
     { key: "week", label: "Week", href: "/b/week", on: (r, t) => brief("week")(r) || (r.name === "day" && r.date !== "" && r.date !== t) },
-    { key: "backlog", label: "Backlog", href: "/b/backlog", on: brief("backlog") },
-    { key: "routines", label: "Routines", href: "/routines", on: (r) => r.name === "routines" },
+    notesNav.backlog,
+    routinesNav.routines,
   ] },
   { key: "ask", label: "Ask", icon: "chat", items: [
     { key: "chat", label: "Chat", href: "/chat", on: (r) => r.name === "chat" },
   ] },
   { key: "mail", label: "Mail", icon: "mail", items: [
-    { key: "mail", label: "Mail", href: "/mail", on: (r) => r.name === "maildash" || r.name === "mailreview" },
+    mailNav.mail,
   ] },
   { key: "know", label: "Know", icon: "library", items: [
-    { key: "library", label: "Library", href: "/library", on: (r) => r.name === "library" },
+    libraryNav.library,
     { key: "news", label: "News", href: "/news", on: (r) => r.name === "newsdash" },
     { key: "zotero", label: "Zotero", href: "/b/zotero", on: brief("zotero") },
     { key: "trends", label: "Trends", href: "/b/trends", on: brief("trends") },
@@ -73,7 +79,7 @@ export const SPACES: Space[] = [
   ] },
   { key: "systems", label: "Systems", icon: "network", items: [
     { key: "network", label: "Network", href: "/b/network", on: brief("network") },
-    { key: "breach", label: "Breach Watch", href: "/breach", on: (r) => r.name === "breach" },
+    breachNav.breach,
     { key: "workflows", label: "Workflows", href: "/b/workflows", on: brief("workflows") },
     { key: "improve", label: "Improve", href: "/improve", on: (r) => r.name === "improve" || r.name === "reports" || r.name === "lessons" },
     { key: "settings", label: "Settings", href: "/settings", on: (r) => r.name === "settings" },

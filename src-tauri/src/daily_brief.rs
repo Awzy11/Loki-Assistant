@@ -269,22 +269,11 @@ async fn write_and_voice(core: &Arc<crate::core::Core>, b: &mut Brief, cfg: &Bri
     b.status = "voicing".into();
     save(b);
     // The money section is built after the model, from fixed templates, and stored apart from the brief.
-    let money = money_section(&b.date).await;
+    let money = crate::finance_brief::money_section(&b.date).await;
     voice(core, b, cfg, money.as_deref()).await
 }
 
 /// Sends the spoken script to the gpu-box worker's TTS queue and saves the MP3.
-async fn money_section(date: &str) -> Option<String> {
-    let _ = crate::homelab::finance_sync::refresh().await;
-    let (snap, _, _) = crate::homelab::finance_sync::current().await?;
-    if snap.digest.is_null() {
-        return None;
-    }
-    let (text, speech) = (crate::finance_brief::text(&snap.digest), crate::finance_brief::speech(&snap.digest));
-    crate::finance_brief::save(date, &text, &speech);
-    Some(speech)
-}
-
 async fn voice(core: &crate::core::Core, b: &mut Brief, cfg: &BriefConfig, money: Option<&str>) -> Result<(), String> {
     let token = crate::speech::token().ok_or("no speech_token, so no audio")?;
     let base = core.speech_config().worker_url.clone();

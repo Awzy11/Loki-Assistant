@@ -92,6 +92,13 @@ impl ClaudeCliProvider {
         Self::with_sessions(binary, model, idle_timeout_secs, None)
     }
 
+    /// Like [`new`](Self::new), but runs the CLI in `cwd` instead of Loki's own data folder: a
+    /// standalone tool passes a folder of its own (see `crate::tool_home`).
+    pub fn in_dir(binary: String, model: Option<String>, idle_timeout_secs: u64, cwd: std::path::PathBuf) -> Self {
+        let _ = std::fs::create_dir_all(&cwd);
+        Self { binary, model, cwd, idle_timeout: Duration::from_secs(idle_timeout_secs.max(30)), last_usage: Mutex::new(None), sessions: None }
+    }
+
     /// `sessions`: shared state plus this conversation's key (`"<loki session>|<model>"`).
     pub fn with_sessions(
         binary: String,

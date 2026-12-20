@@ -1,10 +1,10 @@
 import Rail, { SpaceTabs } from "./Rail";
-import FitnessPage from "./FitnessPage";
-import LibraryPage from "./LibraryPage";
+import FitnessPage from "./features/fitness/FitnessPage";
+import LibraryPage from "./features/library/LibraryPage";
 import { useEffect, useRef, useState } from "react";
 import { BlockList, Markdown } from "./Blocks";
 import { UiSendContext } from "./GenPlan";
-import VoiceMode from "./VoiceMode";
+import VoiceMode from "./features/voice/VoiceMode";
 import {
   streamMessage,
   getHistory,
@@ -49,16 +49,16 @@ import HomePage from "./HomePage";
 import { MAX_PHOTOS, photoData, shrinkPhoto } from "./photos";
 import NeedsPage from "./NeedsPage";
 import BriefingPage from "./BriefingPage";
-import MailReviewPage from "./MailReviewPage";
-import MailDashboard from "./MailDashboard";
-import CaptureDock from "./CaptureDock";
-import MeetingPage, { MeetingPill } from "./MeetingPage";
+import MailReviewPage from "./features/mail/MailReviewPage";
+import MailDashboard from "./features/mail/MailDashboard";
+import CaptureDock from "./features/notes/CaptureDock";
+import MeetingPage, { MeetingPill } from "./features/meeting_vault/MeetingPage";
 import { IconAuto, IconCamera, IconCloud, IconPhoto, IconLock, IconQueue, IconSend, IconStop, IconVoice } from "./ComposerIcons";
 import NewsDashboard from "./NewsDashboard";
-import BreachWatch from "./BreachWatch";
+import BreachWatch from "./features/breach/BreachWatch";
 import LeadsDashboard from "./LeadsDashboard";
-import { RunContext, RoutinesPage } from "./routines";
-import Form from "./forms";
+import { RunContext, RoutinesPage } from "./features/routines/routines";
+import Form from "./features/routines/forms";
 import { RefreshContext } from "./refresh";
 import DayPage from "./DayPage";
 import ChatLanding from "./ChatLanding";

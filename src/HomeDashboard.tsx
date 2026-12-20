@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { artUrl } from "./art";
-import RecordingsCard from "./RecordingsCard";
+import RecordingsCard from "./features/voice/RecordingsCard";
 import { plain } from "./plainTitle";
 import { navigate, slugOf } from "./router";
 import { quietDays } from "./dashboards";
