@@ -59,6 +59,62 @@ impl SqliteKnowledgeStore {
     }
 }
 
+/// What `prune_orphans` found (and, unless it was a dry run, removed).
+#[derive(Debug, Default, Clone, PartialEq, serde::Serialize)]
+pub struct PruneReport {
+    /// Vector rows with no chunk record: search can match them but never show a note.
+    pub vectors_without_chunk: usize,
+    /// Chunk records whose note or chat entry no longer exists (their vectors go with them).
+    pub chunks_without_item: usize,
+    pub applied: bool,
+}
+
+/// Counts, and with `apply` removes, search entries left behind by older versions of re-ingest
+/// and delete. Opens an existing knowledge.db only (never creates one). One transaction, so a
+/// failure changes nothing. The running server can keep its connection open meanwhile.
+pub fn prune_orphans(path: &Path, apply: bool) -> anyhow::Result<PruneReport> {
+    unsafe {
+        rusqlite::ffi::sqlite3_auto_extension(Some(std::mem::transmute(sqlite_vec::sqlite3_vec_init as *const ())));
+    }
+    let flags = if apply { rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE } else { rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY };
+    let mut conn = Connection::open_with_flags(path, flags | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX)?;
+    conn.busy_timeout(std::time::Duration::from_secs(10))?;
+    prune_conn(&mut conn, apply)
+}
+
+fn prune_conn(conn: &mut Connection, apply: bool) -> anyhow::Result<PruneReport> {
+    let has_vec: bool = conn
+        .query_row("SELECT 1 FROM sqlite_master WHERE name = 'knowledge_chunks'", [], |_| Ok(true))
+        .optional()?
+        .unwrap_or(false);
+    let tx = conn.transaction()?;
+    let stale_meta: Vec<i64> = tx
+        .prepare("SELECT chunk_rowid FROM knowledge_chunk_meta m WHERE NOT EXISTS (SELECT 1 FROM knowledge_items i WHERE i.id = m.item_id)")?
+        .query_map([], |r| r.get(0))?
+        .collect::<Result<_, _>>()?;
+    let lone_vectors: Vec<i64> = if has_vec {
+        tx.prepare("SELECT rowid FROM knowledge_chunks_rowids r WHERE NOT EXISTS (SELECT 1 FROM knowledge_chunk_meta m WHERE m.chunk_rowid = r.rowid)")?
+            .query_map([], |r| r.get(0))?
+            .collect::<Result<_, _>>()?
+    } else {
+        Vec::new()
+    };
+    let report = PruneReport { vectors_without_chunk: lone_vectors.len(), chunks_without_item: stale_meta.len(), applied: apply };
+    if apply {
+        for id in &stale_meta {
+            tx.execute("DELETE FROM knowledge_chunk_meta WHERE chunk_rowid = ?1", params![id])?;
+            if has_vec {
+                tx.execute("DELETE FROM knowledge_chunks WHERE rowid = ?1", params![id])?;
+            }
+        }
+        for id in &lone_vectors {
+            tx.execute("DELETE FROM knowledge_chunks WHERE rowid = ?1", params![id])?;
+        }
+        tx.commit()?;
+    }
+    Ok(report)
+}
+
 fn init_schema(conn: &Connection) -> anyhow::Result<()> {
     conn.execute_batch(
         "
@@ -393,6 +449,41 @@ mod tests {
         assert_eq!(count, 1, "re-ingesting the same source_id should replace, not duplicate the item row");
         let chunk_count: i64 = conn.query_row("SELECT COUNT(*) FROM knowledge_chunk_meta", [], |r| r.get(0)).unwrap();
         assert_eq!(chunk_count, 1, "old chunks should be deleted, not left orphaned, on re-ingest");
+    }
+
+    #[tokio::test]
+    async fn prune_finds_and_removes_only_orphans() {
+        let store = store();
+        store
+            .ingest(IngestDoc {
+                source_type: "vault_note".into(),
+                source_id: "Keep.md".into(),
+                title: Some("Keep".into()),
+                content: "a note that stays".into(),
+                tags: vec![],
+                session_id: None,
+            })
+            .await
+            .unwrap();
+        let mut conn = store.conn.lock().unwrap();
+        let keep_meta: i64 = conn.query_row("SELECT COUNT(*) FROM knowledge_chunk_meta", [], |r| r.get(0)).unwrap();
+        let v: String = conn.query_row("SELECT vec_to_json(embedding) FROM knowledge_chunks LIMIT 1", [], |r| r.get(0)).unwrap();
+        conn.execute("INSERT INTO knowledge_chunks(embedding) VALUES (?1)", params![v]).unwrap(); // lone vector
+        conn.execute("INSERT INTO knowledge_chunks(embedding) VALUES (?1)", params![v]).unwrap();
+        let rid = conn.last_insert_rowid();
+        conn.execute("INSERT INTO knowledge_chunk_meta(chunk_rowid, item_id, chunk_index, snippet) VALUES (?1, 'vault_note:Gone.md', 0, 'x')", params![rid]).unwrap();
+
+        let dry = prune_conn(&mut conn, false).unwrap();
+        assert_eq!((dry.vectors_without_chunk, dry.chunks_without_item, dry.applied), (1, 1, false));
+        let again = prune_conn(&mut conn, false).unwrap();
+        assert_eq!(again, dry, "a dry run changes nothing");
+
+        let done = prune_conn(&mut conn, true).unwrap();
+        assert_eq!((done.vectors_without_chunk, done.chunks_without_item), (1, 1));
+        let after = prune_conn(&mut conn, false).unwrap();
+        assert_eq!((after.vectors_without_chunk, after.chunks_without_item), (0, 0));
+        let meta: i64 = conn.query_row("SELECT COUNT(*) FROM knowledge_chunk_meta", [], |r| r.get(0)).unwrap();
+        assert_eq!(meta, keep_meta, "the live note keeps its chunks");
     }
 
     #[tokio::test]

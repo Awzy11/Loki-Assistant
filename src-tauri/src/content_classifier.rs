@@ -178,7 +178,7 @@ pub async fn assess(local_llm: &dyn LlmProvider, text: &str) -> Option<String> {
                 Some("the privacy check judged it to contain financial, ID, credential or clinical health content".to_string())
             }
             None => {
-                eprintln!("[loki-debug] privacy gate: unclear verdict {:?}", reply.content.chars().take(80).collect::<String>());
+                eprintln!("[loki-debug] privacy gate: unclear verdict ({} chars)", reply.content.chars().count());
                 Some("the privacy check gave an unclear answer".to_string())
             }
         },

@@ -1410,13 +1410,18 @@ mod remote_tests {
     use super::*;
 
     fn fake_ssh(script: &str) -> String {
-        let p = std::env::temp_dir().join(format!("loki-fake-ssh-{}-{}", std::process::id(), script.len()));
-        std::fs::write(&p, format!("#!/bin/sh\n{script}\n")).unwrap();
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
-        }
+        static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let p = std::env::temp_dir().join(format!("loki-fake-ssh-{}-{n}", std::process::id()));
+        // A child shell writes the file, so this process never holds a write handle to it. Writing it
+        // here let a parallel test's fork inherit that handle, and running the script then failed with
+        // "Text file busy".
+        let ok = std::process::Command::new("/bin/sh")
+            .args(["-c", "printf '#!/bin/sh\\n%s\\n' \"$1\" > \"$2\" && chmod 755 \"$2\"", "sh", script, &p.display().to_string()])
+            .status()
+            .unwrap()
+            .success();
+        assert!(ok, "couldn't write the fake ssh script");
         p.display().to_string()
     }
 

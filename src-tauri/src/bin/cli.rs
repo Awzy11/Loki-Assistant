@@ -474,6 +474,20 @@ async fn main() {
                 }
             }
             "commands" => print_json(Ctx::new(false)?.get("/api/v1/commands")).await,
+            // Search-index cleanup: counts only unless --apply is given. --db <path> picks another file.
+            "knowledge-prune" => {
+                let apply = args.iter().any(|x| x == "--apply");
+                let path = match args.iter().position(|x| x == "--db") {
+                    Some(i) => std::path::PathBuf::from(args.get(i + 1).ok_or_else(|| anyhow::anyhow!("--db needs a path"))?),
+                    None => config::knowledge_db_path()?,
+                };
+                if !path.exists() {
+                    anyhow::bail!("no knowledge store at {}", path.display());
+                }
+                let r = loki_lib::knowledge::sqlite_store::prune_orphans(&path, apply)?;
+                println!("{}", json!({ "db": path.display().to_string(), "dry_run": !apply, "vectors_without_chunk": r.vectors_without_chunk, "chunks_without_item": r.chunks_without_item }));
+                Ok(0)
+            }
             "mail-review-start" => print_json(Ctx::new(false)?.post("/api/v1/mail/review/start")).await,
             "mail-review-status" => print_json(Ctx::new(false)?.get("/api/v1/mail/review/status")).await,
             "mail-status" => print_json(Ctx::new(false)?.get("/api/v1/mail/status")).await,
@@ -508,7 +522,7 @@ async fn main() {
                 print_json(ctx.post("/api/v1/engines").json(&body)).await
             }
             _ => {
-                eprintln!("usage: loki-cli chat|watch|respond|always|sessions|history|engines|engine … (see src/bin/cli.rs)");
+                eprintln!("usage: loki-cli chat|watch|respond|always|sessions|history|engines|engine|knowledge-prune [--apply] [--db PATH] … (see src/bin/cli.rs)");
                 Ok(2)
             }
         }

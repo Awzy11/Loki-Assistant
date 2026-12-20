@@ -160,7 +160,11 @@ mod tests {
     use super::*;
 
     fn dir_with(files: &[(&str, &str)]) -> PathBuf {
-        let d = std::env::temp_dir().join(format!("loki-cmd-test-{}-{}", std::process::id(), files.len()));
+        // A per-call counter: tests run in parallel, and two calls with the same file count used to
+        // share (and wipe) one folder.
+        static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let d = std::env::temp_dir().join(format!("loki-cmd-test-{}-{n}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         for (n, c) in files {

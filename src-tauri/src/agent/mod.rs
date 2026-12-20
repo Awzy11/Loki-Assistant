@@ -50,6 +50,25 @@ const KNOWLEDGE_STORE_NOTE: &str = "\n\nOlder parts of a long conversation may a
 /// which is always true now that Phase 2 exists, so this is currently a fixed concat rather
 /// than a real template — deliberately not over-built ahead of Phase 3/4/5 actually adding
 /// more describable sources (imported/connected PKMS content).
+/// Debug line for a tool call: the tool's name and the size of its arguments, never their values
+/// (they carry message text, note contents, mail and search terms).
+pub(crate) fn tool_call_log(name: &str, args: &serde_json::Value) -> String {
+    let keys = args.as_object().map(|o| o.len()).unwrap_or(0);
+    format!("executing tool {name} ({keys} arg(s), {} bytes)", args.to_string().len())
+}
+
+/// Debug line for a model reply: its length and the names of any tools it called, never the text
+/// or the arguments.
+pub(crate) fn reply_log(reply: &crate::providers::Message) -> String {
+    let names: Vec<&str> = reply.tool_calls.iter().flatten().map(|c| c.function.name.as_str()).collect();
+    format!("got reply ({} chars), tool calls: {names:?}", reply.content.chars().count())
+}
+
+/// Debug line for a tool result: ok or error and its length, never the text.
+pub(crate) fn tool_result_log(name: &str, result: &str) -> String {
+    format!("tool {name} {} ({} bytes)", if result.starts_with("error:") { "failed" } else { "ok" }, result.len())
+}
+
 /// Removes model-internal artefacts from a final answer: reasoning that leaked ahead of a
 /// `</think>`, and raw `<tool_call>` markup the model wrote as text (it cannot run once the
 /// round limit has withdrawn the tools). An answer that was only tool markup becomes a plain
@@ -394,10 +413,7 @@ pub async fn run_turn(
         if !reply.thinking.trim().is_empty() {
             emit(sink, ChatEvent::Thinking { text: reply.thinking.chars().take(6000).collect() });
         }
-        eprintln!(
-            "[loki-debug] round {round}: got reply, content={:?}, tool_calls={:?}",
-            reply.content, reply.tool_calls
-        );
+        eprintln!("[loki-debug] round {round}: {}", reply_log(&reply));
 
         let tool_calls = reply.tool_calls.clone().unwrap_or_default();
         if tool_calls.is_empty() || is_last_round {
@@ -568,7 +584,7 @@ pub async fn run_turn(
             let result = if name.starts_with("mail_") && llm.is_cloud() {
                 "error: email is local-only. Switch this conversation to a local model (Ollama) to use it.".to_string()
             } else {
-                eprintln!("[loki-debug] executing tool {name} with args {}", if name.starts_with("mail_") { "<redacted>".to_string() } else { format!("{effective_args:?}") });
+                eprintln!("[loki-debug] {}", tool_call_log(&name, &effective_args));
                 if changes_things(registry.tier_of(&name)) {
                     changed.push(name.clone());
                 }
@@ -579,9 +595,7 @@ pub async fn run_turn(
             if let Some((tool, path)) = crate::activity_log::vault_write(&name, &effective_args) {
                 crate::activity_log::record(ctx.obsidian, &tool, &path, !result.starts_with("error:"), &effective_args).await;
             }
-            if !name.starts_with("mail_") {
-                eprintln!("[loki-debug] tool result: {}", &result[..result.floor_char_boundary(result.len().min(300))]);
-            }
+            eprintln!("[loki-debug] {}", tool_result_log(&name, &result));
             if !result.starts_with("error:") {
                 tainted |= crate::safety::from_outside(&safety, &name, &effective_args);
                 piped.push((name.clone(), result.clone()));
@@ -744,4 +758,29 @@ fn tools_for(llm: &dyn LlmProvider, registry: &ToolRegistry) -> Vec<crate::provi
         tools.retain(|t| t.function.name != "ask_staff" && t.function.name != "delegate_local");
     }
     tools
+}
+
+#[cfg(test)]
+mod log_tests {
+    #[test]
+    fn tool_logs_carry_no_argument_or_result_text() {
+        let args = serde_json::json!({ "query": "secret medical question", "path": "Journal/private.md" });
+        let call = super::tool_call_log("search_notes", &args);
+        let res = super::tool_result_log("search_notes", "Here is the private journal text");
+        for bad in ["secret", "medical", "Journal", "private"] {
+            assert!(!call.contains(bad) && !res.contains(bad), "{call} | {res}");
+        }
+        assert!(call.contains("search_notes") && call.contains("2 arg(s)"));
+        assert!(super::tool_result_log("x", "error: nope").contains("failed"));
+    }
+    #[test]
+    fn reply_log_carries_no_text_or_arguments() {
+        let mut m = crate::providers::Message { role: "assistant".into(), content: "your diagnosis is private".into(), ..Default::default() };
+        m.tool_calls = Some(vec![serde_json::from_value(serde_json::json!({ "function": { "name": "read_note", "arguments": { "path": "Health/secret.md" } } })).unwrap()]);
+        let line = super::reply_log(&m);
+        assert!(line.contains("read_note") && line.contains("25 chars"), "{line}");
+        for bad in ["diagnosis", "private", "Health", "secret"] {
+            assert!(!line.contains(bad), "{line}");
+        }
+    }
 }

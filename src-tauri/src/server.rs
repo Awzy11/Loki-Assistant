@@ -17,7 +17,7 @@ use std::sync::Arc;
 use tower_http::compression::CompressionLayer;
 use tower_http::cors::{Any, CorsLayer};
 use tower_http::services::{ServeDir, ServeFile};
-use tower_http::trace::{DefaultMakeSpan, DefaultOnResponse, TraceLayer};
+use tower_http::trace::{DefaultOnResponse, TraceLayer};
 use tracing::Level;
 
 /// `section` is `"llm"` or `"embedding"`. Reads/writes `config.toml` + the encrypted
@@ -294,6 +294,8 @@ pub fn router(core: Arc<Core>, static_dir: Option<PathBuf>) -> Router {
     // No auth middleware — logging in is how you get the token in the first place.
     let login_route = Router::new()
         .route("/api/login", post(login))
+        // Down check (from homeserver): 200 with an empty body, nothing about the server or its data.
+        .route("/healthz", get(|| async { StatusCode::OK }))
         // The brief's audio: no token, but the per-brief key from the notification link must match.
         .route("/api/v1/brief/audio/{date}", get(v1_brief_audio))
         // Shared files: no token (an <img> can't send one), but each file's own key must match.
@@ -442,7 +444,8 @@ pub fn router(core: Arc<Core>, static_dir: Option<PathBuf>) -> Router {
             // way: the layer compiled and ran with zero visible output against a real test
             // request until this was made explicit.
             TraceLayer::new_for_http()
-                .make_span_with(DefaultMakeSpan::new().level(Level::INFO))
+                // Method and path only: query strings can carry search terms and one-time keys.
+                .make_span_with(|req: &axum::http::Request<_>| tracing::info_span!("request", method = %req.method(), path = %req.uri().path()))
                 .on_response(DefaultOnResponse::new().level(Level::INFO)),
         );
 
