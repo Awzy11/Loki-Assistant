@@ -69,6 +69,7 @@ pub mod session_store;
 /// `slurp` for interactive selection, or `hyprctl activewindow` for the focused window's
 /// exact geometry programmatically) but that's a `-g` flag away if narrower scope is ever
 /// wanted; whole-screen is the simpler default for "look at what I'm doing" context.
+#[cfg(feature = "desktop")]
 #[tauri::command]
 fn capture_screenshot() -> Result<String, String> {
     use base64::Engine;
@@ -84,6 +85,7 @@ fn capture_screenshot() -> Result<String, String> {
 /// page, which relays requests from `loki-server`. The single device entry point — see
 /// `device.rs` for the policy it enforces (protected paths, `[desktop]` switches). Async so a
 /// slow shell command doesn't block the webview's IPC thread.
+#[cfg(feature = "desktop")]
 #[tauri::command]
 async fn device_call(name: String, input: serde_json::Value) -> Result<String, String> {
     let cfg = config::load_desktop();
@@ -93,6 +95,7 @@ async fn device_call(name: String, input: serde_json::Value) -> Result<String, S
 }
 
 /// Shows a system notification on this machine (`notify-send`). The text is passed as arguments, never through a shell.
+#[cfg(feature = "desktop")]
 #[tauri::command]
 fn notify(title: String, body: String) -> Result<(), String> {
     let clip = |s: &str, n: usize| s.chars().take(n).collect::<String>().replace('<', "‹").replace('>', "›").replace('&', "+");
@@ -108,6 +111,7 @@ fn notify(title: String, body: String) -> Result<(), String> {
 /// A system notification with buttons (`notify-send --action`), waiting until it is answered or dismissed.
 /// Returns the key of the button pressed ("default" for a click on the notification itself), or `None` when
 /// it was dismissed or timed out. Buttons are fixed pairs of a short key and label; nothing goes through a shell.
+#[cfg(feature = "desktop")]
 #[tauri::command]
 async fn notify_choice(title: String, body: String, actions: Vec<(String, String)>, timeout_secs: Option<u64>) -> Result<Option<String>, String> {
     let clip = |s: &str, n: usize| s.chars().take(n).collect::<String>().replace('<', "‹").replace('>', "›").replace('&', "+");
@@ -156,6 +160,7 @@ async fn notify_choice(title: String, body: String, actions: Vec<(String, String
 /// deauthorized or left dormant, once "one unified information pool, not separate instances"
 /// became the explicit goal: a desktop app on a different machine than `loki-server` had a
 /// fully separate session/knowledge pool under that model, which is exactly what this fixes.
+#[cfg(feature = "desktop")]
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let desktop_cfg = config::load_desktop();
@@ -209,6 +214,7 @@ pub fn run() {
 /// WebKitGTK ships with getUserMedia switched off, so the Meeting recorder and voice mode had no
 /// `navigator.mediaDevices` in the desktop window. Switch media streams on and grant the window's own
 /// microphone/camera requests (the window only ever shows the Loki server's origin).
+#[cfg(feature = "desktop")]
 fn enable_mic(w: &tauri::WebviewWindow) {
     #[cfg(target_os = "linux")]
     let _ = w.with_webview(|wv| {
@@ -232,6 +238,7 @@ fn enable_mic(w: &tauri::WebviewWindow) {
     let _ = w;
 }
 
+#[cfg(feature = "desktop")]
 fn dirs_token() -> Option<String> {
     let home = std::env::var_os("XDG_CONFIG_HOME").map(std::path::PathBuf::from)
         .or_else(|| std::env::var_os("HOME").map(|h| std::path::PathBuf::from(h).join(".config")))?;
