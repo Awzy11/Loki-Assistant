@@ -1,0 +1,11 @@
+#!/bin/sh
+# Layout A preview only: stands in for tailscale with a made-up device list. Connects nowhere.
+if [ "$1" = status ]; then
+  printf '%s\n' \
+    '100.64.0.1    homeserver   demo@  linux   -' \
+    '100.64.0.2    mediabox     demo@  linux   -' \
+    '100.64.0.3    laptop       demo@  linux   active; direct' \
+    '100.64.0.4    phone        demo@  android idle; offline'
+  exit 0
+fi
+echo "preview: tailscale is switched off" >&2; exit 1

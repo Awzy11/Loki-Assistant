@@ -47,12 +47,19 @@ export type Route =
   | { name: "reports" }
   | { name: "lessons" }
   | { name: "settings" }
-  | { name: "library"; path?: string };
+  | { name: "library"; path?: string }
+  // Layout A: a tool space, the full-page Tasks list (phone) and the phone's Spaces sheet.
+  | { name: "space"; key: string }
+  | { name: "tasks" }
+  | { name: "spaces" };
 
 export function parseRoute(path: string): Route {
   const p = path.replace(/\/+$/, "") || "/";
   if (p === "/") return { name: "home" };
   if (p === "/needs") return { name: "needs" };
+  if (p === "/tasks") return { name: "tasks" };
+  if (p === "/spaces") return { name: "spaces" };
+  if (p.startsWith("/s/")) return { name: "space", key: decodeURIComponent(p.slice(3)) };
   if (p === "/routines") return { name: "routines" };
   if (p === "/breach") return { name: "breach" };
   if (p.startsWith("/breach/")) return { name: "breach", id: decodeURIComponent(p.slice(8)) };

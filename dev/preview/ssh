@@ -1,0 +1,29 @@
+#!/bin/sh
+# Layout A preview only: stands in for ssh. Connects nowhere and runs nothing; it reads the script Loki
+# would have sent and, for the two Home lab status scripts, prints made-up results.
+s=$(cat)
+case "$s" in
+  *restic-backup.service*)
+    cat <<OUT
+containers=24
+unhealthy=
+exited=
+disk=41% of 117G
+load=0.38
+backup_at=$(date -d '-7 hours' '+%a %Y-%m-%d %H:%M:%S %Z')
+backup_result=success
+languard=active
+crowdsec=3
+cs_alerts=5
+suri_today=12
+suri_top=2 ET SCAN Possible port scan (made-up)
+drops=87
+netalertx=running
+OUT
+    exit 0 ;;
+  *beszel_hub_data*)
+    echo '{"systems":[{"name":"homeserver","host":"","status":"up","info":{"cpu":6.1,"mp":38.2,"dp":41.0,"u":1209600},"details":{"hostname":"homeserver","os":"Debian 13","cores":4},"mem_used_gb":3.1,"mem_total_gb":8,"disk_used_gb":48,"disk_total_gb":117,"temps":{"cpu":51.0},"fans":{},"load":[0.38,0.41,0.4],"gpus":{},"net_ifaces":["eth0"],"extra_fs":{},"series":[],"containers":[{"name":"vault","status":"Up 3 days","health":2,"cpu":0.4,"mem":180,"image":"made-up"}]},{"name":"mediabox","host":"","status":"up","info":{"cpu":12.4,"mp":51.0,"dp":63.5,"u":432000},"details":{"hostname":"mediabox","os":"Debian 13","cores":8},"mem_used_gb":8.2,"mem_total_gb":16,"disk_used_gb":610,"disk_total_gb":960,"temps":{"cpu":58.0},"fans":{},"load":[0.9,0.8,0.7],"gpus":{},"net_ifaces":["eth0"],"extra_fs":{},"series":[],"containers":[]}]}'
+    exit 0 ;;
+esac
+echo "preview: ssh is switched off" >&2
+exit 1

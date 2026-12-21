@@ -1,4 +1,8 @@
 import Rail, { SpaceTabs } from "./Rail";
+import SideMenu, { BottomTabs, SpacesList } from "./layoutA/SideMenu";
+import TasksPanel, { ThreadCard, type LiveRun } from "./layoutA/TasksPanel";
+import { SpaceHeader, SpacePanel, spaceTabKey, type SpaceTab } from "./layoutA/SpacePage";
+import { markScopeStarted, scopeSession, scopeStarted, setScopeSession, spaceByKey, useLayoutChoice, type SpaceA } from "./layoutA/spaces";
 import FitnessPage from "./features/fitness/FitnessPage";
 import LibraryPage from "./features/library/LibraryPage";
 import { useEffect, useRef, useState } from "react";
@@ -73,6 +77,7 @@ import TurnActions from "./TurnActions";
 import Login from "./Login";
 import "./App.css";
 import "./cyber.css";
+import "./layoutA/layoutA.css";
 
 /** Per-provider badge shown on assistant turns that carry `via` (see `Turn`'s doc comment —
  * only turns added this page session have it). `cloud: true` picks the amber cloud styling,
@@ -133,7 +138,10 @@ function isNarrowScreen(): boolean {
 function App() {
   const [loggedIn, setLoggedIn] = useState(() => !!getStoredApiToken());
   // Real URLs: / is Home, /needs, /b/<card>, /chat, /reports, /lessons, /settings (see router.ts).
-  const route = parseRoute(usePath());
+  const path = usePath();
+  const route = parseRoute(path);
+  const [layout] = useState(useLayoutChoice);
+  const layoutA = layout === "a";
   const needs = useNeeds(loggedIn);
   useNudges(loggedIn);
   const sessionsRef = useRef<SessionSummary[]>([]);
@@ -407,6 +415,61 @@ function App() {
     }
   }); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // Layout A: each space keeps its own conversation, shown on the space page's Chat tab. Opening that tab switches to
+  // the space's conversation (a new one the first time). A question asked in a space is queued and sent once the
+  // conversation is on screen; the first one carries a short note of what the space is about, and a local-only space
+  // (Money) sends /exit first so the whole conversation stays on the local model.
+  const space = route.name === "space" ? spaceByKey(route.key) : null;
+  const [spaceTab, setSpaceTabState] = useState<SpaceTab>("overview");
+  useEffect(() => {
+    if (space) setSpaceTabState(localStorage.getItem(spaceTabKey(space.key)) === "chat" ? "chat" : "overview");
+  }, [space?.key]); // eslint-disable-line react-hooks/exhaustive-deps
+  const setSpaceTab = (t: SpaceTab) => {
+    setSpaceTabState(t);
+    if (space) localStorage.setItem(spaceTabKey(space.key), t);
+  };
+  const spaceChat = layoutA && !!space && spaceTab === "chat";
+  const showChat = route.name === "chat" || spaceChat;
+  const [spaceQueue, setSpaceQueue] = useState<string[]>([]);
+  useEffect(() => {
+    if (!spaceChat || !space || sending) return;
+    const sid = scopeSession(space.key);
+    if (sid) {
+      if (sid !== getCurrentSessionId()) {
+        switchSession(sid);
+        setCurrentId(sid);
+        setError(null);
+        setHistory([]);
+        reloadHistory();
+        refreshEngines();
+      }
+    } else {
+      clearConversation();
+      const fresh = getCurrentSessionId();
+      if (fresh) setScopeSession(space.key, fresh);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [spaceChat, space?.key]);
+  useEffect(() => {
+    if (!spaceChat || !space || sending || remoteBusy || spaceQueue.length === 0) return;
+    if (getCurrentSessionId() !== scopeSession(space.key)) return;
+    const [next, ...rest] = spaceQueue;
+    setSpaceQueue(rest);
+    void send(next);
+  }); // eslint-disable-line react-hooks/exhaustive-deps
+  function askInSpace(sp: SpaceA, text: string) {
+    if (sending || remoteBusy) return;
+    if (route.name !== "space" || route.key !== sp.key) navigate(`/s/${sp.key}`);
+    localStorage.setItem(spaceTabKey(sp.key), "chat");
+    setSpaceTabState("chat");
+    const first = !scopeStarted(sp.key);
+    markScopeStarted(sp.key);
+    const msg = first ? `(This conversation is the ${sp.label} space: ${sp.scope}.) ${text}` : text;
+    setSpaceQueue(first && sp.local ? ["/exit", msg] : [msg]);
+  }
+  const liveRun: LiveRun = sending || remoteBusy
+    ? { title: history.filter((t) => t.role === "user").slice(-1)[0]?.content.slice(0, 80) || "Loki is working", status: liveStatus ?? (sending ? "working" : "working on another device"), elapsedSec, steps: live?.length ?? 0, onOpen: () => { if (!spaceChat) navigate(currentId ? `/chat/${encodeURIComponent(currentId)}` : "/chat"); } }
+    : null;
   // "/" suggestions: shown while the first word of the input is being typed.
   const slashQuery = !slashDismissed && /^\/[a-z0-9_-]*$/i.test(input) ? input.slice(1).toLowerCase() : null;
   const slashMatches =
@@ -789,11 +852,12 @@ function App() {
   }
 
   return (
-    <div className="loki-app has-rail">
-      <Rail route={route} data={needs.data} onTroubleshoot={() => setShowTroubleshoot(true)} />
+    <div className={layoutA ? `loki-app layout-a${route.name === "chat" || route.name === "space" ? "" : " la-wide"}` : "loki-app has-rail"}>
+      {layoutA ? <SideMenu route={route} path={path} data={needs.data} sessions={sessions} currentId={currentId} onNew={() => { if (sending) return; clearConversation(); navigate("/chat"); }} /> : <Rail route={route} data={needs.data} onTroubleshoot={() => setShowTroubleshoot(true)} />}
+      {layoutA && <BottomTabs route={route} path={path} data={needs.data} />}
       <div className="edge-art" aria-hidden="true" />
-      {route.name === "chat" && sidebarOpen && <div className="loki-sidebar-backdrop" onClick={closeDrawerIfNarrow} aria-hidden="true" />}
-      {route.name === "chat" && sidebarOpen && (
+      {!layoutA && route.name === "chat" && sidebarOpen && <div className="loki-sidebar-backdrop" onClick={closeDrawerIfNarrow} aria-hidden="true" />}
+      {!layoutA && route.name === "chat" && sidebarOpen && (
         <aside className="loki-sidebar">
           <div className="loki-sidebar-head">
             <button type="button" className="loki-new-chat" onClick={() => {
@@ -837,8 +901,18 @@ function App() {
     <RefreshContext.Provider value={needs.refresh}>
     <main className={`loki-shell ${route.name === "home" ? "loki-shell-home" : ""}`}>
       <Toast toast={toast} onClose={() => setToast(null)} />
-      {route.name !== "home" && <TopNav route={route} data={needs.data} onTroubleshoot={() => setShowTroubleshoot(true)} />}
-      {route.name === "home" && <SpaceTabs route={route} data={needs.data} onTroubleshoot={() => setShowTroubleshoot(true)} />}
+      {!layoutA && route.name !== "home" && <TopNav route={route} data={needs.data} onTroubleshoot={() => setShowTroubleshoot(true)} />}
+      {layoutA && space && <SpaceHeader sp={space} data={needs.data} tab={spaceTab} onTab={setSpaceTab} onAskInSpace={askInSpace} />}
+      {layoutA && route.name === "space" && !space && <div className="loki-empty">There's no space called "{route.key}".</div>}
+      {layoutA && route.name === "tasks" && <TasksPanel full data={needs.data} refresh={needs.refresh} onAsk={askLoki} run={liveRun} />}
+      {layoutA && route.name === "spaces" && <SpacesList data={needs.data} />}
+      {!spaceChat && space?.page.route === "brief" && <BriefingPage slug={space.page.slug} data={needs.data} onAsk={(p) => askInSpace(space, p)} />}
+      {!spaceChat && space?.page.route === "fitness" && <FitnessPage onAsk={(p) => askInSpace(space, p)} />}
+      {!spaceChat && space?.page.route === "library" && <LibraryPage onAsk={(p) => askInSpace(space, p)} />}
+      {!spaceChat && space?.page.route === "meeting" && <MeetingPage />}
+      {!spaceChat && space?.page.route === "maildash" && <MailDashboard />}
+      {!spaceChat && space?.page.route === "newsdash" && <NewsDashboard data={needs.data} onAsk={(p) => askInSpace(space, p)} />}
+      {!layoutA && route.name === "home" && <SpaceTabs route={route} data={needs.data} onTroubleshoot={() => setShowTroubleshoot(true)} />}
       {showTroubleshoot && <Troubleshoot onClose={() => setShowTroubleshoot(false)} />}
       {showCtx && ctxReport && currentId && (
         <ContextPanel sessionId={currentId} report={ctxReport} onClose={() => setShowCtx(false)} onChanged={setCtxReport} onCompact={() => void send("/compact")} />
@@ -862,10 +936,10 @@ function App() {
       {route.name === "lessons" && <Lessons />}
       {route.name === "settings" && <Settings />}
       {route.name === "library" && <LibraryPage path={route.path} onAsk={askLoki} />}
-      {route.name === "chat" && (
+      {showChat && (
         <>
       <div className="loki-chat-toolbar">
-        {!sidebarOpen && (
+        {!layoutA && !sidebarOpen && (
           <button type="button" className="loki-sidebar-toggle" onClick={toggleSidebar} title="Show conversations (Ctrl+B)" aria-label="Show conversations">
             <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2" /><path d="M9 4v16M14 10l2 2-2 2" /></svg>
             Conversations
@@ -910,7 +984,10 @@ function App() {
       )}
       <UiSendContext.Provider value={(t: string) => void send(t)}>
       <div className="loki-messages">
-        {visibleHistory.length === 0 && clearedCount === 0 && !live && (
+        {spaceChat && visibleHistory.length === 0 && clearedCount === 0 && !live && space && (
+          <div className="loki-empty">This is the {space.label} chat. Ask anything about {space.scope.split(":")[0]}; it stays in this space{space.local ? " and on the local model" : ""}.</div>
+        )}
+        {!spaceChat && visibleHistory.length === 0 && clearedCount === 0 && !live && (
           <ChatLanding sessions={sessions} onSuggest={(t) => setInput(t)} />
         )}
         {visibleHistory.length === 0 && clearedCount > 0 && (
@@ -943,7 +1020,15 @@ function App() {
             )}
           </div>
         ))}
-        {(sending || remoteBusy) && (
+        {layoutA && (sending || remoteBusy) && (
+          <div className="loki-turn loki-turn-assistant loki-live">
+            <div className="loki-turn-role">Loki</div>
+            <ThreadCard status={liveStatus ?? ""} elapsedSec={elapsedSec} steps={live?.length ?? 0} remote={!sending} onStop={!sending ? stop : undefined}>
+              {live && live.length > 0 && <BlockList blocks={live} onAnswer={answerPermission} />}
+            </ThreadCard>
+          </div>
+        )}
+        {!layoutA && (sending || remoteBusy) && (
           <div className="loki-turn loki-turn-assistant loki-live">
             <div className="loki-turn-role">Loki</div>
             {liveStatus && <div className="loki-turn-note">{liveStatus}</div>}
@@ -1209,6 +1294,9 @@ function App() {
         </>
       )}
     </main>
+    {layoutA && (space
+      ? <SpacePanel sp={space} data={needs.data} onTroubleshoot={() => setShowTroubleshoot(true)} onAsk={(t) => askInSpace(space, t)} />
+      : route.name === "chat" && <TasksPanel data={needs.data} refresh={needs.refresh} onAsk={askLoki} run={liveRun} />)}
     </RefreshContext.Provider>
     </RunContext.Provider>
     <CaptureDock />

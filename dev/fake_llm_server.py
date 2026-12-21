@@ -5,9 +5,11 @@
 - model == "bad" and the request carries `tools` -> HTTP 429 (simulates quota exhaustion).
 - Everything else -> "<model> answered".
 - /v1/embeddings -> a fixed 8-dim vector.
+- FAKE_LLM_DELAY=<seconds> slows ordinary replies (off by default).
+- FAKE_LLM_OLLAMA=1 also answers Ollama-style POST /api/chat (layout preview; off by default).
 Usage: fake_llm_server.py [port]
 """
-import json, sys
+import json, os, sys, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 class H(BaseHTTPRequestHandler):
@@ -18,9 +20,28 @@ class H(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(b))); self.end_headers(); self.wfile.write(b)
     def do_POST(self):
         body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))) or b"{}")
+        if os.environ.get("FAKE_LLM_OLLAMA") == "1" and self.path.endswith("/api/chat"):
+            # Preview only: answer in Ollama's /api/chat format (one JSON object, or NDJSON when streaming).
+            openai_send, stream = self._send, body.get("stream", False)
+            def ollama_send(code, obj):
+                if code != 200 or "choices" not in obj:
+                    return openai_send(code, obj)
+                msg = obj["choices"][0]["message"]
+                for c in msg.get("tool_calls") or []:
+                    c["function"]["arguments"] = json.loads(c["function"]["arguments"] or "{}")
+                done = {"model": body.get("model"), "message": {"role": "assistant", "content": ""}, "done": True, "prompt_eval_count": 10, "eval_count": 5}
+                if not stream:
+                    return openai_send(200, {**done, "message": msg})
+                lines = (json.dumps({"model": body.get("model"), "message": msg, "done": False}) + "\n" + json.dumps(done) + "\n").encode()
+                self.send_response(200); self.send_header("Content-Type", "application/x-ndjson")
+                self.send_header("Content-Length", str(len(lines))); self.end_headers(); self.wfile.write(lines)
+            self._send = ollama_send
         if self.path.endswith("/embeddings"):
             return self._send(200, {"data": [{"embedding": [0.1] * 8, "index": 0}]})
         msgs = body.get("messages", [])
+        # FAKE_LLM_DELAY=<seconds> makes ordinary replies slow, so a "working" state can be seen (layout preview). Off by default.
+        if not any("privacy gate" in (m.get("content") or "") for m in msgs if m.get("role") == "system"):
+            time.sleep(float(os.environ.get("FAKE_LLM_DELAY", "0") or 0))
         if any("privacy gate" in (m.get("content") or "") for m in msgs if m.get("role") == "system"):
             text = "CLOUD"
         elif body.get("model") == "bad" and body.get("tools"):
