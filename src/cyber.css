@@ -604,3 +604,16 @@ p.fit-li::before { content: "• "; color: var(--text-faint); }
 .fit-next { margin-bottom: 12px; }
 .fit-next .fit-sess { width: 100%; }
 .fit-energy { font-size: 13px; color: var(--text-dim); margin: 8px 0 0; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+
+/* News: the alerts behind a count (hazard alerts, conflict events, thermal anomalies), opened by clicking the count. */
+.nw-layerlist{margin:8px 0 14px;border:1px solid var(--line, #24302b);border-radius:10px;padding:10px 12px;max-height:340px;overflow:auto}
+.nw-layerlist-h{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:6px}
+.nw-layerrow{display:flex;align-items:center;gap:10px;border-top:1px solid var(--line, #24302b);padding:6px 0}
+.nw-layerpick{flex:1;display:flex;flex-direction:column;align-items:flex-start;gap:2px;text-align:left;background:none;border:0;color:inherit;padding:4px 0;cursor:pointer;min-height:44px}
+.nw-layerpick span{font-size:13px;opacity:.75}
+.nw-layerrow a{font-size:13px;flex:none}
+/* Meetings: "start from a template" row in the New pack form. */
+.mt-templates{margin:6px 0 10px}
+.mt-templates small{display:block;opacity:.75;margin-bottom:4px}
+.mt-templates div{display:flex;flex-wrap:wrap;gap:4px 14px}
+.mt-templates .mt-link{min-height:44px}

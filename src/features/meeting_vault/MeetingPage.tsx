@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import packTemplates from "./packTemplates.json";
 import { Markdown } from "../../Blocks";
 import { navigate } from "../../router";
 import { meetingApi, saveMeetingToVault, startMeeting, stopMeeting, useMeetingRecorder } from "./meetingRecorder";
@@ -420,6 +421,14 @@ function PackDrawer({ packs, onClose }: { packs: Pack[]; onClose: () => void }) 
           </select>
         </div>
         {msg && <p className="mt-dim">{msg}</p>}
+        {id === null && (
+          <div className="mt-templates">
+            <small>Start from a template, then change anything and save. Add the documents after saving.</small>
+            <div>{PACK_TEMPLATES.map((t) => (
+              <button type="button" key={t.name} className="mt-link" onClick={() => { setForm({ id: 0, ...t }); setMsg(`Filled in from “${t.name}”. Change anything, then Save pack.`); }}>{t.name}</button>
+            ))}</div>
+          </div>
+        )}
         {form && (
           <div className="mt-pack-form">
             <label>Name<input value={form.name} onChange={(e) => setForm({ ...form, name: e.currentTarget.value })} /></label>
@@ -451,6 +460,9 @@ function PackDrawer({ packs, onClose }: { packs: Pack[]; onClose: () => void }) 
     </div>
   );
 }
+
+/** Ready-made packs for common meetings; picking one fills in the New pack form (packTemplates.json). */
+const PACK_TEMPLATES: Omit<Pack, "id">[] = packTemplates;
 
 /** A small pill on every other page while a meeting is recording: the elapsed time, and a tap back to it. */
 export function MeetingPill({ onMeetingPage }: { onMeetingPage: boolean }) {

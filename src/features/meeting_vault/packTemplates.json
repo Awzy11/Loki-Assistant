@@ -1,0 +1,42 @@
+[
+  {
+    "name": "School Lecture",
+    "purpose": "Capture a Command and Staff College lecture: the speaker's main argument, the supporting points and examples, and what it means for the lesson's learning outcomes, so the notes are ready for seminar and later papers.",
+    "deliverables": "1) Speaker, title and lesson number. 2) The thesis in one or two sentences. 3) Main points in order, each with its evidence or example. 4) Quotes worth keeping, word for word, with the time. 5) Links to the lesson card's questions and learning outcomes. 6) Questions to bring to seminar. 7) Readings or sources the speaker named.",
+    "agenda": "Introduction of the speaker -> Lecture (main points in order) -> Questions and answers -> Closing remarks",
+    "glossary": "COA: C O A, C.O.A.\nJIPOE: J I P O E\nMCPP: M C P P\nOPT: O P T\nCCIR: C C I R\nPMESII: P M E S I I\nDIME: D I M E\nMAGTF: mag taff, mag-taff\nEMLCOA: E M L C O A\nEMDCOA: E M D C O A",
+    "engine": ""
+  },
+  {
+    "name": "School Seminar",
+    "purpose": "Capture a Command and Staff College conference group seminar: the questions the faculty advisor asked, the positions classmates took, where the group agreed or disagreed, and what you said, so you can follow up and use it in papers.",
+    "deliverables": "1) Lesson and seminar topic. 2) Each discussion question with the main answers given, by speaker where named. 3) Points of agreement and of disagreement. 4) The faculty advisor's own points and any guidance for upcoming work. 5) What you contributed. 6) Taskings, due dates and follow-ups. 7) Ideas worth a paper or a permanent note.",
+    "agenda": "Opening and admin -> Discussion questions from the lesson card, in order -> Faculty advisor's wrap-up -> Admin and taskings",
+    "glossary": "COA: C O A, C.O.A.\nJIPOE: J I P O E\nMCPP: M C P P\nOPT: O P T\nCCIR: C C I R\nPMESII: P M E S I I\nDIME: D I M E\nMAGTF: mag taff, mag-taff\nJRAP: J R A P",
+    "engine": ""
+  },
+  {
+    "name": "OPT planning session",
+    "purpose": "Capture an operational planning team working session: decisions made, products assigned and due, open questions for the commander or faculty, and changes to the plan, so the team's estimates and slides stay current.",
+    "deliverables": "1) Planning step and products being worked. 2) Decisions made and who made them. 3) Assignments: product, owner, due time. 4) Requests for information and open questions, with who owns each. 5) Changes to assumptions, COAs, decision points or CCIRs. 6) What goes in the next brief.",
+    "agenda": "Where we are in the planning process -> Updates by section -> Product work -> Decisions and assignments -> Next brief and due-outs",
+    "glossary": "COA: C O A, C.O.A.\nJIPOE: J I P O E\nMCPP: M C P P\nOPT: O P T\nCCIR: C C I R\nRFI: R F I\nEMLCOA: E M L C O A\nEMDCOA: E M D C O A\nCONOPS: con ops\nFRAGO: frag O, frag-o",
+    "engine": ""
+  },
+  {
+    "name": "Research mentor meeting",
+    "purpose": "Capture a meeting with a research mentor or faculty advisor about a research paper: feedback on the draft, changes to the question or argument, sources suggested, and the next deadline, kept in the mentor's own words where they matter.",
+    "deliverables": "1) Paper and draft version discussed. 2) Feedback point by point, in the mentor's words where it matters. 3) Changes agreed to the research question, thesis or structure. 4) Sources or people suggested. 5) Next steps with dates. 6) Questions still open.",
+    "agenda": "Status since last meeting -> Feedback on the draft -> Research question and argument -> Sources -> Next steps and deadline",
+    "glossary": "research project: J R A P\nMCU: M C U",
+    "engine": ""
+  },
+  {
+    "name": "Guest speaker or senior leader Q&A",
+    "purpose": "Capture a talk or question-and-answer session with a guest speaker or senior leader: their key messages, the questions asked and their answers, and any guidance worth acting on.",
+    "deliverables": "1) Speaker and role. 2) Key messages in order. 3) Each question asked and the answer given. 4) Guidance or advice worth acting on. 5) Quotes worth keeping, word for word, with the time.",
+    "agenda": "Introduction -> Remarks -> Questions and answers -> Closing",
+    "glossary": "",
+    "engine": ""
+  }
+]

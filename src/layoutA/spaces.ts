@@ -22,7 +22,7 @@ export const SPACES_A: SpaceA[] = [
   { key: "fitness", label: "Fitness", icon: "fitness", kind: "rhythm", page: { route: "fitness" }, scope: "fitness: training, sessions and records" },
   { key: "library", label: "Library", icon: "library", page: { route: "library" }, scope: "library: reading and saved sources" },
   { key: "meetings", label: "Meetings", icon: "meeting", page: { route: "meeting" }, scope: "meetings: recordings and notes" },
-  { key: "mail", label: "Mail", icon: "mail", kind: "mail", page: { route: "maildash" }, scope: "mail: the inbox and what needs a reply" },
+  { key: "mail", label: "Mail", icon: "mail", kind: "mail", page: { route: "maildash" }, scope: "mail: the inbox and what needs a reply", local: true },
   { key: "news", label: "News", icon: "news", kind: "news", page: { route: "newsdash" }, scope: "news: today's stories and topics" },
 ];
 
@@ -58,5 +58,5 @@ export const markScopeStarted = (k: string) => localStorage.setItem(`loki.space.
 export function useLayoutChoice(): "a" | "classic" {
   const q = new URLSearchParams(window.location.search).get("layout");
   if (q === "a" || q === "classic") localStorage.setItem("loki.layout", q);
-  return localStorage.getItem("loki.layout") === "a" ? "a" : "classic";
+  return localStorage.getItem("loki.layout") === "classic" ? "classic" : "a";
 }

@@ -26,6 +26,7 @@ export default function NewsDashboard({ data, onAsk }: { data: NeedsYou | null; 
   const [picked, setPicked] = useState<string | null>(null);
   const [focus, setFocus] = useState<GlobeFocus | null>(null);
   const [spin, setSpin] = useState(false);
+  const [openLayer, setOpenLayer] = useState<"hazards" | "conflict" | "fires" | null>(null);
   const [error, setError] = useState("");
 
   const loadDay = useCallback(async (d: string) => {
@@ -124,10 +125,35 @@ export default function NewsDashboard({ data, onAsk }: { data: NeedsYou | null; 
         { n: shown.length, label: all.length === shown.length ? "Stories on the globe" : `Stories shown of ${all.length}`, onClick: () => { setF({ cat: new Set(), src: new Set(), prec: new Set() }); setQ(""); } },
         { n: new Set(shown.map((e) => e.category)).size, label: "Regions and topics" },
         { n: new Set(shown.map((e) => e.source)).size, label: "Sources" },
-        { n: layerCount("hazards"), label: "Hazard alerts", tone: layerCount("hazards") ? "warn" : "" },
-        { n: layerCount("conflict"), label: "Conflict events", tone: layerCount("conflict") ? "bad" : "" },
-        { n: layerCount("fires"), label: "Thermal anomalies" },
+        { n: layerCount("hazards"), label: "Hazard alerts", tone: layerCount("hazards") ? "warn" : "", onClick: () => setOpenLayer((o) => (o === "hazards" ? null : "hazards")) },
+        { n: layerCount("conflict"), label: "Conflict events", tone: layerCount("conflict") ? "bad" : "", onClick: () => setOpenLayer((o) => (o === "conflict" ? null : "conflict")) },
+        { n: layerCount("fires"), label: "Thermal anomalies", onClick: () => setOpenLayer((o) => (o === "fires" ? null : "fires")) },
       ]} />
+      {openLayer && (() => {
+        // The alerts behind a count: each one's details, a link when the source gives one, and a click to show it on the globe.
+        const k = openLayer, tag = k === "hazards" ? "h" : k === "conflict" ? "c" : "f";
+        const items = chosen.flatMap((d) => (d.layers?.[k] ?? []).map((x, i) => ({ d, x, i })));
+        const title = k === "hazards" ? "Hazard alerts (GDACS)" : k === "conflict" ? "Conflict events (UCDP)" : "Thermal anomalies (NASA FIRMS)";
+        return (
+          <section className="nw-layerlist" aria-label={title}>
+            <div className="nw-layerlist-h"><b>{title}</b><button type="button" className="loki-chipbtn" onClick={() => setOpenLayer(null)}>Close</button></div>
+            {items.length === 0 && <p className="loki-home-note">None on the days shown.</p>}
+            {items.map(({ d, x, i }) => {
+              const a = x as { lat: number; lon: number; name?: string; alert?: string; url?: string; deaths?: number; where?: string; note?: string; date?: string; dates?: string; frp_mw?: number };
+              const head = k === "hazards" ? a.name : k === "conflict" ? `${a.where ?? "Unknown place"}: ${a.deaths ?? 0} deaths (best estimate)` : `${a.frp_mw ?? "?"} MW`;
+              const sub = k === "hazards" ? `${a.alert ?? ""} alert` : k === "conflict" ? `${a.date ?? d.date}. ${a.note ?? ""}` : `${a.dates ?? d.date}. ${a.note ?? ""}`;
+              return (
+                <div key={`${d.date}:${tag}${i}`} className="nw-layerrow">
+                  <button type="button" className="nw-layerpick" onClick={() => { setPicked(`${d.date}:${tag}${i}`); setFocus({ lon: a.lon, lat: a.lat, nonce: Date.now() }); if (view !== "globe") setView("globe"); }}>
+                    <b>{head}</b><span>{sub} · {d.date}</span>
+                  </button>
+                  {a.url && <a href={a.url} target="_blank" rel="noreferrer">Source</a>}
+                </div>
+              );
+            })}
+          </section>
+        );
+      })()}
 
       <div className="mx-slicer nw-toggle" role="tablist" aria-label="News view">
         {(["globe", "list"] as const).map((v) => (

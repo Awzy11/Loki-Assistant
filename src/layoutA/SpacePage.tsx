@@ -134,15 +134,25 @@ export function SpacePanel({ sp, data, onTroubleshoot, onAsk }: { sp: SpaceA; da
         {sp.key === "library" && <LibrarySection />}
         {sp.key === "meetings" && <MeetingsSection />}
         {sp.local && <p className="spp-note">Shown from this computer's own data. Nothing here is sent to a cloud model, and this space's chat stays local.</p>}
-        {sp.key === "homelab" && (
+        {sp.key === "homelab" && (() => {
+          // The centre already shows every system; this panel shows only what needs a look, then the actions.
+          const look = rows.filter((r) => r.status === "warn" || r.status === "fail");
+          return (
+            <section className="spp-sec">
+              <h2 className="spp-h">Needs a look</h2>
+              {look.length ? look.map((r, i) => (
+                <div key={i} className="spp-row">
+                  <span className={`sm-dot ${r.status === "fail" ? "bad" : "warn"}`} />
+                  <span className="spp-k">{r.head}</span>
+                  <span className="spp-v" title={r.text}>{r.text}</span>
+                </div>
+              )) : <div className="tp-empty">Nothing needs a look{backup ? ` · last backup ${backup.ok ? "ok" : "needs a check"}` : ""}.</div>}
+            </section>
+          );
+        })()}
+        {sp.key !== "homelab" && systems.length > 0 && (
           <section className="spp-sec">
-            <h2 className="spp-h">Backups</h2>
-            <div className="spp-row"><span className={`sm-dot ${!backup ? "dim" : backup.ok ? "ok" : "warn"}`} /><span className="spp-k">Restic</span><span className="spp-v">{backup?.text ?? "no data"}</span></div>
-          </section>
-        )}
-        {systems.length > 0 && (
-          <section className="spp-sec">
-            <h2 className="spp-h">{sp.key === "homelab" ? "Systems" : sp.key === "mail" || sp.key === "news" ? "Items" : "Now"}</h2>
+            <h2 className="spp-h">{sp.key === "mail" || sp.key === "news" ? "Items" : "Now"}</h2>
             {systems.slice(0, 12).map((r, i) => (
               <div key={i} className="spp-row">
                 <span className={`sm-dot ${r.status === "fail" ? "bad" : r.status === "warn" ? "warn" : r.status === "ok" ? "ok" : "dim"}`} />
@@ -155,7 +165,7 @@ export function SpacePanel({ sp, data, onTroubleshoot, onAsk }: { sp: SpaceA; da
         {!b && rows.length === 0 && !["fitness", "library", "meetings"].includes(sp.key) && <div className="tp-empty">No status for this space yet.</div>}
         {shortcuts.length > 0 && (
           <section className="spp-sec">
-            <h2 className="spp-h">Shortcuts</h2>
+            <h2 className="spp-h">{sp.key === "homelab" ? "Actions" : "Shortcuts"}</h2>
             <div className="spp-shorts">{shortcuts.map((s) => <button type="button" key={s.label} className="loki-chipbtn" onClick={s.go}>{s.label}</button>)}</div>
           </section>
         )}

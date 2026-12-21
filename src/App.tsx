@@ -1,6 +1,7 @@
 import Rail, { SpaceTabs } from "./Rail";
 import SideMenu, { BottomTabs, SpacesList } from "./layoutA/SideMenu";
 import TasksPanel, { ThreadCard, type LiveRun } from "./layoutA/TasksPanel";
+import { pageContext, stripPageContext } from "./layoutA/pageContext";
 import { SpaceHeader, SpacePanel, spaceTabKey, type SpaceTab } from "./layoutA/SpacePage";
 import { markScopeStarted, scopeSession, scopeStarted, setScopeSession, spaceByKey, useLayoutChoice, type SpaceA } from "./layoutA/spaces";
 import FitnessPage from "./features/fitness/FitnessPage";
@@ -244,7 +245,7 @@ function App() {
         // A turn that outlived our connection is still running server-side: show it as busy;
         // the mirror below reattaches and `done` reloads the finished reply.
         if (abortRef.current === null) setRemoteBusy(busy);
-        setHistory(turns);
+        setHistory(turns.map((t) => (t.role === "user" ? { ...t, content: stripPageContext(t.content) } : t)));
         // Clamp to `turns.length` in case the marker is stale (e.g. left over from a
         // session that got reset) — never hide a turn count larger than what actually exists.
         setClearedCount(Math.min(getScreenClearMarker(getCurrentSessionId()), turns.length));
@@ -447,6 +448,11 @@ function App() {
       clearConversation();
       const fresh = getCurrentSessionId();
       if (fresh) setScopeSession(space.key, fresh);
+      // A local-only space's new conversation starts with /exit, however it was opened.
+      if (space.local) {
+        markScopeStarted(space.key);
+        setSpaceQueue((q) => (q[0] === "/exit" ? q : ["/exit", ...q]));
+      }
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [spaceChat, space?.key]);
@@ -464,8 +470,7 @@ function App() {
     setSpaceTabState("chat");
     const first = !scopeStarted(sp.key);
     markScopeStarted(sp.key);
-    const msg = first ? `(This conversation is the ${sp.label} space: ${sp.scope}.) ${text}` : text;
-    setSpaceQueue(first && sp.local ? ["/exit", msg] : [msg]);
+    setSpaceQueue(first && sp.local ? ["/exit", text] : [text]);
   }
   const liveRun: LiveRun = sending || remoteBusy
     ? { title: history.filter((t) => t.role === "user").slice(-1)[0]?.content.slice(0, 80) || "Loki is working", status: liveStatus ?? (sending ? "working" : "working on another device"), elapsedSec, steps: live?.length ?? 0, onOpen: () => { if (!spaceChat) navigate(currentId ? `/chat/${encodeURIComponent(currentId)}` : "/chat"); } }
@@ -783,8 +788,10 @@ function App() {
     let blocks: Block[] = [];
     let finished = false;
     try {
+      // A space's chat answers from its page: the page's current data goes in front of the question (not shown here).
+      const page = spaceChat && space && !message.startsWith("/") && (!space.local || forceLocal) ? await pageContext(space, needs.data) : "";
       await streamMessage(
-        message,
+        page + message,
         images,
         (ev) => {
           blocks = liveRef.current; // approvals answered by click update this ref between events
