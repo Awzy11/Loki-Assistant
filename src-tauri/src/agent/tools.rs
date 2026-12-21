@@ -82,7 +82,13 @@ const DEFAULT_PINNED: &[&str] = &[
     "mcp__obsidian__obsidian_get_periodic_note",
     // Pinned because models otherwise invent weather tool names.
     WEATHER_TOOL,
+    // NDU Digital Commons (JFQ, PRISM, NDU Press, INSS, theses) through the OSINT server's local
+    // index. Pinned so the model searches it directly instead of guessing at web pages. Its results
+    // are outside content and read-only like every other `mcp__osint__*` tool.
+    NDU_SEARCH_TOOL,
 ];
+
+const NDU_SEARCH_TOOL: &str = "mcp__osint__ndu_search";
 
 const WEATHER_TOOL: &str = "mcp__openweather__weather";
 
@@ -1923,5 +1929,60 @@ mod weather_tests {
         assert_eq!(a, json!({"city": "Tokyo", "units": "c"}));
         assert_eq!(r.resolve(WEATHER_TOOL, &json!({"city": "Tokyo"})).1["units"], "f");
         assert_eq!(r.resolve("read_file", &json!({"path": "a.md"})).1, json!({"path": "a.md"}));
+    }
+}
+
+#[cfg(test)]
+mod ndu_tests {
+    use super::*;
+    use crate::mcp_hub::{McpHub, McpTool};
+
+    fn hub_with(names: &[&str]) -> Arc<McpHub> {
+        let hub = McpHub::new(vec![]);
+        hub.set_tools_for_test(
+            names
+                .iter()
+                .map(|n| McpTool {
+                    server: "osint".into(),
+                    name: n.to_string(),
+                    full_name: format!("mcp__osint__{n}"),
+                    description: "Search NDU Digital Commons".into(),
+                    schema: json!({"type":"object","properties":{"query":{"type":"string"}}}),
+                })
+                .collect(),
+        );
+        hub
+    }
+
+    fn names(r: &ToolRegistry) -> Vec<String> {
+        r.definitions().into_iter().map(|d| d.function.name).collect()
+    }
+
+    #[test]
+    fn ndu_search_is_offered_when_the_osint_server_has_it() {
+        let r = ToolRegistry::with_mcp(hub_with(&["ndu_search", "ndu_record"]), ToolPolicy::new(&[]), vec![]);
+        let n = names(&r);
+        assert!(n.iter().any(|x| x == NDU_SEARCH_TOOL));
+        // Only the search is pinned; the record lookup stays behind search_tools / call_tool.
+        assert!(!n.iter().any(|x| x == "mcp__osint__ndu_record"));
+    }
+
+    #[test]
+    fn missing_ndu_search_is_skipped_quietly() {
+        let r = ToolRegistry::with_mcp(hub_with(&[]), ToolPolicy::new(&[]), vec![]);
+        assert!(!names(&r).iter().any(|x| x == NDU_SEARCH_TOOL));
+        // An explicit pinned list in config.toml replaces the defaults, as before.
+        let r = ToolRegistry::with_mcp(hub_with(&["ndu_search"]), ToolPolicy::new(&[]), vec![WEATHER_TOOL.to_string()]);
+        assert!(!names(&r).iter().any(|x| x == NDU_SEARCH_TOOL));
+    }
+
+    #[test]
+    fn ndu_tools_are_free_reads_and_count_as_outside_content() {
+        let r = ToolRegistry::with_mcp(hub_with(&["ndu_search", "ndu_record"]), ToolPolicy::new(&[]), vec![]);
+        let safety = crate::config::SafetyConfig::default();
+        for name in [NDU_SEARCH_TOOL, "mcp__osint__ndu_record"] {
+            assert_eq!(r.tier_of(name), Tier::Ambient, "{name}");
+            assert!(crate::safety::from_outside(&safety, name, &json!({"query": "gray zone"})), "{name}");
+        }
     }
 }

@@ -120,6 +120,12 @@ pub struct McpHub {
 }
 
 impl McpHub {
+    /// Tests elsewhere in the crate need a hub that already lists some tools.
+    #[cfg(test)]
+    pub(crate) fn set_tools_for_test(&self, tools: Vec<McpTool>) {
+        *self.tools.write().unwrap() = tools;
+    }
+
     pub fn new(specs: Vec<ServerSpec>) -> Arc<Self> {
         let status = specs
             .iter()

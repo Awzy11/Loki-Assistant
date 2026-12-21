@@ -136,7 +136,7 @@ fn is_command(name: &str) -> bool {
     matches!(short(name), "remote_run_command" | "device_run_command")
 }
 
-/// Names that point at the finance stack (the Ledger at finance.home, its SQLite copy, Firefly III, the SimpleFIN link) wherever
+/// Names that point at the finance stack (the Ledger at finance.example, its SQLite copy, Firefly III, the SimpleFIN link) wherever
 /// they appear. Finance is Tier 3: only local models may see it, and the name-based SENSITIVE list does not cover a command,
 /// a browser or a file tool that reaches it by address.
 const FINANCE_MARKERS: &[&str] = &[
@@ -192,7 +192,7 @@ pub fn touches_finance(name: &str, args: &Value) -> bool {
 }
 
 /// Why a finance call is refused on a cloud model; also shown to Claude Code when its own tools try.
-pub const FINANCE_REFUSAL: &str = "financial data (the Ledger, Firefly III, SimpleFIN) stays on local models; this model is a cloud model, so the call was refused. Ask the user to look at finance.home, or switch to a local engine";
+pub const FINANCE_REFUSAL: &str = "financial data (the Ledger, Firefly III, SimpleFIN) stays on local models; this model is a cloud model, so the call was refused. Ask the user to look at finance.example, or switch to a local engine";
 
 /// Trusted mode: everything runs except private-data reads and outward or hard-to-undo actions, which ask
 /// (a saved "always allow" can answer); commands ask again once outside content is in the conversation.

@@ -510,7 +510,7 @@ mod workspace_tests {
         assert!(!r.is_allowed("remote_run_command", &run("cd /home/user/Work/proj && cp x /tmp/y")));
         assert!(!r.is_allowed("remote_run_command", &run("make build")), "no folder named, so it asks");
         assert!(!r.is_allowed("remote_run_command", &run("cd /home/user/Work/proj && rm -rf build")));
-        assert!(!r.is_allowed("remote_run_command", &json!({"host": "hub", "command": "touch /home/user/Work/proj/a"})), "other host");
+        assert!(!r.is_allowed("remote_run_command", &json!({"host": "lab-server", "command": "touch /home/user/Work/proj/a"})), "other host");
     }
 
     #[test]
@@ -523,10 +523,10 @@ mod workspace_tests {
         let dir = std::env::temp_dir().join(format!("loki-ws-test-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let a = PermissionRules::load(dir.join("always_allow.json"));
-        a.trust_workspace("hub", "/home/user/p/q", None).unwrap();
-        a.trust_workspace("hub", "/home/user/p/s", Some(std::time::Duration::from_secs(60))).unwrap();
+        a.trust_workspace("lab-server", "/home/user/p/q", None).unwrap();
+        a.trust_workspace("lab-server", "/home/user/p/s", Some(std::time::Duration::from_secs(60))).unwrap();
         let b = PermissionRules::load(dir.join("always_allow.json"));
-        assert_eq!(b.trusted_workspaces(), vec![("hub".to_string(), "/home/user/p/q".to_string(), None)]);
+        assert_eq!(b.trusted_workspaces(), vec![("lab-server".to_string(), "/home/user/p/q".to_string(), None)]);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
