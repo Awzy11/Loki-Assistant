@@ -3,8 +3,8 @@
 //!
 //! Safety rules the rest of Loki relies on: only tools the settings list are condensed (never file reads or note contents, which a
 //! model may need to quote or edit exactly), the full result is kept server-side for `{{result:tool}}` pipes so a write can still use
-//! it, and any failure falls back to the untouched result. Email and finance never get here: they are local-only and never reach a
-//! cloud model in the first place.
+//! it, and any failure falls back to the untouched result. Email never gets here: it is local-only and never reaches a cloud model in
+//! the first place. Finance figures may (2026-12-21 policy); direct access to the finance systems is refused by `safety`.
 
 use crate::agent::tools::local_provider;
 use crate::config::HierarchyConfig;

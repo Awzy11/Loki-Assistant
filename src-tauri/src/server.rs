@@ -645,9 +645,12 @@ struct BridgeDeviceRequest {
 /// Called by `loki-bridge-mcp` (the helper the Claude CLI is spawned with) when Claude uses a
 /// `device_*` tool. Asks the session's client to run it, prompting first for writes/commands.
 async fn bridge_device(State(core): State<Arc<Core>>, Json(req): Json<BridgeDeviceRequest>) -> Json<serde_json::Value> {
-    // Device tools reach this route from Claude Code turns only (a cloud model): no financial data.
+    // Device tools reach this route from Claude Code turns only (a cloud model): no direct access to finance systems or health accounts.
     if crate::safety::touches_finance(&req.name, &req.input) {
         return Json(serde_json::json!({ "content": format!("refused: {}", crate::safety::FINANCE_REFUSAL), "is_error": true }));
+    }
+    if crate::safety::touches_health_account(&req.name) {
+        return Json(serde_json::json!({ "content": format!("refused: {}", crate::safety::HEALTH_REFUSAL), "is_error": true }));
     }
     match core.bridge().device_call(&req.session_id, &req.name, &req.input, true).await {
         Ok(content) => Json(serde_json::json!({ "content": content, "is_error": false })),
@@ -666,10 +669,14 @@ struct BridgePermissionRequest {
 /// Backs Claude Code's `--permission-prompt-tool`: any tool outside the headless allowlist
 /// lands here, the user is asked, and the reply is the allow/deny JSON the CLI expects.
 async fn bridge_permission(State(core): State<Arc<Core>>, Json(req): Json<BridgePermissionRequest>) -> Json<serde_json::Value> {
-    // Only Claude Code (a cloud model) asks through here, so a call that reaches financial data is refused without asking.
+    // Only Claude Code (a cloud model) asks through here, so a call that reaches the finance systems or a health account is refused without asking.
     if crate::safety::touches_finance(&req.tool_name, &req.input) {
         eprintln!("[loki-debug] bridge: refused '{}' (reaches financial data; cloud model)", req.tool_name);
         return Json(crate::bridge::permission_refusal(crate::safety::FINANCE_REFUSAL));
+    }
+    if crate::safety::touches_health_account(&req.tool_name) {
+        eprintln!("[loki-debug] bridge: refused '{}' (health account; cloud model)", req.tool_name);
+        return Json(crate::bridge::permission_refusal(crate::safety::HEALTH_REFUSAL));
     }
     let allow = core.bridge().request_permission(&req.session_id, &req.tool_name, &req.input).await;
     Json(crate::bridge::permission_decision(allow, &req.input))

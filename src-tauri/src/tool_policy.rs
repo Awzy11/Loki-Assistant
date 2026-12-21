@@ -141,8 +141,9 @@ pub const TIER01_ALLOWED_TOOLS: &[&str] = &[
     "mcp__spotify__setVolume",
     "mcp__spotify__adjustVolume",
     "mcp__spotify__addToQueue",
-    // Samsung Health — Tier 0, all tools (data quality unreliable per CLAUDE.md — read
-    // freely, trust cautiously).
+    // Samsung Health — Tier 0 for local models (data quality unreliable — trust cautiously). The connection is account
+    // access, so `safety::check` refuses it for cloud models and `claude.rs` drops it from Claude's
+    // servers and allowlist (2026-12-21 policy).
     "mcp__samsung-health__get_health_summary",
     "mcp__samsung-health__get_recovery_trend",
     "mcp__samsung-health__get_today_health",

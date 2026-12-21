@@ -192,7 +192,18 @@ pub fn touches_finance(name: &str, args: &Value) -> bool {
 }
 
 /// Why a finance call is refused on a cloud model; also shown to Claude Code when its own tools try.
-pub const FINANCE_REFUSAL: &str = "financial data (the Ledger, Firefly III, SimpleFIN) stays on local models; this model is a cloud model, so the call was refused. Ask the user to look at finance.example, or switch to a local engine";
+/// Policy (2026-12-21): a cloud model may read finance figures Loki hands it (page data, summaries, transactions read-only), but
+/// never reaches the accounts themselves: no logins, tokens, Ledger or Firefly writes, or commands, files and browsers that reach them.
+pub const FINANCE_REFUSAL: &str = "Loki doesn't give a cloud model direct access to the finance systems (the Ledger, Firefly III, SimpleFIN, money.db); this call would reach them, so it was refused. Cloud models may read the figures Loki shows: ask from the Money page, or ask the user";
+
+/// Why a health-account call is refused on a cloud model. The Samsung Health connection is the account itself; health numbers
+/// reach a cloud model only through Loki's pages or the vault.
+pub const HEALTH_REFUSAL: &str = "Loki doesn't give a cloud model direct access to health accounts (Samsung Health); this call would reach one, so it was refused. Cloud models may read the health numbers Loki shows: ask from the Fitness page or the vault";
+
+/// True for a tool that talks to a health account directly (the Samsung Health connection), as opposed to Loki's own pages and the vault.
+pub fn touches_health_account(name: &str) -> bool {
+    name.to_ascii_lowercase().contains("samsung")
+}
 
 /// Trusted mode: everything runs except private-data reads and outward or hard-to-undo actions, which ask
 /// (a saved "always allow" can answer); commands ask again once outside content is in the conversation.
@@ -219,10 +230,14 @@ async fn check_trusted(c: &SafetyConfig, name: &str, args: &Value, tainted: bool
 
 /// The extra check for one call, made before the tier gate.
 pub async fn check(c: &SafetyConfig, name: &str, tier: Tier, args: &Value, history: &[Message], tainted: bool, cloud: bool) -> Decision {
-    // Finance is Tier 3 whatever the tool: a cloud model never gets it, and a local model asks every time (no saved rule, trusted
-    // mode or folder answers). This runs before everything else so no setting can switch it off.
+    // Direct access to the finance systems is account access whatever the tool: a cloud model never gets it, and a local model asks
+    // every time (no saved rule, trusted mode or folder answers). This runs before everything else so no setting can switch it off.
     if touches_finance(name, args) {
         return if cloud { Decision::Refuse(FINANCE_REFUSAL.into()) } else { Decision::AskAgain };
+    }
+    // The same for the health account: a cloud model is refused; a local model goes on to the usual sensitive-tool approval.
+    if cloud && touches_health_account(name) {
+        return Decision::Refuse(HEALTH_REFUSAL.into());
     }
     // A command's output goes to whichever model is answering. The permission model keeps private data off cloud models, and a command
     // can read anything, so saved rules, trusted hosts and the read-only allowance do not answer for a cloud model.
@@ -381,9 +396,11 @@ mod trusted_writes_tests {
         for (n, t) in [run("remote_run_command"), run("mcp__n8n__activate_workflow"), ("append_content", Tier::FreeWrite)] {
             assert_eq!(check(&c, n, t, &json!({"command":"uptime"}), &[], false, true).await, Decision::Allow, "{n}");
         }
-        for n in ["mail_search", "mcp__claude_ai_Gmail__get_thread", "mcp__samsung-health__get_sleep", "delete_file", "mcp__claude_ai_Google_Calendar__create_event", "mcp__github__push_files", "mcp__n8n__update_workflow"] {
+        for n in ["mail_search", "mcp__claude_ai_Gmail__get_thread", "delete_file", "mcp__claude_ai_Google_Calendar__create_event", "mcp__github__push_files", "mcp__n8n__update_workflow"] {
             assert_eq!(check(&c, n, Tier::ConfirmRequired, &json!({}), &[], false, true).await, Decision::Ask, "{n}");
         }
+        assert_eq!(check(&c, "mcp__samsung-health__get_sleep", Tier::ConfirmRequired, &json!({}), &[], false, false).await, Decision::Ask);
+        assert_eq!(check(&c, "mcp__samsung-health__get_sleep", Tier::ConfirmRequired, &json!({}), &[], false, true).await, Decision::Refuse(HEALTH_REFUSAL.into()));
         assert_eq!(check(&c, "remote_run_command", Tier::ConfirmRequired, &json!({}), &[], true, false).await, Decision::AskAgain);
         assert_eq!(check(&c, "append_content", Tier::FreeWrite, &json!({}), &[], true, false).await, Decision::Allow);
         assert!(matches!(check(&c, "mcp__fetch__fetch", Tier::Ambient, &json!({"url":"http://127.0.0.1/"}), &[], false, false).await, Decision::Refuse(_)));

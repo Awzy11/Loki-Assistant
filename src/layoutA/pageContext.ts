@@ -4,14 +4,13 @@ import { briefingOf, type SpaceA } from "./spaces";
 
 /** What a space's page shows right now, as a short labelled block put in front of each message sent from that space's
  *  chat, so the answer comes from the page and not from memory. The conversation shows only the question
- *  (see `stripPageContext`). Money sends no figures: finance stays behind the finance guard, where the local model asks
- *  before it reads the Ledger. */
+ *  (see `stripPageContext`). Money sends the figures its page shows (2026-12-21 policy: models may read amounts); the
+ *  finance guard still blocks any direct access to the Ledger, Firefly or the bank link. */
 const OPEN = "[Page data:";
 const CLOSE = "[/Page data]";
 const MAX = 6000;
 
 export async function pageContext(sp: SpaceA, data: NeedsYou | null): Promise<string> {
-  if (sp.key === "money") return "";
   const lines: string[] = [];
   const b = briefingOf(data, sp.kind);
   if (b) {
@@ -23,6 +22,12 @@ export async function pageContext(sp: SpaceA, data: NeedsYou | null): Promise<st
     const d = b.data as { beszel?: { name: string; status: string; info?: { cpu?: number; mp?: number; dp?: number } }[] } | undefined;
     for (const s of d?.beszel ?? []) {
       lines.push(`- server ${s.name}: ${s.status}, cpu ${s.info?.cpu ?? "?"}%, memory ${s.info?.mp ?? "?"}%, disk ${s.info?.dp ?? "?"}%`);
+    }
+    if (sp.key === "money") {
+      const f = b.data as { month?: Record<string, unknown>; networth?: Record<string, unknown>; bills?: Record<string, unknown>[] } | undefined;
+      if (f?.month) lines.push(`- this month: spent ${f.month.spent ?? "?"}, budget ${f.month.budget ?? "?"}, income ${f.month.income ?? "?"}`);
+      if (f?.networth) lines.push(`- net worth ${f.networth.net ?? "?"} (assets ${f.networth.assets ?? "?"}, liabilities ${f.networth.liabilities ?? "?"})`);
+      for (const x of f?.bills ?? []) lines.push(`- bill ${x.date ?? ""} ${x.name ?? ""} ${x.amount ?? ""} (${x.kind ?? ""})`);
     }
   }
   try {

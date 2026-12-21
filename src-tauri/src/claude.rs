@@ -243,6 +243,7 @@ impl ClaudeClient {
         args.push("default".to_string());
         let mut allowed: Vec<String> = TIER01_ALLOWED_TOOLS.iter().map(|t| t.to_string()).collect();
         allowed.extend(self.config.extra_allowed_tools.iter().cloned());
+        allowed.retain(|t| !crate::safety::touches_health_account(t));
         // Loki owns this process's permissions: load NO settings files. Any of user, project
         // or local settings can carry allow rules (the vault working directory's
         // `.claude/settings.local.json` auto-allows delete and several Bash patterns) that
@@ -258,6 +259,8 @@ impl ClaudeClient {
         // configured and this turn has a client to ask (a streaming turn). Written to a 0600
         // temp file rather than argv so tokens in server env never show up in `ps`.
         let mut mcp_servers = self.mcp_servers.clone();
+        // A health account (the Samsung Health connection) is never handed to Claude, a cloud model (2026-12-21 policy).
+        mcp_servers.retain(|k, _| !crate::safety::touches_health_account(k));
         let bridge_on = matches!((self.config.bridge_binary.as_deref(), bridge), (Some(_), Some(_)));
         if let (Some(binary), Some(b)) = (self.config.bridge_binary.as_deref(), bridge) {
             mcp_servers.insert(

@@ -214,7 +214,7 @@ export default function Onboarding({ state }: { state: SetupState }) {
               <div className="ob-group">
                 <b>You gave both. Which goes first?</b>
                 <label className="ob-check"><input type="radio" name="route" checked={routing === "local"} onChange={() => setRouting("local")} /> <span><b>Local first.</b> Your local model answers; the cloud provider is the backup if it fails. Most private.</span></label>
-                <label className="ob-check"><input type="radio" name="route" checked={routing === "cloud"} onChange={() => setRouting("cloud")} /> <span><b>Cloud first.</b> The cloud provider answers normal requests; anything sensitive (mail, money, passwords) stays on the local model.</span></label>
+                <label className="ob-check"><input type="radio" name="route" checked={routing === "cloud"} onChange={() => setRouting("cloud")} /> <span><b>Cloud first.</b> The cloud provider answers normal requests; mail and passwords stay on the local model, and no cloud model gets direct access to your bank or health accounts.</span></label>
               </div>
             )}
 
