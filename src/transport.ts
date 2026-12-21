@@ -1212,3 +1212,22 @@ export async function fitnessSave(path: string, content: string, base: string): 
   if (!r.ok) throw new Error(await r.text());
   return (await r.json()).content;
 }
+
+// ---------- Patch Watch (Home lab) ----------
+export type PatchPlan = { id: string; host: string; kind: "apt" | "container" | "manual"; label: string; manual?: string };
+export type PatchRun = { status: "running" | "done" | "failed"; output: string; at: number; reboot_required: boolean };
+export type PatchItem = { path: string; title: string; urgency: string; cve: string; version: string; where: string; plans: PatchPlan[]; runs: Record<string, PatchRun> };
+export type PatchPreview = { plan: string; host: string; changes: string[]; backup: string; token: string; reboot: string };
+async function patchPost<T>(path: string, body: unknown): Promise<T> {
+  const r = await authed(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  if (!r.ok) throw new Error((await r.text()) || `HTTP ${r.status}`);
+  return r.json();
+}
+export const getPatches = async (): Promise<{ items: PatchItem[] }> => {
+  const r = await authed("/api/v1/patches");
+  if (!r.ok) throw new Error((await r.text()) || `HTTP ${r.status}`);
+  return r.json();
+};
+export const previewPatch = (plan: string) => patchPost<PatchPreview>("/api/v1/patches/preview", { plan });
+export const runPatch = (token: string) => patchPost<{ started: string }>("/api/v1/patches/run", { token });
+export const rebootHost = (host: string, confirm: string) => patchPost<{ host: string; note: string }>("/api/v1/patches/reboot", { host, confirm });

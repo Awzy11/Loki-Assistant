@@ -370,6 +370,7 @@ pub fn router(core: Arc<Core>, static_dir: Option<PathBuf>) -> Router {
         .merge(crate::fitness::routes())
         .merge(crate::library::routes())
         .merge(crate::breach::routes())
+        .merge(crate::private::patch_watch::routes())
         .merge(crate::features::meeting_vault::routes::routes())
         .merge(crate::features::notes::routes::routes())
         .merge(crate::features::routines::routes::routes())

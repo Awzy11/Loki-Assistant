@@ -617,3 +617,21 @@ p.fit-li::before { content: "• "; color: var(--text-faint); }
 .mt-templates small{display:block;opacity:.75;margin-bottom:4px}
 .mt-templates div{display:flex;flex-wrap:wrap;gap:4px 14px}
 .mt-templates .mt-link{min-height:44px}
+
+/* Home lab panel: Patch Watch and Breach Watch */
+.pw-item { padding: 8px 0; border-bottom: 1px solid rgba(255,255,255,0.06); }
+.pw-item.urgent .pw-name { color: #ff8a80; }
+.pw-title { display: flex; gap: 8px; align-items: flex-start; }
+.pw-name { font-size: 13px; line-height: 1.35; }
+.pw-sub, .pw-k { font-size: 12px; opacity: 0.8; margin: 4px 0; }
+.pw-plan { margin: 6px 0 0 16px; display: flex; flex-direction: column; gap: 6px; align-items: flex-start; }
+.pw-btn, .pw-plan .loki-chipbtn { min-height: 36px; text-align: left; }
+.pw-confirm { border: 1px solid rgba(255,200,80,0.4); border-radius: 6px; padding: 8px; width: 100%; box-sizing: border-box; }
+.pw-row { display: flex; gap: 8px; margin-top: 6px; }
+.pw-go { border-color: rgba(255,200,80,0.6); }
+.pw-pre { font-size: 11px; max-height: 180px; overflow: auto; white-space: pre-wrap; margin: 4px 0; padding: 6px; background: rgba(0,0,0,0.3); border-radius: 4px; }
+.pw-manual summary, .pw-result summary { cursor: pointer; font-size: 12px; min-height: 28px; }
+.pw-result summary.bad, .pw-err { color: #ff8a80; }
+.pw-result summary.ok { color: #6fe3a5; }
+.pw-err { font-size: 12px; margin-top: 6px; }
+.pw-breach { width: 100%; background: none; border: 0; color: inherit; cursor: pointer; text-align: left; min-height: 36px; }

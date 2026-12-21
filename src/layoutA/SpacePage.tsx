@@ -4,6 +4,7 @@ import { RailIcon } from "../Rail";
 import { navigate } from "../router";
 import { fitnessOverview, getCaptures, type FitnessOverview, type NeedsYou } from "../transport";
 import { briefingOf, lastBackup, spaceStatus, type SpaceA } from "./spaces";
+import { BreachSection, PatchWatchSection } from "./HomelabWatches";
 
 /** The top of a space: what it is, its status, and its own chat box. Sending opens the space's conversation. */
 export type SpaceTab = "overview" | "chat";
@@ -114,7 +115,6 @@ export function SpacePanel({ sp, data, onTroubleshoot, onAsk }: { sp: SpaceA; da
     sp.key === "homelab"
       ? [
           { label: "Troubleshoot", go: onTroubleshoot },
-          { label: "Breach Watch", go: () => navigate("/breach") },
           { label: "Workflows", go: () => navigate("/b/workflows") },
           { label: "Network page", go: () => navigate("/b/network") },
         ]
@@ -134,6 +134,8 @@ export function SpacePanel({ sp, data, onTroubleshoot, onAsk }: { sp: SpaceA; da
         {sp.key === "library" && <LibrarySection />}
         {sp.key === "meetings" && <MeetingsSection />}
         {sp.local && <p className="spp-note">Shown from this computer's own data. Nothing here is sent to a cloud model, and this space's chat stays local.</p>}
+        {sp.key === "homelab" && <PatchWatchSection />}
+        {sp.key === "homelab" && <BreachSection />}
         {sp.key === "homelab" && (() => {
           // The centre already shows every system; this panel shows only what needs a look, then the actions.
           const look = rows.filter((r) => r.status === "warn" || r.status === "fail");

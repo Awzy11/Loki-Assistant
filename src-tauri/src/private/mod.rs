@@ -3,6 +3,7 @@
 //! Each module is re-exported from `lib.rs` under its old name, so `crate::<module>` paths keep working.
 pub mod finance_brief;
 pub mod homelab;
+pub mod patch_watch;
 pub mod troubleshoot;
 
 /// The public build has no private Needs-you providers.
