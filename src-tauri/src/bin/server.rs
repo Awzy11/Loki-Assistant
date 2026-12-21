@@ -63,6 +63,8 @@ async fn main() -> anyhow::Result<()> {
     let proactive = cfg.proactive.clone();
     let brief = cfg.brief.clone();
     let core = Arc::new(Core::new(cfg));
+    loki_lib::core::set_global(&core);
+    core.resume_jobs();
     core.spawn_knowledge_reconciliation();
     core.spawn_title_backfill();
     core.spawn_mcp_connect();

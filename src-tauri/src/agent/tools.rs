@@ -1728,6 +1728,16 @@ pub(crate) const STAFF_ROLES: &[(&str, &str)] = &[
     ("clerk", "You are the Clerk on the user's staff. You cannot write anything: you propose note edits for the Chief of Staff to approve and make. Read the note first. For each edit give: op (set_field for a frontmatter or **Label:** field, set_section for the body under a heading), path, field or heading, the exact value, and the user's words it comes from. Never propose a personal value (sleep, weight, mood, energy, pace, depletion, masking, feelings) the user did not state; list those under 'Left blank'."),
 ];
 
+/// The opening message for a new staff job: the role's brief, today's date anchor and the task.
+pub(crate) fn new_staff_history(role: &str, task: &str) -> Option<(&'static str, Vec<Message>)> {
+    let (role, brief) = staff_role(role)?;
+    let anchor = crate::agent::routine_anchor().map(|a| format!("\n\n{a}")).unwrap_or_default();
+    let job = format!(
+        "[{brief}{anchor}]\n\nJOB FROM THE CHIEF OF STAFF:\n{task}\n\n[Use the tools you need, then reply with the result only. Keep it under 400 words unless the job asks for a full draft. Leave out email addresses, phone numbers and account numbers.]"
+    );
+    Some((role, vec![Message::user(job)]))
+}
+
 fn staff_role(name: &str) -> Option<(&'static str, &'static str)> {
     STAFF_ROLES.iter().find(|(r, _)| r.eq_ignore_ascii_case(name.trim())).copied()
 }
@@ -1739,12 +1749,13 @@ impl Tool for AskStaff {
     fn def(&self) -> ToolDef {
         ToolDef::function(
             "ask_staff",
-            "Give a job to one of the user's local staff (free to run, unlike you). Staff: researcher (find and read notes or web pages, report facts with paths), analyst (Fabric patterns, analysis of material), drafter (first drafts in the user's voice), planner (dates, weeks, schedules), clerk (reads a note and proposes edits; never writes). Staff can read the vault and public web pages but cannot write: you check their work and make every write yourself. Give a complete job, including the form you want back. To send work back, call again with `job` (the id from the result) and `correction` saying exactly what is wrong; the staff member keeps its earlier work. At most 2 returns per job, then do it yourself.",
+            "Give a job to one of the user's local staff (free to run, unlike you). Staff: researcher (find and read notes or web pages, report facts with paths), analyst (Fabric patterns, analysis of material), drafter (first drafts in the user's voice), planner (dates, weeks, schedules), clerk (reads a note and proposes edits; never writes). Staff can read the vault and public web pages but cannot write: you check their work and make every write yourself. Give a complete job, including the form you want back. To send work back, call again with `job` (the id from the result) and `correction` saying exactly what is wrong; the staff member keeps its earlier work. At most 2 returns per job, then do it yourself. For a long job, set background: true and keep the conversation going; the result arrives later as a message here.",
             json!({"type":"object","properties":{
                 "role":{"type":"string","enum":["researcher","analyst","drafter","planner","clerk"],"description":"Which staff member. Not needed with job."},
                 "task":{"type":"string","description":"The complete job, including the form of the result."},
                 "job":{"type":"string","description":"To return earlier work: the job id from its result."},
-                "correction":{"type":"string","description":"With job: what is wrong or missing and what to do instead."}}}),
+                "correction":{"type":"string","description":"With job: what is wrong or missing and what to do instead."},
+                "background":{"type":"boolean","description":"Run as a background job: you get a 'started' note at once and the result is posted in this conversation when done. Use it for longer jobs (several notes, a long draft, a broad search) whose result the user doesn't need in this reply; say in one line that it's started."}}}),
         )
     }
     fn tier(&self) -> Tier {
@@ -1755,7 +1766,7 @@ impl Tool for AskStaff {
         let Some(local) = LOCAL_PROVIDER.get() else { anyhow::bail!("no local model is configured, so there is no staff: do the job yourself") };
         let (job_id, correction) = (get("job"), get("correction"));
         let key = |id: &str| format!("{}#{id}", ctx.session_id);
-        let (job_id, role, mut history, returns) = if !job_id.is_empty() {
+        let (job_id, role, history, returns) = if !job_id.is_empty() {
             let Some(job) = STAFF_JOBS.lock().unwrap().remove(&key(&job_id)) else { anyhow::bail!("no staff job '{job_id}' in this conversation: give a new job with role and task") };
             if correction.is_empty() {
                 STAFF_JOBS.lock().unwrap().insert(key(&job_id), job);
@@ -1769,17 +1780,35 @@ impl Tool for AskStaff {
             (job_id, job.role, h, job.returns + 1)
         } else {
             let task = get("task");
-            let Some((role, brief)) = staff_role(&get("role")) else { anyhow::bail!("role must be one of: researcher, analyst, drafter, planner, clerk") };
             if task.is_empty() {
                 anyhow::bail!("task is empty");
             }
-            let anchor = crate::agent::routine_anchor().map(|a| format!("\n\n{a}")).unwrap_or_default();
+            let Some((role, history)) = new_staff_history(&get("role"), &task) else { anyhow::bail!("role must be one of: researcher, analyst, drafter, planner, clerk") };
             let id = format!("{role}-{}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() % 1_000_000).unwrap_or(0));
-            let job = format!(
-                "[{brief}{anchor}]\n\nJOB FROM THE CHIEF OF STAFF:\n{task}\n\n[Use the tools you need, then reply with the result only. Keep it under 400 words unless the job asks for a full draft. Leave out email addresses, phone numbers and account numbers.]"
-            );
-            (id, role, vec![Message::user(job)], 0)
+            (id, role, history, 0)
         };
+        if args.get("background").and_then(|v| v.as_bool()).unwrap_or(false) && returns == 0 {
+            let Some(core) = crate::core::global() else { anyhow::bail!("background jobs aren't available here: call again without background") };
+            let t = crate::jobs::now();
+            let job = crate::jobs::Job { id: job_id.clone(), session_id: ctx.session_id.to_string(), role: role.to_string(), task: get("task"), status: crate::jobs::Status::Queued, created: t, updated: t, note: String::new() };
+            crate::jobs::upsert(&job);
+            tokio::spawn(core.run_staff_job(job, history));
+            return Ok(format!("[Background job {job_id} started: the {role} is working on it. The result will be posted in this conversation when it's done (the user gets a push if they're away). Tell the user in one line that it's started; don't wait for it.]"));
+        }
+        let (body, _private) = run_staff(local.as_ref(), ctx, &job_id, role, history, returns, STAFF_TIMEOUT).await?;
+        let left = STAFF_MAX_RETURNS - returns;
+        Ok(format!(
+            "[Staff work · {role} · job {job_id}{}]\n{body}\n\n[Check this before relying on it: open a cited note when a fact matters. To send it back: ask_staff with job \"{job_id}\" and a correction ({left} return{} left).]",
+            if returns > 0 { format!(" · return {returns}") } else { String::new() },
+            if left == 1 { "" } else { "s" }
+        ))
+    }
+}
+
+/// Runs one staff job on the local model and keeps its history for corrections. Returns the scrubbed result and whether it read
+/// local-only (private) data. Shared by the in-turn call and background jobs (`Core::run_staff_job`).
+pub(crate) async fn run_staff(local: &dyn crate::providers::LlmProvider, ctx: &ToolCtx<'_>, job_id: &str, role: &'static str, mut history: Vec<Message>, returns: u8, limit: std::time::Duration) -> anyhow::Result<(String, bool)> {
+        let key = |id: &str| format!("{}#{id}", ctx.session_id);
         let mut reg = ToolRegistry::default_registry();
         if crate::mail::load_config().is_some() {
             reg.register(Box::new(MailInbox));
@@ -1790,16 +1819,16 @@ impl Tool for AskStaff {
         reg.register(Box::new(WebFetch));
         let sid = format!("staff-{}-{job_id}", ctx.session_id);
         let policy = crate::context_window::ContextPolicy { budget_tokens: crate::context_stats::get().budget_tokens(), summarized_upto: 0 };
-        let run = crate::agent::run_turn(local.as_ref(), &reg, ctx, &sid, history.clone(), &ctx.context.prompt_block, None, None, crate::agent_limits::ordinary(), policy);
-        let (mut new_history, mut reply) = match tokio::time::timeout(STAFF_TIMEOUT, Box::pin(run)).await {
+        let run = crate::agent::run_turn(local, &reg, ctx, &sid, history.clone(), &ctx.context.prompt_block, None, None, crate::agent_limits::ordinary(), policy);
+        let (mut new_history, mut reply) = match tokio::time::timeout(limit, Box::pin(run)).await {
             Ok(r) => r?,
-            Err(_) => anyhow::bail!("the {role} ran out of time (5 min): do the job yourself or give a smaller one"),
+            Err(_) => anyhow::bail!("the {role} ran out of time ({} min): do the job yourself or give a smaller one", limit.as_secs() / 60),
         };
         // Local models sometimes stop with an empty reply after a run of tool calls. Ask once for the result from what was read.
         if reply.trim().is_empty() {
             let mut h = new_history.clone();
             h.push(Message::user("You stopped without replying. Using what you have already read, reply now with the result for the job, in the form it asked for.".to_string()));
-            let again = crate::agent::run_turn(local.as_ref(), &reg, ctx, &sid, h, &ctx.context.prompt_block, None, None, 4, policy);
+            let again = crate::agent::run_turn(local, &reg, ctx, &sid, h, &ctx.context.prompt_block, None, None, 4, policy);
             if let Ok(Ok((h2, r2))) = tokio::time::timeout(std::time::Duration::from_secs(120), Box::pin(again)).await {
                 new_history = h2;
                 reply = r2;
@@ -1809,16 +1838,10 @@ impl Tool for AskStaff {
         let chars_read: usize = new_history.iter().filter(|m| m.role == "tool").map(|m| m.content.chars().count()).sum();
         crate::usage_ledger::record_offload(&format!("staff-{role}"), chars_read, reply.chars().count());
         history = new_history;
-        let left = STAFF_MAX_RETURNS - returns;
-        STAFF_JOBS.lock().unwrap().insert(key(&job_id), StaffJob { role, history, returns });
+        STAFF_JOBS.lock().unwrap().insert(key(job_id), StaffJob { role, history, returns });
         let body = if private { scrub_summary(&reply, 1200) } else { scrub_summary(&reply, 8000) };
         let body = if body.trim().is_empty() { "(the staff member returned nothing)".to_string() } else { body };
-        Ok(format!(
-            "[Staff work · {role} · job {job_id}{}]\n{body}\n\n[Check this before relying on it: open a cited note when a fact matters. To send it back: ask_staff with job \"{job_id}\" and a correction ({left} return{} left).]",
-            if returns > 0 { format!(" · return {returns}") } else { String::new() },
-            if left == 1 { "" } else { "s" }
-        ))
-    }
+        Ok((body, private))
 }
 
 #[cfg(test)]

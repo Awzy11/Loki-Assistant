@@ -75,6 +75,17 @@ struct SessionState {
     feedback: std::collections::HashMap<usize, String>,
 }
 
+static GLOBAL: std::sync::OnceLock<std::sync::Weak<Core>> = std::sync::OnceLock::new();
+
+/// The running server's core, for work that outlives a turn (background staff jobs). Set once at start-up.
+pub fn set_global(core: &Arc<Core>) {
+    let _ = GLOBAL.set(Arc::downgrade(core));
+}
+
+pub fn global() -> Option<Arc<Core>> {
+    GLOBAL.get().and_then(|w| w.upgrade())
+}
+
 /// Snapshots a session's durable state to disk (and fills in its title on first use).
 fn persist_state(sessions: &StdMutex<HashMap<String, SessionState>>, session_id: &str) {
     let snapshot = {
@@ -324,6 +335,7 @@ impl Core {
         crate::context_stats::init(&config.context);
         crate::providers::ollama::set_reasoning(config.agent.local_reasoning);
         crate::bridge::set_approval_timeout(config.agent.approval_timeout_secs);
+        crate::jobs::set_limit(config.agent.local_background_jobs);
         if let crate::config::LlmBackend::Ollama { host, port, model } = &config.llm {
             crate::providers::ollama::spawn_preload(format!("http://{host}:{port}"), model.clone(), config.context.num_ctx);
         }
@@ -2918,6 +2930,74 @@ impl Core {
 
     pub fn speech_config(&self) -> &crate::speech::SpeechConfig {
         &self.speech_cfg
+    }
+
+    /// Runs a background staff job (`jobs`): waits for a gpu-box slot, runs the staff member, then posts the result into the
+    /// conversation it came from. A restart re-runs jobs that hadn't finished (`resume_jobs`).
+    pub async fn run_staff_job(self: Arc<Self>, mut job: crate::jobs::Job, history: Vec<Message>) {
+        use crate::jobs::Status;
+        let _slot = crate::jobs::acquire().await;
+        crate::jobs::set_status(&mut job, Status::Working, "");
+        let role = crate::agent::tools::STAFF_ROLES.iter().map(|(r, _)| *r).find(|r| *r == job.role).unwrap_or("researcher");
+        let outcome = match crate::agent::tools::local_provider() {
+            None => Err(anyhow::anyhow!("no local model is configured")),
+            Some(local) => {
+                let ctx = ToolCtx { obsidian: &self.obsidian, knowledge: self.knowledge.clone(), claude: &self.claude, bridge: &self.bridge, session_id: &job.session_id, context: &self.local_context, skills: &self.skills };
+                crate::agent::tools::run_staff(local.as_ref(), &ctx, &job.id, role, history, 0, std::time::Duration::from_secs(900)).await
+            }
+        };
+        let (text, private, ok) = match outcome {
+            Ok((body, private)) => (
+                format!("**Background job {} is done** ({role}).\n\n{body}\n\n*From the local {role}: check it before relying on it. To send it back, ask for job {} with a correction.*", job.id, job.id),
+                private,
+                true,
+            ),
+            Err(e) => (format!("**Background job {} didn't finish** ({role}): {e}", job.id), false, false),
+        };
+        self.post_job_note(&job.session_id, &text, private).await;
+        crate::jobs::set_status(&mut job, if ok { Status::Done } else { Status::Failed }, if ok { "" } else { "see the conversation" });
+        if self.bus().subscriber_count(&job.session_id) == 0 && crate::push::configured() {
+            let body = if private { "The result stayed local, so it isn't shown here.".to_string() } else { crate::push::preview(&text) };
+            crate::push::send_in_background(serde_json::json!({ "title": if ok { "Loki: job done" } else { "Loki: job didn't finish" }, "body": body, "url": format!("/?session={}", job.session_id), "tag": format!("job-{}", job.id) }));
+        }
+    }
+
+    /// Re-runs background jobs a restart interrupted.
+    pub fn resume_jobs(self: &Arc<Self>) {
+        for job in crate::jobs::unfinished() {
+            if let Some((_, history)) = crate::agent::tools::new_staff_history(&job.role, &job.task) {
+                tokio::spawn(self.clone().run_staff_job(job, history));
+            }
+        }
+    }
+
+    /// Adds a message from Loki to a conversation outside a turn, once no turn is running there (a turn replaces the history when
+    /// it ends), then tells attached clients to reload. `private` keeps it out of anything sent to cloud models.
+    async fn post_job_note(&self, session_id: &str, text: &str, private: bool) {
+        self.ensure_session_seeded(session_id).await;
+        for _ in 0..720 {
+            let posted = {
+                let mut sessions = self.sessions.lock().unwrap();
+                match sessions.get_mut(session_id) {
+                    Some(state) if !state.busy => {
+                        state.history.push(Message::assistant(text.to_string()));
+                        if private {
+                            let n = router::convo_len(&state.history);
+                            state.private_turns.push(n.saturating_sub(1));
+                        }
+                        true
+                    }
+                    Some(_) => false,
+                    None => return,
+                }
+            };
+            if posted {
+                persist_state(&self.sessions, session_id);
+                self.bus().publish(session_id, crate::events::ChatEvent::Done { session_id: session_id.to_string(), reply: text.to_string(), via: "job".into(), note: None, in_routine_mode: false, force_local: self.is_force_local(session_id) });
+                return;
+            }
+            tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+        }
     }
 
     pub fn is_busy(&self, session_id: &str) -> bool {

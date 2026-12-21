@@ -422,6 +422,13 @@ pub struct AgentConfig {
     /// local model (picked, forced local, or Claude out of usage).
     #[serde(default)]
     pub pipeline_in_auto: bool,
+    /// Background staff jobs (`jobs`) run on the local model at once; 1 while the busy-gpu-box warning is on. Default 2.
+    #[serde(default = "default_local_background_jobs")]
+    pub local_background_jobs: usize,
+}
+
+fn default_local_background_jobs() -> usize {
+    2
 }
 
 fn default_checker_model() -> String {
@@ -450,7 +457,7 @@ fn default_routine_tool_rounds() -> usize {
 
 impl Default for AgentConfig {
     fn default() -> Self {
-        Self { max_tool_rounds: default_max_tool_rounds(), routine_tool_rounds: default_routine_tool_rounds(), local_reasoning: false, approval_timeout_secs: default_approval_timeout(), routine_pipeline: true, pipeline_routines: Vec::new(), routine_checker: default_checker(), routine_checker_model: default_checker_model(), pipeline_in_auto: false }
+        Self { max_tool_rounds: default_max_tool_rounds(), routine_tool_rounds: default_routine_tool_rounds(), local_reasoning: false, approval_timeout_secs: default_approval_timeout(), routine_pipeline: true, pipeline_routines: Vec::new(), routine_checker: default_checker(), routine_checker_model: default_checker_model(), pipeline_in_auto: false, local_background_jobs: default_local_background_jobs() }
     }
 }
 
