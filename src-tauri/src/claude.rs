@@ -99,8 +99,11 @@ impl ClaudeClient {
     }
 
     /// Spawns best-effort log appends for vault writes that finished since the last call.
-    fn log_finished_writes(&self, state: &mut StreamState) {
+    fn log_finished_writes(&self, state: &mut StreamState, loki_session: Option<&str>) {
         let done = std::mem::take(&mut state.done_writes);
+        for (_, path, ok, _) in &done {
+            crate::activity_log::link_to_task(loki_session.unwrap_or(""), path, *ok);
+        }
         let Some(obsidian) = &self.activity else { return };
         for (tool, path, ok, args) in done {
             let o = obsidian.clone();
@@ -263,6 +266,8 @@ impl ClaudeClient {
         let mut mcp_servers = self.mcp_servers.clone();
         // A health account (the Samsung Health connection) is never handed to Claude, a cloud model (2026-12-21 policy).
         mcp_servers.retain(|k, _| !crate::safety::touches_health_account(k));
+        // The Loki conversation this turn runs in, so a write made in a task's own thread is linked to that task.
+        let loki_session: Option<String> = bridge.as_ref().map(|b| b.session_id.to_string());
         let bridge_on = matches!((self.config.bridge_binary.as_deref(), bridge), (Some(_), Some(_)));
         if let (Some(binary), Some(b)) = (self.config.bridge_binary.as_deref(), bridge) {
             mcp_servers.insert(
@@ -341,7 +346,7 @@ impl ClaudeClient {
                 Ok(Ok(None)) => break,
                 Ok(Ok(Some(line))) => {
                     state.handle_line(&line, sink);
-                    self.log_finished_writes(&mut state);
+                    self.log_finished_writes(&mut state, loki_session.as_deref());
                 }
             }
         }

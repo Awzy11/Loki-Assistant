@@ -61,6 +61,23 @@ fn now_local() -> Option<(String, String)> {
 
 /// Appends one entry for a finished vault write to today's daily note. Skips quietly when the
 /// daily note doesn't exist yet (it never creates one).
+/// A vault write made in a task's own thread (a worker's conversation) is listed as one of that task's outputs.
+/// Failed writes, and the daily note's own log lines, are not outputs.
+pub fn link_to_task(session_id: &str, path: &str, ok: bool) {
+    if !ok || path.is_empty() {
+        return;
+    }
+    if let Some(task) = crate::jobs::by_thread(session_id) {
+        crate::jobs::add_output(&task.id, output_for(path));
+    }
+}
+
+/// The output entry for a vault note: labelled with its name, without folders or `.md`.
+pub fn output_for(path: &str) -> crate::jobs::Output {
+    let label = path.rsplit('/').next().unwrap_or(path).trim_end_matches(".md").to_string();
+    crate::jobs::Output { kind: "note".into(), label, target: path.to_string() }
+}
+
 pub async fn record(obsidian: &ObsidianClient, tool: &str, path: &str, ok: bool, args: &Value) {
     if is_log_write(args) {
         return;
@@ -114,5 +131,11 @@ mod tests {
         let failed = format_line("22:44", "delete_file", "a\nb.md", false);
         assert!(failed.contains("FAILED"));
         assert!(!failed.contains('\n'));
+    }
+
+    #[test]
+    fn a_written_note_becomes_a_labelled_output() {
+        let o = output_for("40 - Projects/Bahrain/Screening memo.md");
+        assert_eq!((o.kind.as_str(), o.label.as_str(), o.target.as_str()), ("note", "Screening memo", "40 - Projects/Bahrain/Screening memo.md"));
     }
 }

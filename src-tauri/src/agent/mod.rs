@@ -601,6 +601,7 @@ pub async fn run_turn(
             wrote |= !result.starts_with("error:") && changes_things(registry.tier_of(&name));
             // Automatic activity log: one line per vault write, in code (best effort, never fails the call).
             if let Some((tool, path)) = crate::activity_log::vault_write(&name, &effective_args) {
+                crate::activity_log::link_to_task(ctx.session_id, &path, !result.starts_with("error:"));
                 crate::activity_log::record(ctx.obsidian, &tool, &path, !result.starts_with("error:"), &effective_args).await;
             }
             eprintln!("[loki-debug] {}", tool_result_log(&name, &result));
