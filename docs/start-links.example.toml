@@ -1,0 +1,40 @@
+# Loki's Start page links (/start). Copy this file to ~/.config/loki/start-links.toml and edit it;
+# Loki re-reads it each time the page loads.
+#
+# [[group]]       pinned links, shown in this order.
+# [[rule]]        when a signal mentions one of `words` (case ignored, whole-word starts) or comes
+#                 from one of `sources`, its `links` go in the "Up next" row with `reason`.
+#                 Sources: event (Upcoming Events), week (week note), today (today's note),
+#                 needs_you (Loki's Needs-you list), breach (Breach/Patch Watch).
+#                 `within_hours` limits a rule to things happening that soon.
+# most_visited    link ids for the row when nothing matches (and to fill it up to four).
+
+most_visited = ["mail", "calendar", "maps", "video", "code", "search"]
+
+[[group]]
+name = "Everyday"
+links = [
+  { id = "mail", name = "Mail", url = "https://mail.google.com/" },
+  { id = "calendar", name = "Calendar", url = "https://calendar.google.com/" },
+  { id = "maps", name = "Maps", url = "https://www.google.com/maps" },
+  { id = "video", name = "YouTube", url = "https://www.youtube.com/" },
+]
+
+[[group]]
+name = "Build and learn"
+links = [
+  { id = "code", name = "GitHub", url = "https://github.com/" },
+  { id = "search", name = "Brave Search", url = "https://search.brave.com/" },
+]
+
+[[rule]]
+reason = "Meeting soon"
+words = ["meeting", "call"]
+within_hours = 3
+links = ["calendar", "mail"]
+
+[[rule]]
+reason = "Trip"
+words = ["drive", "trip", "pick up"]
+within_hours = 24
+links = ["maps"]

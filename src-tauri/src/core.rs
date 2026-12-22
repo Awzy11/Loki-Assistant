@@ -1671,6 +1671,38 @@ impl Core {
     }
 
     /// The "Needs you" list (see `needs_you.rs`), from the saved copy when there is a usable one (see `home_cache`).
+    /// The Start page (`GET /api/v1/start`): Up next links from plain rules, the pinned groups and the
+    /// Needs-you count. Local only: vault notes, Needs-you, Loki's tasks and Breach/Patch Watch; no model.
+    pub async fn start_page(self: &Arc<Self>) -> serde_json::Value {
+        use crate::start_page::{dated_signals, today_signals, Signal};
+        let now = crate::needs_you::clock();
+        let profile = crate::profile::get();
+        let (ep, wp, dp) = (profile.events_path(), profile.week_path(&now.iso_week), profile.daily_path(&now.date));
+        let (events, week, day) = tokio::join!(self.obsidian.read_file(&ep), self.obsidian.read_file(&wp), self.obsidian.read_file(&dp));
+        let mut signals: Vec<Signal> = Vec::new();
+        signals.extend(dated_signals(&events.unwrap_or_default(), "event", &now.date, now.minutes));
+        signals.extend(dated_signals(&week.unwrap_or_default(), "week", &now.date, now.minutes));
+        signals.extend(today_signals(&day.unwrap_or_default(), now.minutes));
+        let needs = self.needs_you().await;
+        let items = needs["items"].as_array().cloned().unwrap_or_default();
+        for it in &items {
+            let title = it["title"].as_str().unwrap_or("").to_string();
+            // Events and today's tasks already come in with their times above; sprint items are open tasks.
+            let source = match it["kind"].as_str().unwrap_or("") {
+                "event" | "task" => continue,
+                "sprint" => "task",
+                _ => "needs_you",
+            };
+            signals.push(Signal { text: title, source, hours_away: None });
+        }
+        let jobs = crate::jobs::load();
+        let waiting: Vec<&crate::jobs::Job> = jobs.iter().filter(|j| j.status == crate::jobs::Status::NeedsYou).collect();
+        signals.extend(waiting.iter().map(|j| Signal { text: j.title.clone(), source: "needs_you", hours_away: None }));
+        signals.extend(crate::features::breach::load().into_iter().filter(|i| !i.seen).map(|i| Signal { text: i.headline, source: "breach", hours_away: None }));
+        let (file, custom) = crate::start_page::load_links();
+        crate::start_page::page(&signals, items.len() + waiting.len(), &file, custom)
+    }
+
     pub async fn needs_you(self: &Arc<Self>) -> serde_json::Value {
         let today = crate::needs_you::clock().date;
         let mut v = match self.home.get(&today) {

@@ -328,6 +328,7 @@ pub fn router(core: Arc<Core>, static_dir: Option<PathBuf>) -> Router {
         .route("/api/v1/needs-you", get(v1_needs_you))
         .route("/api/v1/proactive", get(v1_proactive))
         .route("/api/v1/jobs", get(v1_jobs))
+        .route("/api/v1/start", get(v1_start))
         .route("/api/v1/tasks", get(v1_tasks))
         .route("/api/v1/tasks/answer", post(v1_task_answer))
         .route("/api/v1/tasks/stop", post(v1_task_stop))
@@ -1057,6 +1058,11 @@ struct ScheduleCancelReq {
 /// `POST /api/v1/schedules/cancel` — the user cancels one from the Tasks page.
 async fn v1_schedule_cancel(Json(req): Json<ScheduleCancelReq>) -> StatusCode {
     if crate::schedules::cancel(&req.id) { StatusCode::OK } else { StatusCode::NOT_FOUND }
+}
+
+/// `GET /api/v1/start` — the Start page: Up next links, pinned groups, Needs-you count.
+async fn v1_start(State(core): State<Arc<Core>>) -> Json<serde_json::Value> {
+    Json(core.start_page().await)
 }
 
 async fn v1_needs_you(State(core): State<Arc<Core>>) -> Json<serde_json::Value> {

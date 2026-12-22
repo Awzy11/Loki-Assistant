@@ -19,6 +19,7 @@ pub mod device;
 pub mod core;
 pub mod jobs;
 pub mod schedules;
+pub mod start_page;
 pub mod checkin;
 pub mod memory_marks;
 pub mod engines;
