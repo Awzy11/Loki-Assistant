@@ -20,6 +20,7 @@ pub mod core;
 pub mod jobs;
 pub mod schedules;
 pub mod checkin;
+pub mod memory_marks;
 pub mod engines;
 pub mod audit;
 pub mod event_log;

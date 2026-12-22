@@ -113,7 +113,7 @@ pub fn ui_hint() -> &'static str {
 const SYSTEM_PROMPT_BASE_HEAD: &str = "You are Loki, the user's personal agent.";
 
 fn system_prompt(local_context: &str) -> String {
-    format!("{SYSTEM_PROMPT_BASE}{}{}{KNOWLEDGE_STORE_NOTE}{local_context}{}", crate::safety::UNTRUSTED_NOTE, person_block(), crate::lessons::prompt_block())
+    format!("{SYSTEM_PROMPT_BASE}{}{}{KNOWLEDGE_STORE_NOTE}{local_context}{}{}", crate::safety::UNTRUSTED_NOTE, person_block(), crate::lessons::prompt_block(), crate::memory_marks::prompt_block())
 }
 
 
@@ -267,10 +267,11 @@ pub async fn run_turn(
     } else if history[0].content.starts_with(SYSTEM_PROMPT_BASE_HEAD) {
         // A long-lived conversation picks up newly approved lessons on its next turn.
         const MARK: &str = "\n\nLessons learned from past reviews";
-        let base = history[0].content.split(MARK).next().unwrap_or("").to_string();
+        const MEMORY: &str = "\n\n## What you know about the user (memory)";
+        let base = history[0].content.split(MARK).next().unwrap_or("").split(MEMORY).next().unwrap_or("").to_string();
         // Conversations started before the untrusted-content line get it too.
         let note = if base.contains(crate::safety::UNTRUSTED_NOTE) { "" } else { crate::safety::UNTRUSTED_NOTE };
-        history[0].content = format!("{base}{note}{}", crate::lessons::prompt_block());
+        history[0].content = format!("{base}{note}{}{}", crate::lessons::prompt_block(), crate::memory_marks::prompt_block());
     }
 
     // A routine's first message on a cloud model gets a briefing packet from the local model (see `tools::prep_packet`). It goes into the

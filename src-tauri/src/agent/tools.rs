@@ -2111,3 +2111,49 @@ impl Tool for ScheduleCancel {
         if crate::schedules::cancel(id) { Ok(format!("Cancelled {id}.")) } else { anyhow::bail!("no active schedule '{id}': check schedule_list") }
     }
 }
+
+/// Tier 1: keeps a rule, goal or guess about the user (`memory_marks`). Guesses, and anything not said by the user, are
+/// marked inferred until he says yes on the Memory page.
+pub struct MemoryNote;
+#[async_trait]
+impl Tool for MemoryNote {
+    fn def(&self) -> ToolDef {
+        ToolDef::function(
+            "memory_note",
+            "Keep something about the user for later. kind 'rule': something he told you to always or never do, in his own words. kind 'goal': something he is working toward. kind 'guess': a pattern you noticed that he hasn't confirmed. Set said_by_user true only when he said it himself in this conversation (then copy his words); otherwise it is kept as inferred until he confirms it. Don't keep secrets, passwords, account numbers or health details.",
+            json!({
+                "type": "object",
+                "properties": {
+                    "kind": { "type": "string", "enum": ["rule", "goal", "guess"] },
+                    "text": { "type": "string", "description": "One sentence. His own words for a rule or goal he stated." },
+                    "said_by_user": { "type": "boolean" }
+                },
+                "required": ["kind", "text", "said_by_user"]
+            }),
+        )
+    }
+    fn tier(&self) -> Tier {
+        Tier::FreeWrite
+    }
+    async fn execute(&self, args: &Value, ctx: &ToolCtx<'_>) -> anyhow::Result<String> {
+        let get = |k: &str| args.get(k).and_then(|v| v.as_str()).unwrap_or_default().to_string();
+        let said = args.get("said_by_user").and_then(|v| v.as_bool()).unwrap_or(false);
+        let e = crate::memory_marks::add(&get("kind"), &get("text"), said, ctx.session_id).map_err(|e| anyhow::anyhow!(e))?;
+        Ok(format!("Kept {} as {} ({}).{}", e.kind, e.mark, e.id, if e.mark == "inferred" { " It waits on the Memory page for the user's yes." } else { "" }))
+    }
+}
+
+/// Tier 0: lists what memory holds, with marks.
+pub struct MemoryList;
+#[async_trait]
+impl Tool for MemoryList {
+    fn def(&self) -> ToolDef {
+        ToolDef::function("memory_list", "List the rules, goals and guesses kept about the user, each marked confirmed or inferred.", json!({ "type": "object", "properties": {} }))
+    }
+    fn tier(&self) -> Tier {
+        Tier::Ambient
+    }
+    async fn execute(&self, _args: &Value, _ctx: &ToolCtx<'_>) -> anyhow::Result<String> {
+        Ok(crate::memory_marks::render(&crate::memory_marks::list()))
+    }
+}

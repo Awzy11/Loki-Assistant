@@ -94,6 +94,17 @@ struct IdParams {
     id: String,
 }
 
+#[derive(Deserialize, JsonSchema)]
+struct MemoryParams {
+    /// "rule" (something he told you to always or never do, in his words), "goal" (something he's working toward) or
+    /// "guess" (a pattern you noticed that he hasn't confirmed).
+    kind: String,
+    /// One sentence; his own words for a rule or goal he stated.
+    text: String,
+    /// True only when he said it himself in this conversation; otherwise it's kept as inferred until he confirms it.
+    said_by_user: bool,
+}
+
 #[derive(Clone)]
 struct Bridge {
     http: reqwest::Client,
@@ -196,6 +207,25 @@ impl Bridge {
     #[tool(name = "schedule_cancel", description = "Cancel a reminder, routine or watch by its id (from schedule_list). The user approves it.")]
     async fn schedule_cancel(&self, Parameters(p): Parameters<IdParams>) -> String {
         self.schedule("cancel", json!({ "id": p.id })).await
+    }
+
+    #[tool(
+        name = "memory_note",
+        description = "Keep something about the user for later: a rule or goal (in his words, said_by_user true when he said it) or a guess (said_by_user false; it waits for his yes). Never secrets, passwords, account numbers or health details."
+    )]
+    async fn memory_note(&self, Parameters(p): Parameters<MemoryParams>) -> String {
+        match self.post("/api/v1/bridge/memory", json!({ "session_id": self.session_id, "action": "note", "kind": p.kind, "text": p.text, "said_by_user": p.said_by_user })).await {
+            Ok(v) => v["result"].as_str().map(String::from).unwrap_or_else(|| format!("error: {}", v["error"].as_str().unwrap_or("failed"))),
+            Err(e) => format!("error: {e}"),
+        }
+    }
+
+    #[tool(name = "memory_list", description = "List the rules, goals and guesses kept about the user, each marked confirmed or inferred.")]
+    async fn memory_list(&self) -> String {
+        match self.post("/api/v1/bridge/memory", json!({ "session_id": self.session_id, "action": "list" })).await {
+            Ok(v) => v["result"].as_str().unwrap_or_default().to_string(),
+            Err(e) => format!("error: {e}"),
+        }
     }
 
     #[tool(name = "device_read_file", description = "Read a text file on the user's computer (the device running the Loki desktop app). Returns numbered lines.")]

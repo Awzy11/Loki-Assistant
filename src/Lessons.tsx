@@ -1,4 +1,5 @@
 import { Details } from "./dash";
+import MemoryMarks from "./MemoryMarks";
 import { useEffect, useState } from "react";
 import { getLessons, runImprove, setAuditAuto, updateLesson, type Lesson } from "./transport";
 
@@ -77,6 +78,8 @@ export default function Lessons() {
   };
 
   return (
+    <>
+    <MemoryMarks />
     <div className="loki-lessons">
       <h2>Proposals</h2>
       {(() => {
@@ -117,5 +120,6 @@ export default function Lessons() {
         {group("rejected", "Rejected / disabled", "Kept so they aren't suggested again.")}
       </Details>
     </div>
+    </>
   );
 }

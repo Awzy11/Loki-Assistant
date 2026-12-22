@@ -978,6 +978,27 @@ export async function cancelSchedule(id: string): Promise<void> {
   if (!res.ok && res.status !== 404) throw new Error(await res.text());
 }
 
+/** A rule, goal or guess Loki keeps about you, marked confirmed or inferred. */
+export type MemoryEntry = { id: string; kind: "rule" | "goal" | "guess"; text: string; mark: "confirmed" | "inferred"; created: number; confirmed_at: number; session_id: string };
+export type TalkDay = { date: string; talks: { session_id: string; title: string; summary: string; turns: number }[] };
+
+export async function getMemory(): Promise<MemoryEntry[]> {
+  const res = await fetch("/api/v1/memory", { headers: authHeaderIfPresent() });
+  if (!res.ok) throw new Error(await res.text());
+  return (await res.json()).entries;
+}
+
+export async function decideMemory(id: string, action: "yes" | "no" | "edit", text = ""): Promise<void> {
+  const res = await fetch("/api/v1/memory/decide", { method: "POST", headers: { "Content-Type": "application/json", ...authHeaderIfPresent() }, body: JSON.stringify({ id, action, text }) });
+  if (!res.ok) throw new Error(await res.text());
+}
+
+export async function getTalkLog(days = 14): Promise<TalkDay[]> {
+  const res = await fetch(`/api/v1/memory/log?days=${days}`, { headers: authHeaderIfPresent() });
+  if (!res.ok) throw new Error(await res.text());
+  return (await res.json()).days;
+}
+
 export async function stopTask(id: string): Promise<void> {
   const res = await fetch("/api/v1/tasks/stop", { method: "POST", headers: { "Content-Type": "application/json", ...authHeaderIfPresent() }, body: JSON.stringify({ id }) });
   if (!res.ok && res.status !== 404) throw new Error(await res.text());

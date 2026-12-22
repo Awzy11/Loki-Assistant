@@ -336,6 +336,10 @@ pub fn router(core: Arc<Core>, static_dir: Option<PathBuf>) -> Router {
         .route("/api/v1/bridge/schedule", post(bridge_schedule))
         .route("/api/v1/schedules", get(v1_schedules))
         .route("/api/v1/checkin/run", post(v1_checkin_run))
+        .route("/api/v1/memory", get(v1_memory))
+        .route("/api/v1/memory/decide", post(v1_memory_decide))
+        .route("/api/v1/memory/log", get(v1_memory_log))
+        .route("/api/v1/bridge/memory", post(bridge_memory))
         .route("/api/v1/schedules/cancel", post(v1_schedule_cancel))
         .route("/api/v1/needs-you/decision", post(v1_needs_you_decision))
         .route("/api/v1/day", get(v1_day))
@@ -950,6 +954,62 @@ async fn bridge_schedule(State(core): State<Arc<Core>>, Json(req): Json<BridgeSc
 /// `POST /api/v1/checkin/run` — runs a check-in now (local model only), whatever the schedule; returns what it said.
 async fn v1_checkin_run(State(core): State<Arc<Core>>) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
     crate::checkin::run(&core, false).await.map(|lines| Json(serde_json::json!({ "said": lines }))).map_err(|e| (StatusCode::SERVICE_UNAVAILABLE, e))
+}
+
+/// `GET /api/v1/memory` — rules, goals and guesses, each marked confirmed or inferred.
+async fn v1_memory() -> Json<serde_json::Value> {
+    Json(serde_json::json!({ "entries": crate::memory_marks::list() }))
+}
+
+#[derive(Deserialize)]
+struct MemoryDecide {
+    id: String,
+    /// "yes", "no" or "edit".
+    action: String,
+    #[serde(default)]
+    text: String,
+}
+
+/// `POST /api/v1/memory/decide` — your yes (confirm), no (remove) or edit (your words; confirms it).
+async fn v1_memory_decide(Json(req): Json<MemoryDecide>) -> Result<StatusCode, (StatusCode, String)> {
+    match crate::memory_marks::decide(&req.id, &req.action, &req.text) {
+        Ok(true) => Ok(StatusCode::OK),
+        Ok(false) => Err((StatusCode::NOT_FOUND, "no such entry".into())),
+        Err(e) => Err((StatusCode::BAD_REQUEST, e)),
+    }
+}
+
+/// `GET /api/v1/memory/log?days=14` — what you talked through, by day.
+async fn v1_memory_log(State(core): State<Arc<Core>>, Query(q): Query<HashMap<String, String>>) -> Json<serde_json::Value> {
+    let days = q.get("days").and_then(|d| d.parse().ok()).unwrap_or(14usize).clamp(1, 90);
+    let sessions = core.list_sessions().await;
+    let summary_of = |id: &str| crate::session_store::load(id).map(|p| p.summary).unwrap_or_default();
+    Json(serde_json::json!({ "days": crate::memory_marks::talk_log(&sessions, &summary_of, days) }))
+}
+
+#[derive(Deserialize)]
+struct BridgeMemory {
+    session_id: String,
+    /// "note" or "list".
+    action: String,
+    #[serde(default)]
+    kind: String,
+    #[serde(default)]
+    text: String,
+    #[serde(default)]
+    said_by_user: bool,
+}
+
+/// `POST /api/v1/bridge/memory` — Claude's memory tools (through `loki-bridge-mcp`).
+async fn bridge_memory(Json(req): Json<BridgeMemory>) -> Json<serde_json::Value> {
+    Json(match req.action.as_str() {
+        "list" => serde_json::json!({ "result": crate::memory_marks::render(&crate::memory_marks::list()) }),
+        "note" => match crate::memory_marks::add(&req.kind, &req.text, req.said_by_user, &req.session_id) {
+            Ok(e) => serde_json::json!({ "result": format!("Kept {} as {} ({}).", e.kind, e.mark, e.id) }),
+            Err(e) => serde_json::json!({ "error": e }),
+        },
+        _ => serde_json::json!({ "error": "action must be note or list" }),
+    })
 }
 
 /// `GET /api/v1/schedules` — the reminders, routines and watches that are set, soonest first.

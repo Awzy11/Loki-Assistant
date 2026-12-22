@@ -297,13 +297,15 @@ impl ClaudeClient {
             allowed.push(format!("mcp__{BRIDGE_SERVER}__start_task"));
             // The schedule tools ask the user on the server (create and cancel), so the CLI doesn't prompt a second time.
             allowed.extend(["schedule_create", "schedule_list", "schedule_cancel"].map(|t| format!("mcp__{BRIDGE_SERVER}__{t}")));
+            // Memory notes are Tier 1 (a note to self, reviewed on the Memory page).
+            allowed.extend(["memory_note", "memory_list"].map(|t| format!("mcp__{BRIDGE_SERVER}__{t}")));
             let server_tools = self.config.server_tools_with_approval;
             if !server_tools {
                 args.push("--disallowedTools".to_string());
                 args.push(DISALLOWED_BUILTINS.join(" "));
             }
             args.push("--append-system-prompt".to_string());
-            args.push(format!("{}\n\n{}", if server_tools { BRIDGE_SYSTEM_PROMPT_SERVER_TOOLS } else { BRIDGE_SYSTEM_PROMPT }, crate::agent::ui_hint()));
+            args.push(format!("{}\n\n{}{}", if server_tools { BRIDGE_SYSTEM_PROMPT_SERVER_TOOLS } else { BRIDGE_SYSTEM_PROMPT }, crate::agent::ui_hint(), crate::memory_marks::prompt_block()));
         }
         args.push("--allowedTools".to_string());
         args.push(allowed.join(" "));
