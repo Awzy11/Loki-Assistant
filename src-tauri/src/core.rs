@@ -1698,8 +1698,23 @@ impl Core {
         let jobs = crate::jobs::load();
         let waiting: Vec<&crate::jobs::Job> = jobs.iter().filter(|j| j.status == crate::jobs::Status::NeedsYou).collect();
         signals.extend(waiting.iter().map(|j| Signal { text: j.title.clone(), source: "needs_you", hours_away: None }));
-        signals.extend(crate::features::breach::load().into_iter().filter(|i| !i.seen).map(|i| Signal { text: i.headline, source: "breach", hours_away: None }));
+        // Breach Watch: the named company plus the headline; it only counts if it names an account in the links file.
+        signals.extend(crate::features::breach::load().into_iter().filter(|i| !i.seen).map(|i| Signal { text: format!("{}: {}", i.entity, i.headline).trim_start_matches(": ").to_string(), source: "breach", hours_away: None }));
+        // Patch Watch: the n8n notes in the Tech backlog (`source: Patch Watch`), for software you run.
+        const PATCH_DIR: &str = "30 - Backlog/Tech";
+        if let Ok(files) = self.obsidian.list_files(Some(PATCH_DIR)).await {
+            for f in files.iter().filter(|f| f.ends_with(".md") && !f.contains('/') && (f.starts_with("Patch ") || f.starts_with("Update "))) {
+                let Ok(note) = self.obsidian.read_file(&format!("{PATCH_DIR}/{f}")).await else { continue };
+                if crate::needs_you::frontmatter(&note).get("source").is_some_and(|v| v.starts_with("Patch Watch")) {
+                    signals.push(Signal { text: crate::start_page::patch_title(f), source: "patch", hours_away: None });
+                }
+            }
+        }
         let (file, custom) = crate::start_page::load_links();
+        // Home lab alerts: the network card's warnings and your own servers that are offline.
+        for b in needs["briefings"].as_array().into_iter().flatten().filter(|b| b["kind"] == "network") {
+            signals.extend(crate::start_page::homelab_signals(&b["data"], &file.servers));
+        }
         crate::start_page::page(&signals, items.len() + waiting.len(), &file, custom)
     }
 

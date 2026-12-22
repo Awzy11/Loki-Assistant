@@ -19,6 +19,12 @@ pub struct LinksFile {
     /// Link ids to show when no rule matches (or to fill the row up to four).
     #[serde(default)]
     pub most_visited: Vec<String>,
+    /// The link to suggest beside an account named in a breach report (e.g. a password manager).
+    #[serde(default)]
+    pub password_manager: Option<String>,
+    /// Your own machines: only these count as "offline" home lab alerts (phones and laptops come and go).
+    #[serde(default)]
+    pub servers: Vec<String>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize, Serialize)]
@@ -33,6 +39,9 @@ pub struct Link {
     pub id: String,
     pub name: String,
     pub url: String,
+    /// Names a breach report would use for your account here ("Amazon", "Google"). Empty: breach news never brings it up.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub accounts: Vec<String>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize, Serialize)]
@@ -42,7 +51,8 @@ pub struct Rule {
     /// Any of these words (case ignored, matched on word starts) in a signal's text.
     #[serde(default)]
     pub words: Vec<String>,
-    /// Or any signal from one of these sources: "event", "week", "today", "task", "needs_you", "breach".
+    /// Or any signal from one of these sources: "event", "week", "today", "task", "needs_you", "patch" (Patch Watch),
+    /// "homelab" (home lab alerts). Breach Watch news never matches a rule: see `breach_links`.
     #[serde(default)]
     pub sources: Vec<String>,
     /// Only for signals at most this many hours away (signals without a time always pass).
@@ -80,7 +90,8 @@ pub const MIN_UP_NEXT: usize = 4;
 /// How much a signal's source counts before timing: things waiting on you and alerts first.
 fn source_weight(source: &str) -> i32 {
     match source {
-        "breach" => 70,
+        "homelab" => 75,
+        "breach" | "patch" => 70,
         "needs_you" => 60,
         "today" => 55,
         "event" => 50,
@@ -127,6 +138,10 @@ pub fn mentions(text: &str, word: &str) -> bool {
 }
 
 fn rule_matches(rule: &Rule, s: &Signal) -> bool {
+    // News about other companies' breaches says nothing about your own systems.
+    if s.source == "breach" {
+        return false;
+    }
     if s.hours_away.is_some_and(|h| h < -1.0) {
         return false; // already over
     }
@@ -164,22 +179,40 @@ fn when_words(h: Option<f64>) -> String {
 /// links to fill up to four (or alone, when nothing matched). Ties keep the links file's order.
 pub fn rank(signals: &[Signal], file: &LinksFile) -> Vec<UpNext> {
     let mut picked: Vec<UpNext> = Vec::new();
+    let mut offer = |picked: &mut Vec<UpNext>, link: &Link, score: i32, slot: usize, reason: String| match picked.iter_mut().find(|p| p.id == link.id) {
+        Some(p) if p.score >= score => {}
+        Some(p) => {
+            p.score = score;
+            p.reason = reason;
+            p.slot = p.slot.min(slot);
+        }
+        None => picked.push(UpNext { id: link.id.clone(), name: link.name.clone(), url: link.url.clone(), reason, score, slot }),
+    };
     for s in signals {
+        // A breach report counts only when it names an account you listed: that service, then your password manager.
+        if s.source == "breach" {
+            for (link, account) in breach_accounts(&s.text, file) {
+                let reason = format!("Breach Watch names your {account} account: {}", short(&s.text, 50));
+                offer(&mut picked, link, source_weight("breach"), 0, reason.clone());
+                if let Some(pm) = file.password_manager.as_deref().and_then(|id| find_link(file, id)) {
+                    offer(&mut picked, pm, source_weight("breach") - 2, 1, format!("Change the {account} password (Breach Watch)"));
+                }
+            }
+            continue;
+        }
+        // A Patch Watch update for an app you link to brings up that app first.
+        if s.source == "patch" {
+            if let Some(link) = file.groups.iter().flat_map(|g| g.links.iter()).find(|l| mentions(&s.text, &l.name)) {
+                offer(&mut picked, link, source_weight("patch"), 0, format!("Patch Watch: {}", short(&s.text, 60)));
+            }
+        }
         for rule in file.rules.iter().filter(|r| rule_matches(r, s)) {
             for (i, id) in rule.links.iter().enumerate() {
                 let Some(link) = find_link(file, id) else { continue };
                 // The rule's first link is its main one; later ones count slightly less.
                 let score = source_weight(s.source) + time_bonus(s.hours_away) - i as i32 * 2;
                 let reason = format!("{}{}: {}", rule.reason, when_words(s.hours_away), short(&s.text, 60));
-                match picked.iter_mut().find(|p| p.id == link.id) {
-                    Some(p) if p.score >= score => {}
-                    Some(p) => {
-                        p.score = score;
-                        p.reason = reason;
-                        p.slot = p.slot.min(i);
-                    }
-                    None => picked.push(UpNext { id: link.id.clone(), name: link.name.clone(), url: link.url.clone(), reason, score, slot: i }),
-                }
+                offer(&mut picked, link, score, i, reason);
             }
         }
     }
@@ -200,6 +233,34 @@ pub fn rank(signals: &[Signal], file: &LinksFile) -> Vec<UpNext> {
         }
     }
     picked
+}
+
+/// Links whose listed account names appear in a breach report, with the name that matched.
+pub fn breach_accounts<'a>(text: &str, file: &'a LinksFile) -> Vec<(&'a Link, String)> {
+    file.groups.iter().flat_map(|g| g.links.iter()).filter_map(|l| l.accounts.iter().find(|a| mentions(text, a)).map(|a| (l, a.clone()))).collect()
+}
+
+/// Home lab alerts from the network card's data: checks in a warning state, and your own servers that are offline.
+pub fn homelab_signals(network: &serde_json::Value, servers: &[String]) -> Vec<Signal> {
+    let mut out = Vec::new();
+    for t in network["tiles"].as_array().into_iter().flatten().filter(|t| t["state"] == "warn") {
+        let (label, value, sub) = (t["label"].as_str().unwrap_or(""), t["value"].as_str().unwrap_or(""), t["sub"].as_str().unwrap_or(""));
+        let text = [label, value, sub].iter().filter(|x| !x.is_empty()).cloned().collect::<Vec<_>>().join(": ");
+        out.push(Signal { text, source: "homelab", hours_away: None });
+    }
+    for d in network["devices"].as_array().into_iter().flatten().filter(|d| d["online"] == false) {
+        let name = d["name"].as_str().unwrap_or("");
+        if servers.iter().any(|s| s.eq_ignore_ascii_case(name)) {
+            out.push(Signal { text: format!("{name} is offline"), source: "homelab", hours_away: None });
+        }
+    }
+    out
+}
+
+/// A Patch Watch note's title as the update it names: "Update — Home Assistant 2026.12.4" -> "Home Assistant 2026.12.4".
+pub fn patch_title(file_name: &str) -> String {
+    let t = file_name.trim_end_matches(".md");
+    t.split_once(" — ").or_else(|| t.split_once(" - ")).map(|(_, r)| r).unwrap_or(t).trim().to_string()
 }
 
 // ---------- signals from the vault and Loki ----------
@@ -325,6 +386,80 @@ links = ["maker", "ha"]
         v.iter().map(|u| u.id.as_str()).collect()
     }
 
+    fn lab_file() -> LinksFile {
+        let mut f = file();
+        f.rules.retain(|r| r.reason != "Network");
+        f.rules.push(Rule { reason: "Home lab".into(), sources: vec!["homelab".into()], links: vec!["pihole".into(), "netalert".into(), "beszel".into()], ..Default::default() });
+        f.rules.push(Rule { reason: "Patch Watch".into(), sources: vec!["patch".into()], links: vec!["beszel".into()], ..Default::default() });
+        f.groups.push(Group { name: "Accounts".into(), links: vec![
+            Link { id: "amazon".into(), name: "Amazon".into(), url: "https://shop.example/".into(), accounts: vec!["Amazon".into()] },
+            Link { id: "vault".into(), name: "Vaultwarden".into(), url: "https://vault.example/".into(), accounts: vec![] },
+        ] });
+        f.password_manager = Some("vault".into());
+        f
+    }
+
+    #[test]
+    fn breach_news_about_another_company_brings_up_nothing() {
+        let f = lab_file();
+        let up = rank(&[sig("Guitar Center: customer data breach exposes payment cards", "breach", None)], &f);
+        assert!(up.iter().all(|u| u.score == 0), "only most-visited fill: {:?}", ids(&up));
+        assert!(!ids(&up).iter().any(|i| ["pihole", "netalert", "beszel", "ha"].contains(i)));
+    }
+
+    #[test]
+    fn breach_news_never_matches_rule_words_or_sources() {
+        let mut f = lab_file();
+        f.rules.push(Rule { reason: "Old breach rule".into(), words: vec!["breach".into(), "patch".into()], sources: vec!["breach".into()], links: vec!["pihole".into()], ..Default::default() });
+        let up = rank(&[sig("Router maker breach: patch now", "breach", None)], &f);
+        assert!(!ids(&up).contains(&"pihole"));
+    }
+
+    #[test]
+    fn breach_naming_your_account_brings_up_that_site_and_the_password_manager() {
+        let up = rank(&[sig("Amazon: seller accounts exposed", "breach", None)], &lab_file());
+        assert_eq!(&ids(&up)[..2], ["amazon", "vault"]);
+        assert!(up[0].reason.starts_with("Breach Watch names your Amazon account"), "{}", up[0].reason);
+        assert_eq!(up[1].reason, "Change the Amazon password (Breach Watch)");
+    }
+
+    #[test]
+    fn patch_watch_names_the_update_and_brings_up_the_app_it_is_for() {
+        let up = rank(&[sig("Home Assistant 2026.12.4", "patch", None)], &lab_file());
+        assert_eq!(ids(&up)[0], "ha");
+        assert_eq!(up[0].reason, "Patch Watch: Home Assistant 2026.12.4");
+        assert!(ids(&up).contains(&"beszel"));
+        assert!(up.iter().filter(|u| u.score > 0).all(|u| u.reason.starts_with("Patch Watch: ")));
+    }
+
+    #[test]
+    fn home_lab_alerts_bring_up_the_lab_tools_with_the_alert_as_reason() {
+        let net = serde_json::json!({ "tiles": [
+            { "label": "New-device watch", "value": "stopped", "sub": "NetAlertX", "state": "warn" },
+            { "label": "Disk used", "value": "40%", "sub": "", "state": "info" } ],
+            "devices": [ { "name": "homeserver", "online": false }, { "name": "my-phone", "online": false }, { "name": "loki-host", "online": true } ] });
+        let s = homelab_signals(&net, &["homeserver".into(), "loki-host".into()]);
+        assert_eq!(s.iter().map(|x| x.text.as_str()).collect::<Vec<_>>(), ["New-device watch: stopped: NetAlertX", "homeserver is offline"]);
+        let up = rank(&s, &lab_file());
+        assert_eq!(&ids(&up)[..3], ["pihole", "netalert", "beszel"]);
+        assert_eq!(up[0].reason, "Home lab: New-device watch: stopped: NetAlertX");
+    }
+
+    #[test]
+    fn patch_titles_drop_the_prefix() {
+        assert_eq!(patch_title("Update — Home Assistant 2026.12.4.md"), "Home Assistant 2026.12.4");
+        assert_eq!(patch_title("Patch — OpenSSH CVE-2026-1.md"), "OpenSSH CVE-2026-1");
+    }
+
+    #[test]
+    fn every_reason_names_its_source_rule() {
+        let f = lab_file();
+        let up = rank(&[sig("Seminar 2", "event", Some(3.0)), sig("Home Assistant 2026.12.4", "patch", None), sig("Amazon: data exposed", "breach", None)], &f);
+        for u in up.iter().filter(|u| u.score > 0) {
+            assert!(["Lecture", "Patch Watch", "Breach Watch", "Change the"].iter().any(|p| u.reason.starts_with(p)), "{}", u.reason);
+        }
+    }
+
     #[test]
     fn lecture_in_the_next_day_brings_up_the_school_links() {
         let up = rank(&[sig("0900 Seminar 3: joint fires", "event", Some(14.0))], &file());
@@ -345,18 +480,18 @@ links = ["maker", "ha"]
     }
 
     #[test]
-    fn a_breach_alert_counts_by_its_source_even_without_the_words() {
-        let up = rank(&[sig("Vendor X: customer data exposed", "breach", None)], &file());
+    fn a_home_lab_alert_counts_by_its_source_even_without_the_words() {
+        let up = rank(&[sig("Backup (restic): Check", "homelab", None)], &lab_file());
         assert_eq!(&ids(&up)[..3], ["pihole", "netalert", "beszel"]);
     }
 
     #[test]
     fn alerts_outrank_a_planning_item_and_sooner_outranks_later() {
         let up = rank(
-            &[sig("OPT planning session", "event", Some(50.0)), sig("Patch Tuesday: router firmware", "breach", None), sig("Seminar 4", "event", Some(2.0))],
-            &file(),
+            &[sig("OPT planning session", "event", Some(50.0)), sig("NetAlertX stopped", "homelab", None), sig("Seminar 4", "event", Some(2.0))],
+            &lab_file(),
         );
-        // Seminar in 2 h: 50 + 40 = 90. Breach alert: 70. OPT in 50 h: 50 + 10 = 60.
+        // Seminar in 2 h: 50 + 40 = 90. Home lab alert: 75. OPT in 50 h: 50 + 10 = 60.
         assert_eq!(&ids(&up)[..3], ["sp", "pihole", "planner"]);
     }
 
@@ -369,7 +504,7 @@ links = ["maker", "ha"]
 
     #[test]
     fn row_holds_at_most_six() {
-        let up = rank(&[sig("Seminar", "event", Some(1.0)), sig("Exercise A", "today", None), sig("patch", "breach", None), sig("3D print a bracket", "task", None)], &file());
+        let up = rank(&[sig("Seminar", "event", Some(1.0)), sig("Exercise A", "today", None), sig("NetAlertX stopped", "homelab", None), sig("3D print a bracket", "task", None)], &lab_file());
         assert_eq!(up.len(), MAX_UP_NEXT);
     }
 
