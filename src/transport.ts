@@ -941,6 +941,18 @@ export type TaskInfo = {
 };
 export type TasksView = { date: string; tasks: TaskInfo[]; finished: TaskInfo[]; done: DoneInfo[] };
 
+export type StartLink = { id: string; name: string; url: string };
+export type StartData = {
+  up_next: (StartLink & { reason: string; score: number })[];
+  groups: { name: string; links: StartLink[] }[];
+  needs_you: number;
+  search: string;
+  custom_links: boolean;
+};
+
+/** The Start page (/start): links picked for now by plain rules, pinned groups, the Needs-you count. */
+export const getStart = async (): Promise<StartData> => (await authed("/api/v1/start")).json();
+
 export async function getTasks(): Promise<TasksView> {
   const res = await fetch("/api/v1/tasks", { headers: authHeaderIfPresent() });
   if (!res.ok) throw new Error(await res.text());

@@ -1,4 +1,5 @@
 import Rail, { SpaceTabs } from "./Rail";
+import StartPage from "./StartPage";
 import SideMenu, { BottomTabs, SpacesList } from "./layoutA/SideMenu";
 import TasksPanel, { ThreadCard, type LiveRun } from "./layoutA/TasksPanel";
 import { pageContext, stripPageContext } from "./layoutA/pageContext";
@@ -862,6 +863,8 @@ function App() {
     return <Login onSuccess={() => setLoggedIn(true)} />;
   }
 
+  // The Start page stands alone (a browser home page): none of the chat chrome.
+  if (route.name === "start") return <StartPage />;
   return (
     <div className={layoutA ? `loki-app layout-a${route.name === "chat" || route.name === "space" ? "" : " la-wide"}` : "loki-app has-rail"}>
       {layoutA ? <SideMenu route={route} path={path} data={needs.data} sessions={sessions} currentId={currentId} onNew={() => { if (sending) return; clearConversation(); navigate("/chat"); }} /> : <Rail route={route} data={needs.data} onTroubleshoot={() => setShowTroubleshoot(true)} />}

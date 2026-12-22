@@ -51,13 +51,16 @@ export type Route =
   // Layout A: a tool space, the full-page Tasks list (phone) and the phone's Spaces sheet.
   | { name: "space"; key: string }
   | { name: "tasks" }
-  | { name: "spaces" };
+  | { name: "spaces" }
+  // The browser home page: no menus, just search, Needs you and links.
+  | { name: "start" };
 
 export function parseRoute(path: string): Route {
   const p = path.replace(/\/+$/, "") || "/";
   if (p === "/") return { name: "home" };
   if (p === "/needs") return { name: "needs" };
   if (p === "/tasks") return { name: "tasks" };
+  if (p === "/start") return { name: "start" };
   if (p === "/spaces") return { name: "spaces" };
   if (p.startsWith("/s/")) return { name: "space", key: decodeURIComponent(p.slice(3)) };
   if (p === "/routines") return { name: "routines" };
