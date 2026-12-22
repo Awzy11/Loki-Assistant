@@ -328,6 +328,9 @@ pub fn router(core: Arc<Core>, static_dir: Option<PathBuf>) -> Router {
         .route("/api/v1/needs-you", get(v1_needs_you))
         .route("/api/v1/proactive", get(v1_proactive))
         .route("/api/v1/jobs", get(v1_jobs))
+        .route("/api/v1/tasks", get(v1_tasks))
+        .route("/api/v1/tasks/answer", post(v1_task_answer))
+        .route("/api/v1/tasks/stop", post(v1_task_stop))
         .route("/api/v1/needs-you/decision", post(v1_needs_you_decision))
         .route("/api/v1/day", get(v1_day))
         .route("/api/v1/improve/run", post(v1_improve_run))
@@ -780,6 +783,52 @@ async fn v1_jobs() -> Json<serde_json::Value> {
     let c = crate::needs_you::clock();
     let midnight = crate::jobs::now().saturating_sub(u64::from(c.minutes) * 60 + 59);
     Json(crate::jobs::view(&crate::jobs::load(), &crate::needs_you::load_decisions(), &c.date, midnight))
+}
+
+/// `GET /api/v1/tasks` — every task: Loki's own (background jobs, workers, scheduled runs) and the vault's Needs-you items.
+async fn v1_tasks(State(core): State<Arc<Core>>) -> Json<serde_json::Value> {
+    let c = crate::needs_you::clock();
+    let midnight = crate::jobs::now().saturating_sub(u64::from(c.minutes) * 60 + 59);
+    let needs = core.needs_you().await;
+    Json(crate::jobs::tasks_view(&crate::jobs::load(), &needs, &crate::needs_you::load_decisions(), &c.date, midnight))
+}
+
+#[derive(Deserialize)]
+struct TaskAnswer {
+    id: String,
+    choice: String,
+    /// For a Needs-you item: its title and note, so "Done" ticks it in the vault.
+    #[serde(default)]
+    title: String,
+    #[serde(default)]
+    source_path: String,
+}
+
+/// `POST /api/v1/tasks/answer` — a tap answer to a task that is Ready for you. A Needs-you item takes Done or Not now.
+async fn v1_task_answer(State(core): State<Arc<Core>>, Json(req): Json<TaskAnswer>) -> Result<StatusCode, (StatusCode, String)> {
+    if let Some(nid) = req.id.strip_prefix("needs:") {
+        let action = match req.choice.as_str() {
+            "Done" | "done" => "done",
+            "Not now" | "not_now" => "not_now",
+            _ => return Err((StatusCode::BAD_REQUEST, "a Needs-you item takes Done or Not now".into())),
+        };
+        return core.needs_you_decide(nid, &req.title, &req.source_path, action, None, "", "").await.map(|_| StatusCode::OK).map_err(|e| (StatusCode::BAD_REQUEST, e));
+    }
+    let Some(task) = crate::jobs::get(&req.id) else { return Err((StatusCode::NOT_FOUND, "no such task".into())) };
+    if !task.choices.is_empty() && !task.choices.iter().any(|c| c == &req.choice) {
+        return Err((StatusCode::BAD_REQUEST, "that isn't one of the answers offered".into()));
+    }
+    if crate::jobs::answer(&req.id, &req.choice) { Ok(StatusCode::OK) } else { Err((StatusCode::NOT_FOUND, "this task isn't waiting for an answer".into())) }
+}
+
+#[derive(Deserialize)]
+struct TaskStop {
+    id: String,
+}
+
+/// `POST /api/v1/tasks/stop` — stops a task that is working or waiting.
+async fn v1_task_stop(Json(req): Json<TaskStop>) -> StatusCode {
+    if crate::jobs::stop(&req.id) { StatusCode::OK } else { StatusCode::NOT_FOUND }
 }
 
 async fn v1_needs_you(State(core): State<Arc<Core>>) -> Json<serde_json::Value> {

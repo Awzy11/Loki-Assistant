@@ -2937,6 +2937,12 @@ impl Core {
     pub async fn run_staff_job(self: Arc<Self>, mut job: crate::jobs::Job, history: Vec<Message>) {
         use crate::jobs::Status;
         let _slot = crate::jobs::acquire().await;
+        if crate::jobs::get(&job.id).is_some_and(|j| j.status == Status::Stopped) {
+            return; // stopped while it waited for a slot
+        }
+        if job.steps.is_empty() {
+            job.steps = vec![crate::jobs::Step { text: format!("The local {} works on it", job.role), ..Default::default() }, crate::jobs::Step { text: "Post the result in the chat".into(), ..Default::default() }];
+        }
         crate::jobs::set_status(&mut job, Status::Working, "");
         let role = crate::agent::tools::STAFF_ROLES.iter().map(|(r, _)| *r).find(|r| *r == job.role).unwrap_or("researcher");
         let outcome = match crate::agent::tools::local_provider() {
@@ -2954,8 +2960,16 @@ impl Core {
             ),
             Err(e) => (format!("**Background job {} didn't finish** ({role}): {e}", job.id), false, false),
         };
+        job = crate::jobs::finish_step(&job.id, "", if ok { if private { "Finished; the result stayed local" } else { "Finished" } } else { "Didn't finish" }).unwrap_or(job);
         self.post_job_note(&job.session_id, &text, private).await;
-        crate::jobs::set_status(&mut job, if ok { Status::Done } else { Status::Failed }, if ok { "" } else { "see the conversation" });
+        if ok {
+            job = crate::jobs::finish_step(&job.id, "", "").unwrap_or(job);
+            if !private {
+                job.summary = crate::push::preview(&text);
+            }
+        }
+        crate::jobs::set_status(&mut job, if ok { Status::Done } else { Status::Stopped }, if ok { "" } else { "see the conversation" });
+        crate::jobs::untrack(&job.id);
         if self.bus().subscriber_count(&job.session_id) == 0 && crate::push::configured() {
             let body = if private { "The result stayed local, so it isn't shown here.".to_string() } else { crate::push::preview(&text) };
             crate::push::send_in_background(serde_json::json!({ "title": if ok { "Loki: job done" } else { "Loki: job didn't finish" }, "body": body, "url": format!("/?session={}", job.session_id), "tag": format!("job-{}", job.id) }));
@@ -2966,7 +2980,8 @@ impl Core {
     pub fn resume_jobs(self: &Arc<Self>) {
         for job in crate::jobs::unfinished() {
             if let Some((_, history)) = crate::agent::tools::new_staff_history(&job.role, &job.task) {
-                tokio::spawn(self.clone().run_staff_job(job, history));
+                let id = job.id.clone();
+                crate::jobs::track(&id, tokio::spawn(self.clone().run_staff_job(job, history)).abort_handle());
             }
         }
     }

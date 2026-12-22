@@ -1790,9 +1790,9 @@ impl Tool for AskStaff {
         if args.get("background").and_then(|v| v.as_bool()).unwrap_or(false) && returns == 0 {
             let Some(core) = crate::core::global() else { anyhow::bail!("background jobs aren't available here: call again without background") };
             let t = crate::jobs::now();
-            let job = crate::jobs::Job { id: job_id.clone(), session_id: ctx.session_id.to_string(), role: role.to_string(), task: get("task"), status: crate::jobs::Status::Queued, created: t, updated: t, note: String::new() };
+            let job = crate::jobs::Job { id: job_id.clone(), session_id: ctx.session_id.to_string(), role: role.to_string(), task: get("task"), status: crate::jobs::Status::Queued, created: t, updated: t, note: String::new(), title: String::new(), ..Default::default() };
             crate::jobs::upsert(&job);
-            tokio::spawn(core.run_staff_job(job, history));
+            crate::jobs::track(&job_id, tokio::spawn(core.run_staff_job(job, history)).abort_handle());
             return Ok(format!("[Background job {job_id} started: the {role} is working on it. The result will be posted in this conversation when it's done (the user gets a push if they're away). Tell the user in one line that it's started; don't wait for it.]"));
         }
         let (body, _private) = run_staff(local.as_ref(), ctx, &job_id, role, history, returns, STAFF_TIMEOUT).await?;

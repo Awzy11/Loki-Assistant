@@ -1,20 +1,17 @@
 import { useEffect, useState } from "react";
 import { navigate } from "../router";
-import { decideNeedsYou, getJobs, type JobInfo, type JobsView, type NeedsItem, type NeedsYou } from "../transport";
+import { answerTask, getTasks, stopTask, type TaskInfo, type TasksView, type NeedsYou } from "../transport";
 import { briefingOf } from "./spaces";
 
 type Tab = "needs" | "working" | "done";
 type BItem = { name: string; area: string; sprint?: string; status?: string; next_action?: string; link?: string | null };
 
-/** Plain words for a job's state (UI rule 6: no alarm wording for ordinary state). */
-const jobState: Record<JobInfo["status"], string> = { queued: "Waiting its turn", working: "Working", needs_you: "Ready for you", done: "Done", failed: "Stopped" };
-const jobTitle = (j: JobInfo) => j.task.split("\n")[0].slice(0, 80) || `${j.role} job`;
-const hhmm = (secs: number) => (secs > 0 ? new Date(secs * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "");
+const hhmm = (secs?: number) => (secs && secs > 0 ? new Date(secs * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "");
 
-/** Server-side jobs and today's done list, read on open, after each change, and every 30 s while the panel is shown. */
-export function useJobs(trigger: unknown): [JobsView | null, () => void] {
-  const [view, setView] = useState<JobsView | null>(null);
-  const load = () => { getJobs().then(setView).catch(() => {}); };
+/** Every task (Loki's and the vault's), read on open, after each change, and every 30 s while the panel is shown. */
+export function useTasks(trigger: unknown): [TasksView | null, () => void] {
+  const [view, setView] = useState<TasksView | null>(null);
+  const load = () => { getTasks().then(setView).catch(() => {}); };
   useEffect(() => {
     load();
     const t = window.setInterval(load, 30_000);
@@ -38,30 +35,85 @@ export function ProgressBar({ value, label }: { value: number; label: string }) 
   );
 }
 
-/** Layout A's right panel: Needs you / Working / Done, from today's Needs-you data and the backlog's active items. */
+/** Where an output opens: the server gives each one a link (a vault note opens in Obsidian). */
+const outputHref = (o: TaskInfo["outputs"][number]): string | null => o.href || null;
+
+/** One task: its state, summary, steps (finished ones with what they found), outputs, and tap answers when it's Ready for you. */
+export function TaskCard({ t, busy, onAnswer, onStop, onAsk }: { t: TaskInfo; busy: boolean; onAnswer: (t: TaskInfo, choice: string) => void; onStop?: (t: TaskInfo) => void; onAsk?: (p: string) => void }) {
+  const [open, setOpen] = useState(false);
+  const conv = t.thread || t.session_id;
+  const doneSteps = t.steps.filter((s) => s.done).length;
+  return (
+    <article className={`tp-card tp-task tp-${t.status}`}>
+      <div className="tp-task-h">
+        {conv ? <button type="button" className="tp-title tp-link" onClick={() => navigate(`/chat/${encodeURIComponent(conv)}`)}>{t.title}</button> : <div className="tp-title">{t.title}</div>}
+        <span className="tp-state">{t.state}</span>
+      </div>
+      {t.summary && <div className="tp-sub">{t.summary}</div>}
+      {t.question && <div className="tp-q">{t.question}</div>}
+      {t.steps.length > 0 && (
+        <button type="button" className="tp-steps-toggle" aria-expanded={open} onClick={() => setOpen(!open)}>
+          {doneSteps} of {t.steps.length} steps{open ? " ▴" : " ▾"}
+        </button>
+      )}
+      {open && (
+        <ol className="tp-steps">
+          {t.steps.map((s, i) => (
+            <li key={i} className={s.done ? "done" : ""}>
+              <span className="tp-step-mark">{s.done ? "✓" : "·"}</span> {s.text}
+              {s.finding && <div className="tp-finding">{s.finding}</div>}
+            </li>
+          ))}
+        </ol>
+      )}
+      {t.outputs.length > 0 && (
+        <div className="tp-outputs">
+          {t.outputs.map((o, i) => {
+            const href = outputHref(o);
+            return href ? <a key={i} className="tp-out" href={href} target={href.startsWith("http") ? "_blank" : undefined} rel="noreferrer" onClick={(e) => { if (href.startsWith("/")) { e.preventDefault(); navigate(href); } }}>{o.label || o.target}</a> : <span key={i} className="tp-out">{o.label || o.target}</span>;
+          })}
+        </div>
+      )}
+      {t.meta && <div className="tp-meta">{t.meta}</div>}
+      {!t.meta && t.source === "task" && <div className="tp-meta">{t.role ? `${t.role} · ` : ""}{t.status === "done" || t.status === "stopped" ? `finished ${hhmm(t.updated)}` : `started ${hhmm(t.created)}`}</div>}
+      {(t.choices.length > 0 || onStop || onAsk) && (
+        <div className="tp-acts">
+          {t.choices.map((c) => <button key={c} type="button" className="loki-chipbtn" disabled={busy} onClick={() => onAnswer(t, c)}>{c}</button>)}
+          {onAsk && <button type="button" className="loki-chipbtn" onClick={() => onAsk(`Help me with "${t.title}".${t.summary ? ` Next action: ${t.summary}.` : ""}`)}>Ask Loki</button>}
+          {onStop && <button type="button" className="loki-chipbtn" disabled={busy} onClick={() => onStop(t)}>Stop</button>}
+        </div>
+      )}
+    </article>
+  );
+}
+
+/** Layout A's right panel: Needs you (tasks Ready for you, the vault's and Loki's) / Working / Done, all from the server. */
 export default function TasksPanel({ data, refresh, onAsk, run, full }: { data: NeedsYou | null; refresh: () => void; onAsk: (p: string) => void; run: LiveRun; full?: boolean }) {
   const [tab, setTab] = useState<Tab>(() => (localStorage.getItem("loki.tasks.tab") as Tab) || "needs");
   const pick = (t: Tab) => { setTab(t); localStorage.setItem("loki.tasks.tab", t); };
-  const [jobs, reloadJobs] = useJobs(data);
-  const done = jobs?.done ?? [];
-  const openJobs = jobs?.jobs ?? [];
+  const [view, reload] = useTasks(data);
   const [busy, setBusy] = useState<string | null>(null);
 
-  const needs = data?.items ?? [];
+  const all = view?.tasks ?? [];
+  const ready = all.filter((t) => t.status === "needs_you");
+  const working = all.filter((t) => t.status === "queued" || t.status === "working");
+  const finished = view?.finished ?? [];
+  // Needs-you items marked done today (Loki's own finished tasks are in `finished`).
+  const doneItems = (view?.done ?? []).filter((d) => d.kind === "needs_you");
   const active = ((briefingOf(data, "backlog")?.data as { items?: BItem[] } | undefined)?.items ?? []).filter((i) => i.sprint === "active");
 
-  async function decide(it: NeedsItem, action: "done" | "not_now") {
-    setBusy(it.id);
+  async function act(t: TaskInfo, f: () => Promise<void>) {
+    setBusy(t.id);
     try {
-      await decideNeedsYou(it, action);
-      refresh();
-      reloadJobs();
+      await f();
+      if (t.source === "needs_you") refresh();
+      reload();
     } finally {
       setBusy(null);
     }
   }
 
-  const counts: Record<Tab, number> = { needs: needs.length, working: active.length + openJobs.length + (run ? 1 : 0), done: done.length };
+  const counts: Record<Tab, number> = { needs: ready.length, working: working.length + active.length + (run ? 1 : 0), done: finished.length + doneItems.length };
   const tabBtn = (t: Tab, label: string) => (
     <button type="button" role="tab" aria-selected={tab === t} className={`tp-tab${tab === t ? " on" : ""}`} onClick={() => pick(t)}>
       {label}{counts[t] > 0 && <span className="tp-n">{counts[t]}</span>}
@@ -72,20 +124,11 @@ export default function TasksPanel({ data, refresh, onAsk, run, full }: { data: 
       <div className="tp-h">Tasks</div>
       <div className="tp-tabs" role="tablist">{tabBtn("needs", "Needs you")}{tabBtn("working", "Working")}{tabBtn("done", "Done")}</div>
       <div className="tp-body">
-        {!data && <div className="tp-empty">Loading…</div>}
-        {data && tab === "needs" && (needs.length === 0 ? <div className="tp-empty">Nothing needs you right now.</div> : needs.map((it) => (
-          <article key={it.id} className="tp-card">
-            <div className="tp-title">{it.title}</div>
-            {(it.next_action || it.why) && <div className="tp-sub">{it.next_action || it.why}</div>}
-            <div className="tp-meta">{it.source}{it.when ? ` · ${it.when}` : ""}</div>
-            <div className="tp-acts">
-              <button type="button" className="loki-chipbtn" disabled={busy === it.id} onClick={() => void decide(it, "done")}>Done</button>
-              <button type="button" className="loki-chipbtn" disabled={busy === it.id} onClick={() => void decide(it, "not_now")}>Not now</button>
-              <button type="button" className="loki-chipbtn" onClick={() => onAsk(`Help me with "${it.title}".${it.next_action ? ` Next action: ${it.next_action}.` : ""}`)}>Ask Loki</button>
-            </div>
-          </article>
+        {!view && !data && <div className="tp-empty">Loading…</div>}
+        {tab === "needs" && (ready.length === 0 ? (view || data) && <div className="tp-empty">Nothing needs you right now.</div> : ready.map((t) => (
+          <TaskCard key={t.id} t={t} busy={busy === t.id} onAnswer={(x, c) => void act(x, () => answerTask(x, c))} onAsk={t.source === "needs_you" ? onAsk : undefined} onStop={t.source === "task" ? (x) => void act(x, () => stopTask(x.id)) : undefined} />
         )))}
-        {data && tab === "working" && (
+        {tab === "working" && (
           <>
             {run && (
               <article className="tp-card tp-run">
@@ -95,13 +138,7 @@ export default function TasksPanel({ data, refresh, onAsk, run, full }: { data: 
                 <div className="tp-meta">{run.elapsedSec}s · {run.steps} step{run.steps === 1 ? "" : "s"}</div>
               </article>
             )}
-            {openJobs.map((j) => (
-              <article key={j.id} className="tp-card tp-run">
-                <button type="button" className="tp-title tp-link" onClick={() => navigate(`/chat/${encodeURIComponent(j.session_id)}`)}>{jobTitle(j)}</button>
-                <div className="tp-sub">{jobState[j.status]}{j.note ? ` · ${j.note}` : ""}</div>
-                <div className="tp-meta">{j.role} · started {hhmm(j.created)}</div>
-              </article>
-            ))}
+            {working.map((t) => <TaskCard key={t.id} t={t} busy={busy === t.id} onAnswer={(x, c) => void act(x, () => answerTask(x, c))} onStop={(x) => void act(x, () => stopTask(x.id))} />)}
             {active.map((i) => (
               <article key={`${i.area}/${i.name}`} className="tp-card">
                 <div className="tp-title">{i.name}</div>
@@ -109,16 +146,21 @@ export default function TasksPanel({ data, refresh, onAsk, run, full }: { data: 
                 <div className="tp-meta">{i.area}{i.status ? ` · ${i.status}` : ""} · this sprint</div>
               </article>
             ))}
-            {!run && active.length === 0 && openJobs.length === 0 && <div className="tp-empty">Nothing in progress. Active sprint items show here.</div>}
+            {!run && active.length === 0 && working.length === 0 && <div className="tp-empty">Nothing in progress. Loki's tasks and active sprint items show here.</div>}
             <button type="button" className="tp-more" onClick={() => navigate("/b/backlog")}>Open the backlog</button>
           </>
         )}
-        {data && tab === "done" && (done.length === 0 ? <div className="tp-empty">Items you mark done today, and finished jobs, show here.</div> : done.map((d) => (
-          <article key={`${d.kind}/${d.id}`} className="tp-card tp-done">
-            {d.session_id ? <button type="button" className="tp-title tp-link" onClick={() => navigate(`/chat/${encodeURIComponent(d.session_id ?? "")}`)}>{d.title}</button> : <div className="tp-title">{d.title}</div>}
-            <div className="tp-meta">{d.kind === "job" ? "job · " : ""}{hhmm(d.at)}</div>
-          </article>
-        )))}
+        {tab === "done" && (finished.length + doneItems.length === 0 ? <div className="tp-empty">Items you mark done today, and Loki's finished tasks, show here.</div> : (
+          <>
+            {finished.map((t) => <TaskCard key={t.id} t={t} busy={false} onAnswer={() => {}} />)}
+            {doneItems.map((d) => (
+              <article key={`n/${d.id}`} className="tp-card tp-done">
+                <div className="tp-title">{d.title}</div>
+                <div className="tp-meta">{hhmm(d.at)}</div>
+              </article>
+            ))}
+          </>
+        ))}
       </div>
     </aside>
   );

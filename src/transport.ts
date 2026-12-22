@@ -930,6 +930,38 @@ export async function getJobs(): Promise<JobsView> {
   return res.json();
 }
 
+/** A task, as `GET /api/v1/tasks` lists it: Loki's own work, or a Needs-you item from the vault. */
+export type TaskStep = { text: string; done: boolean; finding?: string; at: number };
+export type TaskOutput = { kind: "note" | "file" | "page" | "link" | string; label: string; target: string; href?: string };
+export type TaskInfo = {
+  id: string; source: "task" | "needs_you"; kind: string; role?: string; title: string; summary: string;
+  status: "queued" | "working" | "needs_you" | "done" | "stopped"; state: "Working" | "Ready for you" | "Stopped" | "Done";
+  steps: TaskStep[]; outputs: TaskOutput[]; question?: string; choices: string[];
+  session_id?: string; thread?: string; created?: number; updated?: number; meta?: string; needs_id?: string; source_path?: string;
+};
+export type TasksView = { date: string; tasks: TaskInfo[]; finished: TaskInfo[]; done: DoneInfo[] };
+
+export async function getTasks(): Promise<TasksView> {
+  const res = await fetch("/api/v1/tasks", { headers: authHeaderIfPresent() });
+  if (!res.ok) throw new Error(await res.text());
+  return res.json();
+}
+
+/** A tap answer to a task that is Ready for you. */
+export async function answerTask(t: Pick<TaskInfo, "id" | "title" | "source_path">, choice: string): Promise<void> {
+  const res = await fetch("/api/v1/tasks/answer", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...authHeaderIfPresent() },
+    body: JSON.stringify({ id: t.id, choice, title: t.title, source_path: t.source_path ?? "" }),
+  });
+  if (!res.ok) throw new Error(await res.text());
+}
+
+export async function stopTask(id: string): Promise<void> {
+  const res = await fetch("/api/v1/tasks/stop", { method: "POST", headers: { "Content-Type": "application/json", ...authHeaderIfPresent() }, body: JSON.stringify({ id }) });
+  if (!res.ok && res.status !== 404) throw new Error(await res.text());
+}
+
 export async function decideNeedsYou(item: Pick<NeedsItem, "id" | "title" | "source_path">, action: "done" | "defer" | "not_now" | "rate", opts: { days?: number; reason?: string; rating?: "up" | "down"; skipNote?: boolean } = {}): Promise<void> {
   const res = await fetch("/api/v1/needs-you/decision", {
     method: "POST",
