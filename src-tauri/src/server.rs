@@ -327,6 +327,7 @@ pub fn router(core: Arc<Core>, static_dir: Option<PathBuf>) -> Router {
         .route("/api/v1/permissions/workspaces/revoke", post(ws_revoke))
         .route("/api/v1/needs-you", get(v1_needs_you))
         .route("/api/v1/proactive", get(v1_proactive))
+        .route("/api/v1/jobs", get(v1_jobs))
         .route("/api/v1/needs-you/decision", post(v1_needs_you_decision))
         .route("/api/v1/day", get(v1_day))
         .route("/api/v1/improve/run", post(v1_improve_run))
@@ -765,6 +766,13 @@ async fn v1_audit_settings(Json(req): Json<AuditSettingsRequest>) -> Result<Stat
 /// `GET /api/v1/needs-you` — the ranked "Needs you" list (see `needs_you.rs`).
 async fn v1_proactive() -> Json<serde_json::Value> {
     Json(serde_json::json!({ "recent": crate::proactive::recent() }))
+}
+
+/// `GET /api/v1/jobs` — open background jobs and what was finished today, for the Tasks panel's Working and Done tabs.
+async fn v1_jobs() -> Json<serde_json::Value> {
+    let c = crate::needs_you::clock();
+    let midnight = crate::jobs::now().saturating_sub(u64::from(c.minutes) * 60 + 59);
+    Json(crate::jobs::view(&crate::jobs::load(), &crate::needs_you::load_decisions(), &c.date, midnight))
 }
 
 async fn v1_needs_you(State(core): State<Arc<Core>>) -> Json<serde_json::Value> {

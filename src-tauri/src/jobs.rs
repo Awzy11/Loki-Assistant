@@ -115,6 +115,42 @@ impl Drop for Slot {
     }
 }
 
+/// One line in the Tasks panel's Done tab: a finished job, or a Needs-you item marked done.
+#[derive(Clone, Debug, Serialize, PartialEq)]
+pub struct DoneEntry {
+    pub id: String,
+    pub title: String,
+    /// Seconds since the epoch; 0 when unknown (an older decision).
+    pub at: u64,
+    /// "job" or "needs_you".
+    pub kind: String,
+    /// The conversation a job came from, so the card can open it.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub session_id: String,
+}
+
+/// What `GET /api/v1/jobs` returns: the jobs still open, newest first, and what was finished today.
+/// Built on the server, so every device shows the same Working and Done lists.
+pub fn view(jobs: &[Job], decisions: &[crate::needs_you::Decision], today: &str, midnight: u64) -> serde_json::Value {
+    let mut open: Vec<&Job> = jobs.iter().filter(|j| matches!(j.status, Status::Queued | Status::Working | Status::NeedsYou)).collect();
+    open.sort_by(|a, b| b.created.cmp(&a.created));
+    let mut done: Vec<DoneEntry> = jobs
+        .iter()
+        .filter(|j| matches!(j.status, Status::Done | Status::Failed) && j.updated >= midnight)
+        .map(|j| DoneEntry { id: j.id.clone(), title: title_of(j), at: j.updated, kind: "job".into(), session_id: j.session_id.clone() })
+        .collect();
+    done.extend(decisions.iter().filter(|d| d.action == "done" && d.on == today).map(|d| DoneEntry { id: d.id.clone(), title: d.title.clone(), at: d.at, kind: "needs_you".into(), session_id: String::new() }));
+    done.sort_by(|a, b| b.at.cmp(&a.at));
+    serde_json::json!({ "date": today, "jobs": open, "done": done })
+}
+
+/// A short title for a job: the first line of its task, cut to 80 characters.
+pub fn title_of(j: &Job) -> String {
+    let first = j.task.lines().next().unwrap_or("").trim();
+    let t: String = first.chars().take(80).collect();
+    if t.is_empty() { format!("{} job", j.role) } else { t }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -131,5 +167,23 @@ mod tests {
         assert_eq!(serde_json::to_string(&Status::NeedsYou).unwrap(), "\"needs_you\"");
         let j: Job = serde_json::from_str(r#"{"id":"a","session_id":"s","role":"researcher","task":"t","status":"working","created":1,"updated":1}"#).unwrap();
         assert_eq!(j.status, Status::Working);
+    }
+
+    fn job(id: &str, status: Status, created: u64, updated: u64) -> Job {
+        Job { id: id.into(), session_id: "s1".into(), role: "researcher".into(), task: format!("Task {id}\nmore detail"), status, created, updated, note: String::new() }
+    }
+
+    #[test]
+    fn view_splits_open_jobs_from_todays_done_and_adds_needs_you_items() {
+        use crate::needs_you::Decision;
+        let jobs = vec![job("a", Status::Working, 10, 10), job("b", Status::Queued, 20, 20), job("c", Status::Done, 5, 150), job("old", Status::Done, 1, 50)];
+        let dec = |id: &str, action: &str, on: &str, at: u64| Decision { id: id.into(), title: format!("Item {id}"), action: action.into(), until: None, reason: String::new(), rating: String::new(), on: on.into(), at };
+        let decisions = vec![dec("n1", "done", "2026-12-22", 200), dec("n2", "not_now", "2026-12-22", 210), dec("n3", "done", "2026-12-21", 90)];
+        let v = view(&jobs, &decisions, "2026-12-22", 100);
+        let open: Vec<&str> = v["jobs"].as_array().unwrap().iter().map(|j| j["id"].as_str().unwrap()).collect();
+        assert_eq!(open, ["b", "a"], "open jobs, newest first");
+        let done: Vec<(&str, &str)> = v["done"].as_array().unwrap().iter().map(|d| (d["id"].as_str().unwrap(), d["kind"].as_str().unwrap())).collect();
+        assert_eq!(done, [("n1", "needs_you"), ("c", "job")], "only today's, newest first");
+        assert_eq!(v["done"][1]["title"], "Task c");
     }
 }

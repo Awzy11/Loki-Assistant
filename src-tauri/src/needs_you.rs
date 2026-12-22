@@ -1872,6 +1872,9 @@ pub struct Decision {
     pub reason: String,
     pub rating: String, // up | down | ""
     pub on: String,     // date it was recorded
+    /// When it was recorded (seconds since the epoch); 0 for decisions saved before this field existed.
+    #[serde(default)]
+    pub at: u64,
 }
 
 fn store_path() -> Option<std::path::PathBuf> {
@@ -1907,7 +1910,7 @@ pub fn record(id: &str, title: &str, action: &str, days: Option<i64>, reason: &s
     let until = (action == "defer").then(|| add_days(today, days.unwrap_or(1).clamp(1, 60)));
     let mut list = load_decisions();
     list.retain(|d| !(d.id == id && d.on == today && d.action == action));
-    list.push(Decision { id: id.to_string(), title: title.to_string(), action: action.to_string(), until: until.clone(), reason: reason.to_string(), rating: rating.to_string(), on: today.to_string() });
+    list.push(Decision { id: id.to_string(), title: title.to_string(), action: action.to_string(), until: until.clone(), reason: reason.to_string(), rating: rating.to_string(), on: today.to_string(), at: crate::jobs::now() });
     let cutoff = add_days(today, -60);
     list.retain(|d| d.on >= cutoff);
     save_decisions(&list)?;
@@ -2457,7 +2460,7 @@ mod tests {
 
     #[test]
     fn past_decisions_adjust_scores() {
-        let mk = |action: &str, rating: &str, on: &str| Decision { id: "p".into(), title: "Fix the quote".into(), action: action.into(), until: None, reason: String::new(), rating: rating.into(), on: on.into() };
+        let mk = |action: &str, rating: &str, on: &str| Decision { id: "p".into(), title: "Fix the quote".into(), action: action.into(), until: None, reason: String::new(), rating: rating.into(), on: on.into(), at: 0 };
         let mut items = vec![item("task", "Fix the quote", "why".into(), "t", "p", 50)];
         items[0].id = "p".into();
         let set_aside = vec![mk("not_now", "", "2026-10-20"), mk("defer", "", "2026-10-22"), mk("not_now", "", "2026-10-25")];
@@ -2489,7 +2492,7 @@ mod tests {
 
     #[test]
     fn decisions_hide_for_the_right_time() {
-        let d = |action: &str, until: Option<&str>, on: &str| Decision { id: "x".into(), title: "t".into(), action: action.into(), until: until.map(String::from), reason: String::new(), rating: String::new(), on: on.into() };
+        let d = |action: &str, until: Option<&str>, on: &str| Decision { id: "x".into(), title: "t".into(), action: action.into(), until: until.map(String::from), reason: String::new(), rating: String::new(), on: on.into(), at: 0 };
         assert!(hidden_by(&[d("done", None, "2026-10-27")], "x", "2026-10-27"));
         assert!(!hidden_by(&[d("done", None, "2026-10-27")], "x", "2026-10-28"));
         assert!(hidden_by(&[d("defer", Some("2026-10-30"), "2026-10-27")], "x", "2026-10-29"));

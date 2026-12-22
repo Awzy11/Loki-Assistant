@@ -918,6 +918,18 @@ export async function getNeedsYou(): Promise<NeedsYou> {
   return res.json();
 }
 
+/** A background job, as `GET /api/v1/jobs` lists it. */
+export type JobInfo = { id: string; session_id: string; role: string; task: string; status: "queued" | "working" | "needs_you" | "done" | "failed"; created: number; updated: number; note: string };
+export type DoneInfo = { id: string; title: string; at: number; kind: "job" | "needs_you"; session_id?: string };
+export type JobsView = { date: string; jobs: JobInfo[]; done: DoneInfo[] };
+
+/** Open jobs and today's finished work, kept on the server so every device shows the same lists. */
+export async function getJobs(): Promise<JobsView> {
+  const res = await fetch("/api/v1/jobs", { headers: authHeaderIfPresent() });
+  if (!res.ok) throw new Error(await res.text());
+  return res.json();
+}
+
 export async function decideNeedsYou(item: Pick<NeedsItem, "id" | "title" | "source_path">, action: "done" | "defer" | "not_now" | "rate", opts: { days?: number; reason?: string; rating?: "up" | "down"; skipNote?: boolean } = {}): Promise<void> {
   const res = await fetch("/api/v1/needs-you/decision", {
     method: "POST",
