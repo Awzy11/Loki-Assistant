@@ -7,7 +7,7 @@ import { markScopeStarted, scopeSession, scopeStarted, setScopeSession, spaceByK
 import FitnessPage from "./features/fitness/FitnessPage";
 import LibraryPage from "./features/library/LibraryPage";
 import { useEffect, useRef, useState } from "react";
-import { BlockList, Markdown } from "./Blocks";
+import { BlockList, Markdown, isDraftTool } from "./Blocks";
 import { UiSendContext } from "./GenPlan";
 import VoiceMode from "./features/voice/VoiceMode";
 import {
@@ -590,7 +590,7 @@ function App() {
   }
 
   /** The user's answer to a pending approval card. */
-  function answerPermission(id: string, allow: boolean, always: boolean) {
+  function answerPermission(id: string, allow: boolean, always: boolean, edits?: Record<string, string>) {
     const block = liveRef.current.find((b) => b.kind === "permission" && b.id === id);
     if (!block || block.kind !== "permission") return;
     if (allow && always) addPermissionRule(block.tool, block.input).catch((e) => setError(String(e)));
@@ -599,7 +599,7 @@ function App() {
         b.kind === "permission" && b.id === id ? { ...b, status: allow ? ("allowed" as const) : ("denied" as const) } : b,
       ),
     );
-    respondBridge(id, { allow }).catch((e) => setError(String(e)));
+    respondBridge(id, edits && allow ? { allow, input: edits } : { allow }).catch((e) => setError(String(e)));
   }
 
   /** Events common to our own turn and a turn another client is running here. */
@@ -609,8 +609,10 @@ function App() {
     if (ev.type === "permission_request" && getAlertPrefs().desktop && (document.hidden || !document.hasFocus())) {
       const what = ev.tool.replace(/^mcp__/, "").replace(/__/g, " · ");
       const id = ev.id;
-      // In the desktop app the notification carries Allow / Deny buttons; a click on it opens the chat.
-      void desktopAsk("Loki needs your approval", what, [["allow", "Allow"], ["deny", "Deny"]]).then((pick) => {
+      // A draft is checked and edited in the chat before it goes: its notification only opens the chat.
+      // In the desktop app other approvals carry Allow / Deny buttons; a click on it opens the chat.
+      if (isDraftTool(ev.tool)) void desktopNotify("Loki has a draft for you", what, () => navigate("/chat"));
+      else void desktopAsk("Loki needs your approval", what, [["allow", "Allow"], ["deny", "Deny"]]).then((pick) => {
         if (pick === undefined) return void desktopNotify("Loki needs your approval", what, () => navigate("/chat"));
         if (pick === "default") return navigate("/chat");
         if (pick !== "allow" && pick !== "deny") return;

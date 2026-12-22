@@ -474,7 +474,7 @@ pub async fn run_turn(
             let (name, shown_args) = registry.resolve(&call.function.name, &call.function.arguments);
             // `{{result:tool}}` placeholders become the earlier tool's full output (server-side, so
             // the model never has to retype long text). The UI keeps the short placeholder form.
-            let effective_args = match pipe::substitute(&shown_args, &piped) {
+            let mut effective_args = match pipe::substitute(&shown_args, &piped) {
                 Ok(v) => v,
                 Err(why) => {
                     let msg = format!("error: {why}");
@@ -561,6 +561,14 @@ pub async fn run_turn(
             }
             let blocked = match decision {
                 crate::safety::Decision::Refuse(why) => Some(format!("error: '{name}' was refused: {why}.")),
+                // A message to someone: the approval is a draft card the user can edit; it runs with their edits.
+                _ if crate::bridge::is_draft_tool(&name) => match ctx.bridge.request_draft(ctx.session_id, &name, &effective_args).await {
+                    Some(edited) => {
+                        effective_args = edited;
+                        None
+                    }
+                    None => Some(format!("error: the user didn't send this draft ('{name}'), so nothing was sent.")),
+                },
                 other => {
                     let approved = match other {
                         crate::safety::Decision::AskAgain => ctx.bridge.request_permission_fresh(ctx.session_id, &name, &shown_for_approval).await,

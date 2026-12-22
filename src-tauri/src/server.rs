@@ -680,6 +680,13 @@ async fn bridge_permission(State(core): State<Arc<Core>>, Json(req): Json<Bridge
         eprintln!("[loki-debug] bridge: refused '{}' (health account; cloud model)", req.tool_name);
         return Json(crate::bridge::permission_refusal(crate::safety::HEALTH_REFUSAL));
     }
+    if crate::bridge::is_draft_tool(&req.tool_name) {
+        // A message to someone: shown as a draft card; Claude runs it with the user's edits (updatedInput).
+        return Json(match core.bridge().request_draft(&req.session_id, &req.tool_name, &req.input).await {
+            Some(edited) => crate::bridge::permission_decision(true, &edited),
+            None => crate::bridge::permission_decision(false, &req.input),
+        });
+    }
     let allow = core.bridge().request_permission(&req.session_id, &req.tool_name, &req.input).await;
     Json(crate::bridge::permission_decision(allow, &req.input))
 }

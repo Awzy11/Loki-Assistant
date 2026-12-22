@@ -244,6 +244,8 @@ impl ClaudeClient {
         let mut allowed: Vec<String> = TIER01_ALLOWED_TOOLS.iter().map(|t| t.to_string()).collect();
         allowed.extend(self.config.extra_allowed_tools.iter().cloned());
         allowed.retain(|t| !crate::safety::touches_health_account(t));
+        // A message to someone always comes to the user as a draft card, so it is never pre-allowed.
+        allowed.retain(|t| !crate::bridge::is_draft_tool(t));
         // Loki owns this process's permissions: load NO settings files. Any of user, project
         // or local settings can carry allow rules (the vault working directory's
         // `.claude/settings.local.json` auto-allows delete and several Bash patterns) that

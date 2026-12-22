@@ -229,6 +229,30 @@ impl Bridge {
         }
     }
 
+    /// Asks the user to approve a message being sent, showing it as a draft they can edit first (the draft card).
+    /// Always asks: a saved "always allow" rule never sends a message unseen. Returns the input to run with (the
+    /// original, with the user's edits to its existing text fields), or `None` when the user didn't send it.
+    pub async fn request_draft(&self, session_id: &str, tool: &str, input: &Value) -> Option<Value> {
+        let tool_owned = tool.to_string();
+        let input_owned = input.clone();
+        let push = serde_json::json!({
+            "title": "Loki has a draft for you",
+            "body": format!("{}. Tap to check it, edit it and send.", pretty_tool(tool)),
+            "url": format!("/?session={session_id}"),
+            "tag": format!("approval-{session_id}"),
+            "sticky": true,
+        });
+        let answer = self.ask(session_id, Target::All, move |id| ChatEvent::PermissionRequest { id, tool: tool_owned, input: input_owned }, approval_timeout(), Some(push)).await;
+        match answer {
+            Ok(v) if v["allow"].as_bool().unwrap_or(false) => Some(apply_edits(input, v.get("input").unwrap_or(&Value::Null))),
+            Ok(_) => None,
+            Err(e) => {
+                eprintln!("[loki-debug] draft for '{tool}' not sent: {e}");
+                None
+            }
+        }
+    }
+
     /// Runs a `device_*` tool on an attached client that has the `device_fs` capability.
     /// `confirm`: ask the user first (the Claude path, where nothing else gates it; the local
     /// path gates in `agent::run_turn`). Returns the tool's text output, or an error string
@@ -264,6 +288,27 @@ impl Bridge {
             Ok(content)
         }
     }
+}
+
+/// Tools that send a message to someone: their approval is a draft card the user can edit before it goes.
+pub fn is_draft_tool(name: &str) -> bool {
+    let n = name.rsplit("__").next().unwrap_or(name).to_ascii_lowercase();
+    ["send_message", "send_to_channel", "send_email", "send_mail", "reply", "forward", "send_text", "send_sms"].iter().any(|k| n.contains(k))
+}
+
+/// The user's edits to a draft, applied to the tool's input. Only fields that are already strings in the
+/// original can change, and only to strings: an edit can't add a field, change a field's type, or reach
+/// into nested values. Anything else in `edits` is ignored.
+pub fn apply_edits(original: &Value, edits: &Value) -> Value {
+    let mut out = original.clone();
+    if let (Some(o), Some(e)) = (out.as_object_mut(), edits.as_object()) {
+        for (k, v) in e {
+            if let (Some(Value::String(cur)), Some(new)) = (o.get_mut(k), v.as_str()) {
+                *cur = new.to_string();
+            }
+        }
+    }
+    out
 }
 
 /// JSON a Claude Code `--permission-prompt-tool` must return.
@@ -459,5 +504,43 @@ mod tests {
         let rt = tokio::runtime::Builder::new_current_thread().build().unwrap();
         let bridge = Bridge::default();
         assert!(rt.block_on(bridge.device_call("s", "rm_rf", &json!({}), false)).is_err());
+    }
+
+    #[test]
+    fn send_tools_get_a_draft_card_and_others_dont() {
+        assert!(is_draft_tool("mcp__claude_ai_Gmail__send_message"));
+        assert!(is_draft_tool("mcp__gmail__reply"));
+        assert!(is_draft_tool("mcp__telegram__send_to_channel"));
+        assert!(!is_draft_tool("mcp__obsidian__obsidian_delete_file"));
+        assert!(!is_draft_tool("mcp__gmail__search_threads"));
+    }
+
+    #[test]
+    fn edits_change_only_existing_text_fields() {
+        let orig = json!({"to": "a@b.c", "body": "Hi", "count": 2, "meta": {"x": "y"}});
+        let out = apply_edits(&orig, &json!({"body": "Hello there", "to": "d@e.f", "count": "9", "meta": "z", "bcc": "evil@x.y"}));
+        assert_eq!(out, json!({"to": "d@e.f", "body": "Hello there", "count": 2, "meta": {"x": "y"}}));
+        assert_eq!(apply_edits(&orig, &Value::Null), orig);
+    }
+
+    #[tokio::test]
+    async fn a_draft_is_sent_with_the_users_edits_and_never_by_an_always_rule() {
+        let (bridge, _g, mut rx) = setup();
+        bridge.rules().add("mcp__gmail__send_message", &json!({})).ok();
+        let b = bridge.clone();
+        let t = tokio::spawn(async move { b.request_draft("s", "mcp__gmail__send_message", &json!({"to": "a@b.c", "body": "Hi"})).await });
+        let ChatEvent::PermissionRequest { id, .. } = next_request(&mut rx).await else { panic!("a draft must always ask") };
+        assert!(bridge.respond(&id, json!({"allow": true, "input": {"body": "Hi, see you at 3"}})));
+        assert_eq!(t.await.unwrap(), Some(json!({"to": "a@b.c", "body": "Hi, see you at 3"})));
+    }
+
+    #[tokio::test]
+    async fn a_draft_the_user_declines_is_not_sent() {
+        let (bridge, _g, mut rx) = setup();
+        let b = bridge.clone();
+        let t = tokio::spawn(async move { b.request_draft("s", "mcp__gmail__send_message", &json!({"body": "Hi"})).await });
+        let ChatEvent::PermissionRequest { id, .. } = next_request(&mut rx).await else { panic!() };
+        bridge.respond(&id, json!({"allow": false}));
+        assert_eq!(t.await.unwrap(), None);
     }
 }

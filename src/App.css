@@ -685,6 +685,13 @@ body {
 .loki-perm-details { margin: 0.2rem 0 0 1.5rem; color: var(--text-faint); font-size: 0.72rem; }
 .loki-perm-details pre { margin: 0.3rem 0 0; padding: 0.4rem; background: #14151a; border-radius: 6px; max-height: 12rem; overflow: auto; white-space: pre-wrap; }
 .loki-perm-actions { display: flex; gap: 0.5rem; margin-top: 0.6rem; }
+/* Draft card: a message Loki wants to send, editable before it goes. */
+.loki-draft-fields { display: flex; flex-direction: column; gap: 0.5rem; margin-top: 0.5rem; }
+.loki-draft-field { display: flex; flex-direction: column; gap: 0.2rem; }
+.loki-draft-label { font-size: 0.75rem; text-transform: uppercase; letter-spacing: 0.04em; opacity: 0.7; }
+.loki-draft-field input, .loki-draft-field textarea { font: inherit; color: inherit; background: #1b1b22; border: 1px solid #3a3a46; border-radius: 6px; padding: 0.45rem 0.55rem; width: 100%; box-sizing: border-box; }
+.loki-draft-field textarea { resize: vertical; min-height: 4.5rem; }
+.loki-draft .loki-perm-actions button { min-height: 40px; }
 .loki-perm-actions button {
   padding: 0.35rem 0.9rem; border-radius: 6px; border: 1px solid var(--line-2);
   background: var(--line); color: var(--text); font-size: 0.8rem; cursor: pointer;

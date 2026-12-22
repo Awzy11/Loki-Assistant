@@ -66,12 +66,78 @@ export function ToolCard({ tool }: { tool: ToolBlock }) {
   );
 }
 
+/** Mirrors `bridge::is_draft_tool`: tools that send a message to someone get a draft card instead of Yes / No. */
+export function isDraftTool(tool: string): boolean {
+  const n = (tool.split("__").pop() ?? tool).toLowerCase();
+  return ["send_message", "send_to_channel", "send_email", "send_mail", "reply", "forward", "send_text", "send_sms"].some((k) => n.includes(k));
+}
+
+/** Long fields get a text box; short ones (to, subject, channel) a single line. */
+const LONG_FIELDS = /^(body|text|message|content|html|markdown|reply|note)$/i;
+
+/** A message Loki wants to send, shown as a draft: edit any text field, then Send (the approval) or Don't send.
+ *  Only the fields already in the draft can change; the server ignores anything else. */
+export function DraftCard({ block, onAnswer }: { block: PermissionBlock; onAnswer?: AnswerFn }) {
+  const input = (block.input && typeof block.input === "object" ? block.input : {}) as Record<string, unknown>;
+  const fields = Object.entries(input).filter(([, v]) => typeof v === "string") as [string, string][];
+  const [edits, setEdits] = useState<Record<string, string>>(() => Object.fromEntries(fields));
+  const pending = block.status === "pending" && !!onAnswer;
+  const changed = fields.filter(([k, v]) => edits[k] !== v);
+  return (
+    <div className={`loki-perm loki-draft loki-perm-${block.status}`}>
+      <div className="loki-perm-head">
+        <span className="loki-perm-icon">✎</span>
+        <span className="loki-tool-name">Draft · {prettyToolName(block.tool)}</span>
+        <span className="loki-perm-state">
+          {block.status === "pending" ? "check it, edit it, then send" : block.status === "allowed" ? "sent" : block.status === "resolved" ? "answered on another device" : "not sent"}
+        </span>
+      </div>
+      <div className="loki-draft-fields">
+        {fields.map(([k]) => (
+          <label key={k} className="loki-draft-field">
+            <span className="loki-draft-label">{k.replace(/_/g, " ")}</span>
+            {LONG_FIELDS.test(k) ? (
+              <textarea rows={Math.min(12, Math.max(3, (edits[k] ?? "").split("\n").length + 1))} value={edits[k] ?? ""} disabled={!pending} onChange={(e) => setEdits({ ...edits, [k]: e.target.value })} />
+            ) : (
+              <input type="text" value={edits[k] ?? ""} disabled={!pending} onChange={(e) => setEdits({ ...edits, [k]: e.target.value })} />
+            )}
+          </label>
+        ))}
+      </div>
+      {pending && (
+        <div className="loki-perm-actions">
+          <button type="button" className="loki-perm-yes" onClick={() => onAnswer!(block.id, true, false, Object.fromEntries(changed.map(([k]) => [k, edits[k]])))}>
+            {changed.length ? "Send with my edits" : "Send"}
+          </button>
+          <button type="button" className="loki-perm-no" onClick={() => onAnswer!(block.id, false, false)}>
+            Don't send
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** An answer to an approval; `edits` carries a draft card's changed fields. */
+export type AnswerFn = (id: string, allow: boolean, always: boolean, edits?: Record<string, string>) => void;
+
 export function PermissionCard({
   block,
   onAnswer,
 }: {
   block: PermissionBlock;
-  onAnswer?: (id: string, allow: boolean, always: boolean) => void;
+  onAnswer?: AnswerFn;
+}) {
+  if (isDraftTool(block.tool)) return <DraftCard block={block} onAnswer={onAnswer} />;
+  return <ApprovalCard block={block} onAnswer={onAnswer} />;
+}
+
+function ApprovalCard({
+  block,
+  onAnswer,
+}: {
+  block: PermissionBlock;
+  onAnswer?: AnswerFn;
 }) {
   const summary = summarizeInput(block.input);
   return (
@@ -191,7 +257,7 @@ export function BlockList({
   onAnswer,
 }: {
   blocks: Block[];
-  onAnswer?: (id: string, allow: boolean, always: boolean) => void;
+  onAnswer?: AnswerFn;
 }) {
   return (
     <>
