@@ -68,6 +68,10 @@ pub struct UpNext {
     pub url: String,
     pub reason: String,
     pub score: i32,
+    /// The link's place in its rule (0 = the rule's main link). Each rule's main link is shown
+    /// before any rule's second one, so one busy event can't fill the whole row.
+    #[serde(skip)]
+    pub slot: usize,
 }
 
 pub const MAX_UP_NEXT: usize = 6;
@@ -172,13 +176,15 @@ pub fn rank(signals: &[Signal], file: &LinksFile) -> Vec<UpNext> {
                     Some(p) => {
                         p.score = score;
                         p.reason = reason;
+                        p.slot = p.slot.min(i);
                     }
-                    None => picked.push(UpNext { id: link.id.clone(), name: link.name.clone(), url: link.url.clone(), reason, score }),
+                    None => picked.push(UpNext { id: link.id.clone(), name: link.name.clone(), url: link.url.clone(), reason, score, slot: i }),
                 }
             }
         }
     }
-    picked.sort_by(|a, b| b.score.cmp(&a.score)); // stable: equal scores keep first-seen order
+    // Main links first (by score), then second links, and so on; stable, so ties keep first-seen order.
+    picked.sort_by(|a, b| a.slot.cmp(&b.slot).then(b.score.cmp(&a.score)));
     picked.truncate(MAX_UP_NEXT);
     // Nothing matched: a full row of most-visited links. Otherwise only enough to reach four.
     let want = if picked.is_empty() { MAX_UP_NEXT } else { MIN_UP_NEXT };
@@ -190,7 +196,7 @@ pub fn rank(signals: &[Signal], file: &LinksFile) -> Vec<UpNext> {
             continue;
         }
         if let Some(link) = find_link(file, id) {
-            picked.push(UpNext { id: link.id.clone(), name: link.name.clone(), url: link.url.clone(), reason: "One you open often".into(), score: 0 });
+            picked.push(UpNext { id: link.id.clone(), name: link.name.clone(), url: link.url.clone(), reason: "One you open often".into(), score: 0, slot: usize::MAX });
         }
     }
     picked
@@ -351,9 +357,14 @@ links = ["maker", "ha"]
             &file(),
         );
         // Seminar in 2 h: 50 + 40 = 90. Breach alert: 70. OPT in 50 h: 50 + 10 = 60.
-        assert_eq!(ids(&up)[0], "sp");
-        assert_eq!(ids(&up)[2], "pihole");
-        assert!(ids(&up).iter().position(|i| *i == "pihole") < ids(&up).iter().position(|i| *i == "planner"));
+        assert_eq!(&ids(&up)[..3], ["sp", "pihole", "planner"]);
+    }
+
+    #[test]
+    fn each_matched_rule_gets_its_main_link_in_before_second_links() {
+        let up = rank(&[sig("Seminar 7", "event", Some(2.0)), sig("PC-B brief", "event", Some(20.0)), sig("Hackbot task", "task", None)], &file());
+        // Main links: sp 90, planner 80, thm 35; then second links: moodle 88, teams 78; then earth 76.
+        assert_eq!(ids(&up), ["sp", "planner", "thm", "moodle", "teams", "earth"]);
     }
 
     #[test]

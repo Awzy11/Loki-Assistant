@@ -2095,7 +2095,7 @@ button.hd-box.on::after { content: "✓"; position: absolute; inset: 0; display:
 .mm-day + .mm-day { margin-top: 0.6rem; }
 
 /* ---------- Start page (/start): the browser home page ---------- */
-.sp-page { max-width: 1100px; margin: 0 auto; padding: 2rem 1.25rem 3rem; display: flex; flex-direction: column; gap: 1.75rem; min-height: 100vh; box-sizing: border-box; }
+.sp-page { max-width: 1100px; margin: 0 auto; padding: 2rem 1.25rem 3rem; display: flex; flex-direction: column; gap: 1.75rem; height: 100dvh; overflow-y: auto; box-sizing: border-box; }
 .sp-top { display: flex; gap: 1rem; align-items: center; }
 .sp-search { flex: 1; display: flex; gap: 0.5rem; }
 .sp-search input { flex: 1; min-width: 0; padding: 0.7rem 1rem; border-radius: 12px; border: 1px solid var(--line-2); background: var(--field, var(--surface)); color: var(--text); font-size: 1rem; }
