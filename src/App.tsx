@@ -244,7 +244,9 @@ function App() {
       .then(({ turns, inRoutineMode: restored, forceLocal: restoredForceLocal, busy }) => {
         // A turn that outlived our connection is still running server-side: show it as busy;
         // the mirror below reattaches and `done` reloads the finished reply.
-        if (abortRef.current === null) setRemoteBusy(busy);
+        // An approval replayed by the mirror may land before this reply: it still waits on us, so keep it showing.
+        const waiting = liveRef.current.some((b) => b.kind === "permission" && b.status === "pending");
+        if (abortRef.current === null) setRemoteBusy(busy || waiting);
         setHistory(turns.map((t) => (t.role === "user" ? { ...t, content: stripPageContext(t.content) } : t)));
         // Clamp to `turns.length` in case the marker is stale (e.g. left over from a
         // session that got reset) — never hide a turn count larger than what actually exists.
