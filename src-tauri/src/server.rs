@@ -335,6 +335,7 @@ pub fn router(core: Arc<Core>, static_dir: Option<PathBuf>) -> Router {
         .route("/api/v1/bridge/task", post(bridge_task))
         .route("/api/v1/bridge/schedule", post(bridge_schedule))
         .route("/api/v1/schedules", get(v1_schedules))
+        .route("/api/v1/checkin/run", post(v1_checkin_run))
         .route("/api/v1/schedules/cancel", post(v1_schedule_cancel))
         .route("/api/v1/needs-you/decision", post(v1_needs_you_decision))
         .route("/api/v1/day", get(v1_day))
@@ -846,6 +847,14 @@ async fn v1_task_answer(State(core): State<Arc<Core>>, Json(req): Json<TaskAnswe
     if crate::jobs::answer(&req.id, &req.choice) {
         return Ok(StatusCode::OK);
     }
+    if task.kind == "checkin" {
+        // "Got it" on a check-in: it moves to Done.
+        crate::jobs::update(&task.id, |j| {
+            j.status = crate::jobs::Status::Done;
+            j.choices.clear();
+        });
+        return Ok(StatusCode::OK);
+    }
     if task.kind == "worker" && task.status == crate::jobs::Status::NeedsYou && !task.thread.is_empty() {
         // The worker ended its turn on a question: the tap is your reply in its thread.
         if RUNNING_TURNS.lock().unwrap().contains_key(&task.thread) {
@@ -936,6 +945,11 @@ async fn bridge_schedule(State(core): State<Arc<Core>>, Json(req): Json<BridgeSc
         Ok(r) => serde_json::json!({ "result": r }),
         Err(e) => serde_json::json!({ "error": e }),
     })
+}
+
+/// `POST /api/v1/checkin/run` — runs a check-in now (local model only), whatever the schedule; returns what it said.
+async fn v1_checkin_run(State(core): State<Arc<Core>>) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    crate::checkin::run(&core, false).await.map(|lines| Json(serde_json::json!({ "said": lines }))).map_err(|e| (StatusCode::SERVICE_UNAVAILABLE, e))
 }
 
 /// `GET /api/v1/schedules` — the reminders, routines and watches that are set, soonest first.

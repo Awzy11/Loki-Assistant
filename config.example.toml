@@ -123,3 +123,11 @@ api_key = "REPLACE_ME"
 # events = "17:00"       # tomorrow's dated events
 # evening = "17:30"      # tasks still open, skipped once the day is closed
 # show_titles = false    # true puts note text on your lock screen
+
+# [checkin]
+# Every few hours the LOCAL model reads mail, calendar and tasks and speaks only when something needs you
+# (a task in Needs you and a phone push). Never runs on a cloud model.
+# enabled = true
+# every_hours = 3
+# start = "08:00"
+# end = "20:00"

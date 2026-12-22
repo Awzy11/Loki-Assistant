@@ -62,6 +62,8 @@ async fn main() -> anyhow::Result<()> {
     let cfg = config::load()?;
     let proactive = cfg.proactive.clone();
     let brief = cfg.brief.clone();
+    let checkin = cfg.checkin.clone();
+    let show_titles = cfg.proactive.show_titles;
     let core = Arc::new(Core::new(cfg));
     loki_lib::core::set_global(&core);
     core.resume_jobs();
@@ -74,6 +76,7 @@ async fn main() -> anyhow::Result<()> {
     loki_lib::recordings::resume_all(core.clone());
     loki_lib::daily_brief::spawn(core.clone(), brief);
     loki_lib::schedules::spawn(core.clone());
+    loki_lib::checkin::spawn(core.clone(), checkin, show_titles);
     loki_lib::request_watch::spawn();
     loki_lib::files::spawn_cleanup();
 

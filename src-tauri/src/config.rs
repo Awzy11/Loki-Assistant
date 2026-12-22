@@ -508,6 +508,8 @@ pub struct Config {
     pub proactive: ProactiveConfig,
     #[serde(default)]
     pub brief: crate::daily_brief::BriefConfig,
+    #[serde(default)]
+    pub checkin: crate::checkin::CheckinConfig,
 }
 
 /// `[proactive]`: notifications Loki sends on its own (see `proactive`). Times are the server's local "HH:MM"; "" turns one off.
