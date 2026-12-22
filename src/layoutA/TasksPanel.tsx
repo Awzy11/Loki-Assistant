@@ -150,7 +150,7 @@ export default function TasksPanel({ data, refresh, onAsk, run, full }: { data: 
         {tab === "needs" && (ready.length === 0 ? (view || data) && <div className="tp-empty">Nothing needs you right now.</div> : ready.map((t) => (
           <TaskCard key={t.id} t={t} busy={busy === t.id} onAnswer={(x, c) => void act(x, () => answerTask(x, c))} onAsk={t.source === "needs_you" ? onAsk : undefined}
             onHand={t.source === "needs_you" ? (x) => void act(x, async () => { await startTask(x.title, `Work on this item from my list: "${x.title}".${x.summary ? ` Next action: ${x.summary}.` : ""}${x.source_path ? ` It comes from the note ${x.source_path}.` : ""} Do what you can with your tools, and say what's left for me.`); pick("working"); }) : undefined}
-            onStop={t.source === "task" ? (x) => void act(x, () => stopTask(x.id)) : undefined} />
+            onStop={t.source === "task" && t.kind !== "suggestion" && t.kind !== "checkin" ? (x) => void act(x, () => stopTask(x.id)) : undefined} />
         )))}
         {tab === "working" && (
           <>
