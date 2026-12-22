@@ -957,6 +957,13 @@ export async function answerTask(t: Pick<TaskInfo, "id" | "title" | "source_path
   if (!res.ok) throw new Error(await res.text());
 }
 
+/** "Hand to Loki": starts a worker task with its own thread; it reports back in `sessionId` (or a new conversation). */
+export async function startTask(title: string, brief: string, sessionId = ""): Promise<TaskInfo> {
+  const res = await fetch("/api/v1/tasks/start", { method: "POST", headers: { "Content-Type": "application/json", ...authHeaderIfPresent() }, body: JSON.stringify({ title, brief, session_id: sessionId }) });
+  if (!res.ok) throw new Error(await res.text());
+  return res.json();
+}
+
 export async function stopTask(id: string): Promise<void> {
   const res = await fetch("/api/v1/tasks/stop", { method: "POST", headers: { "Content-Type": "application/json", ...authHeaderIfPresent() }, body: JSON.stringify({ id }) });
   if (!res.ok && res.status !== 404) throw new Error(await res.text());

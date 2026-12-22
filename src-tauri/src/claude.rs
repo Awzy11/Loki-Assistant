@@ -293,6 +293,8 @@ impl ClaudeClient {
             // pre-allowed here without bypassing the gate. The CLI's own file/shell tools would
             // act on the server's disk, not the user's computer, so they are removed outright.
             allowed.extend(crate::bridge::DEVICE_TOOLS.iter().map(|t| format!("mcp__{BRIDGE_SERVER}__{t}")));
+            // Starting a task only starts another turn under the same rules, so it needs no prompt of its own.
+            allowed.push(format!("mcp__{BRIDGE_SERVER}__start_task"));
             let server_tools = self.config.server_tools_with_approval;
             if !server_tools {
                 args.push("--disallowedTools".to_string());

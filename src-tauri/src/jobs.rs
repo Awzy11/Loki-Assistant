@@ -96,6 +96,117 @@ pub struct Job {
     /// The worker's own conversation, which you can open and reply in to steer it.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub thread: String,
+    /// An approval the task's thread is waiting on (the bridge request id), answered with Allow / Deny.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub approval: String,
+}
+
+/// What a step for a tool call says: the tool's short name and, when it names one, the note, query or address.
+pub fn describe_call(name: &str, input: &serde_json::Value) -> String {
+    let short = name.rsplit("__").next().unwrap_or(name).replace('_', " ");
+    let target = ["filepath", "path", "file_path", "query", "url", "title", "pattern_name", "host"].iter().find_map(|k| input.get(*k).and_then(|v| v.as_str())).map(|t| t.chars().take(70).collect::<String>());
+    match target {
+        Some(t) if !t.is_empty() => format!("{short}: {t}"),
+        _ => short,
+    }
+}
+
+/// Thread sessions that belong to a task (thread → task id), so the bus can update a task without reading the store per event.
+static THREADS: Mutex<Option<HashMap<String, String>>> = Mutex::new(None);
+
+fn with_threads<R>(f: impl FnOnce(&mut HashMap<String, String>) -> R) -> R {
+    let mut g = THREADS.lock().unwrap();
+    let map = g.get_or_insert_with(|| load().into_iter().filter(|j| !j.thread.is_empty()).map(|j| (j.thread, j.id)).collect());
+    f(map)
+}
+
+pub fn register_thread(thread: &str, id: &str) {
+    with_threads(|m| m.insert(thread.to_string(), id.to_string()));
+}
+
+/// The task id whose thread is `session`, from memory.
+pub fn task_of_thread(session: &str) -> Option<String> {
+    with_threads(|m| m.get(session).cloned())
+}
+
+/// Called for every event on the bus: in a task's thread, a tool call becomes a step (finished when its result comes, with
+/// the error as its finding if it failed), and an approval puts the task in Ready for you until it is answered.
+pub fn observe(session: &str, ev: &crate::events::ChatEvent) {
+    use crate::events::ChatEvent as E;
+    if !matches!(ev, E::ToolStart { .. } | E::ToolResult { .. } | E::PermissionRequest { .. } | E::Resolved { .. }) {
+        return;
+    }
+    let Some(id) = task_of_thread(session) else { return };
+    match ev {
+        E::ToolStart { id: call, name, input } => {
+            if name.contains("__approve") {
+                return;
+            }
+            let text = describe_call(name, input);
+            update(&id, |j| j.steps.push(Step { text, done: false, finding: String::new(), at: now() }));
+            CALLS.lock().unwrap().get_or_insert_with(HashMap::new).insert(call.clone(), id.clone());
+        }
+        E::ToolResult { id: call, content, is_error } => {
+            if CALLS.lock().unwrap().get_or_insert_with(HashMap::new).remove(call).is_none() {
+                return;
+            }
+            let finding = if *is_error { content.lines().next().unwrap_or("").trim_start_matches("error:").trim().chars().take(160).collect() } else { String::new() };
+            update(&id, |j| {
+                if let Some(s) = j.steps.iter_mut().rev().find(|s| !s.done) {
+                    s.done = true;
+                    s.finding = finding;
+                    s.at = now();
+                }
+            });
+        }
+        E::PermissionRequest { id: req, tool, input } => {
+            let draft = crate::bridge::is_draft_tool(tool);
+            update(&id, |j| {
+                j.status = Status::NeedsYou;
+                j.approval = req.clone();
+                if draft {
+                    j.question = "A draft is ready: open the thread to check it, edit it and send.".into();
+                    j.choices.clear();
+                } else {
+                    j.question = format!("Allow {}?", describe_call(tool, input));
+                    j.choices = vec!["Allow".into(), "Deny".into()];
+                }
+            });
+        }
+        E::Resolved { id: req } => {
+            update(&id, |j| {
+                if &j.approval == req {
+                    j.approval.clear();
+                    j.question.clear();
+                    j.choices.clear();
+                    if j.status == Status::NeedsYou {
+                        j.status = Status::Working;
+                    }
+                }
+            });
+        }
+        _ => {}
+    }
+}
+
+/// Tool calls in flight in task threads (call id → task id).
+static CALLS: Mutex<Option<HashMap<String, String>>> = Mutex::new(None);
+
+/// How a worker's reply ends: a question for the user, with tap answers when it lists them on a last line
+/// "Choices: A | B | C". `None` when the reply doesn't end on a question.
+pub fn ending_question(reply: &str) -> Option<(String, Vec<String>)> {
+    let lines: Vec<&str> = reply.trim().lines().map(str::trim).filter(|l| !l.is_empty()).collect();
+    let last = *lines.last()?;
+    let (choices, rest) = match last.strip_prefix("Choices:").or_else(|| last.strip_prefix("**Choices:**")) {
+        Some(c) => (c.split('|').map(|x| x.trim().trim_matches('*').to_string()).filter(|x| !x.is_empty()).take(4).collect::<Vec<_>>(), &lines[..lines.len() - 1]),
+        None => (Vec::new(), &lines[..]),
+    };
+    let q = rest.last().copied().unwrap_or("");
+    if q.ends_with('?') || !choices.is_empty() {
+        Some((q.chars().take(300).collect(), choices))
+    } else {
+        None
+    }
 }
 
 impl Default for Status {
@@ -494,5 +605,45 @@ mod tests {
         let done: Vec<(&str, &str)> = v["done"].as_array().unwrap().iter().map(|d| (d["id"].as_str().unwrap(), d["kind"].as_str().unwrap())).collect();
         assert_eq!(done, [("n1", "needs_you"), ("c", "job")], "only today's, newest first");
         assert_eq!(v["done"][1]["title"], "Task c");
+    }
+
+    #[test]
+    fn a_reply_ending_on_a_question_becomes_ready_for_you_with_taps() {
+        assert_eq!(ending_question("I found two flights.\nWhich one should I hold?\nChoices: Morning | Evening"), Some(("Which one should I hold?".into(), vec!["Morning".into(), "Evening".into()])));
+        assert_eq!(ending_question("Done. The memo is in the vault."), None);
+        assert_eq!(ending_question("Should I send it?"), Some(("Should I send it?".into(), vec![])));
+    }
+
+    #[test]
+    fn steps_name_the_tool_and_its_target() {
+        assert_eq!(describe_call("mcp__obsidian__obsidian_get_file_contents", &serde_json::json!({"filepath": "10 - Daily/2026-12-22.md"})), "obsidian get file contents: 10 - Daily/2026-12-22.md");
+        assert_eq!(describe_call("simple_search", &serde_json::json!({"query": "Bahrain"})), "simple search: Bahrain");
+    }
+
+    #[test]
+    fn a_threads_tool_calls_become_steps_and_its_approvals_wait_on_the_task() {
+        use crate::events::ChatEvent as E;
+        let file = std::env::temp_dir().join(format!("loki-tasks-obs-{}-{:?}.json", std::process::id(), std::thread::current().id()));
+        let _ = std::fs::remove_file(&file);
+        TEST_FILE.with(|f| *f.borrow_mut() = Some(file.clone()));
+        let (id, thread) = (format!("w{}", now()), format!("thread-{}", now()));
+        upsert(&Job { id: id.clone(), session_id: "origin".into(), role: "worker".into(), task: "Brief".into(), status: Status::Working, kind: "worker".into(), thread: thread.clone(), ..Default::default() });
+        register_thread(&thread, &id);
+        observe(&thread, &E::ToolStart { id: "c1".into(), name: "simple_search".into(), input: serde_json::json!({"query": "Bahrain"}) });
+        observe(&thread, &E::ToolResult { id: "c1".into(), content: "error: index offline".into(), is_error: true });
+        let j = get(&id).unwrap();
+        assert_eq!(j.steps.len(), 1);
+        assert!(j.steps[0].done);
+        assert_eq!(j.steps[0].finding, "index offline");
+        observe(&thread, &E::PermissionRequest { id: "req-9".into(), tool: "delete_file".into(), input: serde_json::json!({"path": "a.md"}) });
+        let j = get(&id).unwrap();
+        assert_eq!((j.status.clone(), j.approval.as_str(), j.choices.clone()), (Status::NeedsYou, "req-9", vec!["Allow".to_string(), "Deny".to_string()]));
+        observe(&thread, &E::Resolved { id: "req-9".into() });
+        let j = get(&id).unwrap();
+        assert_eq!(j.status, Status::Working);
+        assert!(j.approval.is_empty() && j.choices.is_empty());
+        observe("some-other-chat", &E::ToolStart { id: "c2".into(), name: "simple_search".into(), input: serde_json::json!({}) });
+        assert_eq!(get(&id).unwrap().steps.len(), 1, "other conversations don't touch the task");
+        let _ = std::fs::remove_file(&file);
     }
 }

@@ -3,7 +3,8 @@
 //! `loki-server`'s `/api/v1/bridge/*` endpoints so that, for this turn's session,
 //!
 //! - `approve` backs `--permission-prompt-tool` (Claude asks, the Loki UI shows Yes/No), and
-//! - `device_*` tools let Claude act on the machine the Loki desktop app runs on.
+//! - `device_*` tools let Claude act on the machine the Loki desktop app runs on, and
+//! - `start_task` hands longer work to a Loki worker that reports back in this conversation.
 //!
 //! Configured entirely through env vars set by the spawner: `LOKI_URL`, `LOKI_TOKEN`,
 //! `LOKI_SESSION_ID`.
@@ -64,6 +65,14 @@ struct RunParams {
     /// Default 60, max 300.
     #[serde(default)]
     timeout_secs: Option<u64>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct TaskParams {
+    /// A short title for the Tasks page, e.g. "Research Bahrain screening".
+    title: String,
+    /// The complete, self-contained task: what to do, what to read, what to produce and where to save it. The worker sees only this.
+    brief: String,
 }
 
 #[derive(Clone)]
@@ -131,6 +140,17 @@ impl Bridge {
             Ok(v) => v.to_string(),
             // Fail closed: if the bridge is unreachable the answer is no.
             Err(e) => json!({ "behavior": "deny", "message": e }).to_string(),
+        }
+    }
+
+    #[tool(
+        name = "start_task",
+        description = "Hand longer work to a background worker so this chat stays free (research, drafting from several notes, multi-step tool work: anything likely to take more than a minute). The worker gets its own thread with the same tools, rules and approvals, shows its steps on Loki's Tasks page and posts the result back here. Use it when the user says 'in the background' or the job is clearly long; answer quick things yourself."
+    )]
+    async fn start_task(&self, Parameters(p): Parameters<TaskParams>) -> String {
+        match self.post("/api/v1/bridge/task", json!({ "session_id": self.session_id, "title": p.title, "brief": p.brief })).await {
+            Ok(v) => v["result"].as_str().map(String::from).unwrap_or_else(|| format!("error: {}", v["error"].as_str().unwrap_or("couldn't start the task"))),
+            Err(e) => format!("error: {e}"),
         }
     }
 

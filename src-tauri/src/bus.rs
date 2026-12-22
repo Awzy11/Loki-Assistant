@@ -72,6 +72,7 @@ impl Bus {
     /// Delivers `ev` to every client attached to `session`; returns how many received it.
     pub fn publish(&self, session: &str, ev: ChatEvent) -> usize {
         crate::event_log::record(session, &ev);
+        crate::jobs::observe(session, &ev);
         let subs = self.subs.lock().unwrap();
         subs.get(session).map(|list| list.iter().filter(|s| s.tx.send(ev.clone()).is_ok()).count()).unwrap_or(0)
     }

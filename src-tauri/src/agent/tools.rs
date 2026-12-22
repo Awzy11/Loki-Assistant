@@ -2009,3 +2009,35 @@ mod ndu_tests {
         }
     }
 }
+
+/// Hands longer work to a worker (`Core::start_worker`): a task with its own thread that reports back here when it's done.
+pub struct StartTask;
+#[async_trait]
+impl Tool for StartTask {
+    fn def(&self) -> ToolDef {
+        ToolDef::function(
+            "start_task",
+            "Hand longer work to a background worker so this chat stays free: research, drafting from several notes, multi-step tool work, anything likely to take more than a minute or several tool rounds. The worker gets its own thread (same tools, rules and approvals as this chat), shows its steps on the Tasks page, and posts the result back here. The user can open its thread to steer it. Use it when the user says 'in the background', 'hand it off', or the job is clearly long; answer quick things yourself. After calling it, tell the user in one line that the task has started.",
+            json!({
+                "type": "object",
+                "properties": {
+                    "title": { "type": "string", "description": "A short title for the Tasks page, e.g. 'Research Bahrain screening'." },
+                    "brief": { "type": "string", "description": "The complete, self-contained task: what to do, what to read, what to produce and where to save it. The worker sees only this brief, not this conversation." }
+                },
+                "required": ["title", "brief"]
+            }),
+        )
+    }
+    fn tier(&self) -> Tier {
+        Tier::FreeWrite
+    }
+    async fn execute(&self, args: &Value, ctx: &ToolCtx<'_>) -> anyhow::Result<String> {
+        let get = |k: &str| args.get(k).and_then(|v| v.as_str()).unwrap_or_default().to_string();
+        if crate::jobs::task_of_thread(ctx.session_id).is_some() {
+            anyhow::bail!("you are already a task's worker: do this part yourself");
+        }
+        let Some(core) = crate::core::global() else { anyhow::bail!("background tasks aren't available here: do it in this chat") };
+        let job = core.start_worker(ctx.session_id, &get("title"), &get("brief")).map_err(|e| anyhow::anyhow!(e))?;
+        Ok(format!("[Task {} started: \"{}\". It runs in its own thread and posts back here when it's done or needs the user. Tell the user in one line; don't wait for it.]", job.id, job.title))
+    }
+}

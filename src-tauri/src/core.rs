@@ -264,6 +264,9 @@ pub enum SendMessageError {
     Other(#[from] anyhow::Error),
 }
 
+/// What a worker is told at the top of its thread.
+const WORKER_BRIEF: &str = "You are working on a task Loki handed off from the chat, in this task's own thread. The user may open this thread and reply to steer you. Do the whole task with your tools, then reply with the result: lead with one or two sentences on what you found or did, then the detail. Name any note you wrote by its path. If you need the user to decide something, end your reply with the question on its own line, and when there are a few clear answers add a last line `Choices: A | B | C` (at most four). Don't ask when you can reasonably decide yourself.";
+
 fn new_session_id() -> String {
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
     let suffix: u32 = rand::thread_rng().gen();
@@ -367,6 +370,7 @@ impl Core {
             tools.register(Box::new(crate::agent::tools::MailDraft));
         }
         tools.register(Box::new(crate::agent::tools::AskStaff));
+        tools.register(Box::new(crate::agent::tools::StartTask));
         tools.register(Box::new(crate::agent::tools::McpServers));
         tools.register(Box::new(crate::agent::tools::McpManage));
         let routine_working_dir = config.claude.routine_working_dir.clone();
@@ -2973,6 +2977,117 @@ impl Core {
         if self.bus().subscriber_count(&job.session_id) == 0 && crate::push::configured() {
             let body = if private { "The result stayed local, so it isn't shown here.".to_string() } else { crate::push::preview(&text) };
             crate::push::send_in_background(serde_json::json!({ "title": if ok { "Loki: job done" } else { "Loki: job didn't finish" }, "body": body, "url": format!("/?session={}", job.session_id), "tag": format!("job-{}", job.id) }));
+        }
+    }
+
+    /// Hands longer work to a worker: a task with its own thread (a conversation you can open and reply in to steer it), run by
+    /// the same agent loop, engines, tool rules and approvals as the chat. The thread takes the engine and local-only setting of
+    /// the conversation it came from, so a task started in Money or Mail stays on the local model.
+    pub fn start_worker(self: &Arc<Self>, origin: &str, title: &str, brief: &str) -> Result<crate::jobs::Job, String> {
+        let brief = brief.trim();
+        if brief.is_empty() {
+            return Err("say what the task is".into());
+        }
+        let thread = new_session_id();
+        let (force_local, engine) = self.sessions.lock().unwrap().get(origin).map(|s| (s.force_local, s.engine.clone())).unwrap_or_default();
+        {
+            let mut sessions = self.sessions.lock().unwrap();
+            let state = sessions.entry(thread.clone()).or_default();
+            state.force_local = force_local;
+            state.engine = engine;
+        }
+        let title = if title.trim().is_empty() { brief.lines().next().unwrap_or("Task").chars().take(80).collect::<String>() } else { title.trim().chars().take(80).collect() };
+        let _ = self.rename_session(&thread, &format!("Task: {title}"));
+        let t = crate::jobs::now();
+        let job = crate::jobs::Job {
+            id: format!("task-{}", t % 10_000_000),
+            session_id: origin.to_string(),
+            role: if force_local { "local".into() } else { "worker".into() },
+            task: brief.to_string(),
+            status: crate::jobs::Status::Queued,
+            created: t,
+            updated: t,
+            kind: "worker".into(),
+            title,
+            thread: thread.clone(),
+            ..Default::default()
+        };
+        crate::jobs::upsert(&job);
+        crate::jobs::register_thread(&thread, &job.id);
+        let message = format!("{WORKER_BRIEF}\n\n## The task\n{brief}");
+        let id = job.id.clone();
+        crate::jobs::track(&id, tokio::spawn(self.clone().run_task_turn(job.id.clone(), message)).abort_handle());
+        Ok(job)
+    }
+
+    /// Runs one turn in a task's thread (the first one, a steering reply, or a tap answer) and reports back when it ends.
+    pub async fn run_task_turn(self: Arc<Self>, task_id: String, message: String) {
+        use crate::jobs::Status;
+        let Some(job) = crate::jobs::update(&task_id, |j| {
+            j.status = Status::Working;
+            j.question.clear();
+            j.choices.clear();
+        }) else { return };
+        let sink = crate::events::EventSink { bus: self.bus().clone(), session_id: job.thread.clone(), client_id: format!("worker-{}", job.id) };
+        let result = self.send_message_streaming(&job.thread, message, true, Vec::new(), Some(sink.clone())).await;
+        let private = self.last_turn_private(&job.thread);
+        let (reply, ok) = match &result {
+            Ok(turn) => (turn.reply.clone(), true),
+            Err(e) => (e.to_string(), false),
+        };
+        sink.send(match &result {
+            Ok(turn) => crate::events::ChatEvent::Done { session_id: job.thread.clone(), reply: turn.reply.clone(), via: turn.via.clone(), note: turn.note.clone(), in_routine_mode: false, force_local: false },
+            Err(e) => crate::events::ChatEvent::Error { message: e.to_string() },
+        });
+        self.finish_task_turn(&task_id, &reply, private, ok).await;
+        crate::jobs::untrack(&task_id);
+    }
+
+    /// After a turn in a task's thread: Ready for you if it ended on a question, else Done (or Stopped if it failed). Posts a
+    /// card in the conversation it came from and pushes the phone if nobody is watching. A private (local-only) result is
+    /// never quoted in the card, the task or the push.
+    pub async fn finish_task_turn(&self, task_id: &str, reply: &str, private: bool, ok: bool) {
+        use crate::jobs::Status;
+        let question = if ok { crate::jobs::ending_question(reply) } else { None };
+        let summary = if private { "Finished; the result stayed local. Open the thread to read it.".to_string() } else { crate::push::preview(reply) };
+        let Some(job) = crate::jobs::update(task_id, |j| {
+            if j.status == Status::Stopped {
+                return;
+            }
+            j.steps.iter_mut().filter(|s| !s.done).for_each(|s| s.done = true);
+            match (&question, ok) {
+                (Some((q, choices)), _) => {
+                    j.status = Status::NeedsYou;
+                    j.question = if private { "Loki has a question in the thread.".into() } else { q.clone() };
+                    j.choices = choices.clone();
+                }
+                (None, true) => j.status = Status::Done,
+                (None, false) => {
+                    j.status = Status::Stopped;
+                    j.note = "didn't finish: see the thread".into();
+                }
+            }
+            j.summary = summary.clone();
+        }) else { return };
+        if job.status == Status::Stopped && job.note == "stopped by you" {
+            return;
+        }
+        let head = match job.status {
+            Status::NeedsYou => format!("**Task ready for you: {}**", job.title),
+            Status::Done => format!("**Task done: {}**", job.title),
+            _ => format!("**Task stopped: {}**", job.title),
+        };
+        let body = if private { String::new() } else if let Some((q, _)) = &question { format!("\n\n{q}") } else { format!("\n\n{}", job.summary) };
+        let card = format!("{head}{body}\n\n[Open the task's thread](/chat/{})", job.thread);
+        self.post_job_note(&job.session_id, &card, private).await;
+        if self.bus().subscriber_count(&job.session_id) == 0 && self.bus().subscriber_count(&job.thread) == 0 && crate::push::configured() {
+            let title = match job.status {
+                Status::NeedsYou => "Loki: a task is ready for you",
+                Status::Done => "Loki: task done",
+                _ => "Loki: a task stopped",
+            };
+            let body = if private { format!("{} (kept local)", job.title) } else { format!("{}: {}", job.title, crate::push::preview(&job.summary)) };
+            crate::push::send_in_background(serde_json::json!({ "title": title, "body": body, "url": format!("/?session={}", job.thread), "tag": format!("task-{}", job.id) }));
         }
     }
 

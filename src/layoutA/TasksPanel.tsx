@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { navigate } from "../router";
-import { answerTask, getTasks, stopTask, type TaskInfo, type TasksView, type NeedsYou } from "../transport";
+import { answerTask, getTasks, startTask, stopTask, type TaskInfo, type TasksView, type NeedsYou } from "../transport";
 import { briefingOf } from "./spaces";
 
 type Tab = "needs" | "working" | "done";
@@ -39,7 +39,7 @@ export function ProgressBar({ value, label }: { value: number; label: string }) 
 const outputHref = (o: TaskInfo["outputs"][number]): string | null => o.href || null;
 
 /** One task: its state, summary, steps (finished ones with what they found), outputs, and tap answers when it's Ready for you. */
-export function TaskCard({ t, busy, onAnswer, onStop, onAsk }: { t: TaskInfo; busy: boolean; onAnswer: (t: TaskInfo, choice: string) => void; onStop?: (t: TaskInfo) => void; onAsk?: (p: string) => void }) {
+export function TaskCard({ t, busy, onAnswer, onStop, onAsk, onHand }: { t: TaskInfo; busy: boolean; onAnswer: (t: TaskInfo, choice: string) => void; onStop?: (t: TaskInfo) => void; onAsk?: (p: string) => void; onHand?: (t: TaskInfo) => void }) {
   const [open, setOpen] = useState(false);
   const conv = t.thread || t.session_id;
   const doneSteps = t.steps.filter((s) => s.done).length;
@@ -76,10 +76,11 @@ export function TaskCard({ t, busy, onAnswer, onStop, onAsk }: { t: TaskInfo; bu
       )}
       {t.meta && <div className="tp-meta">{t.meta}</div>}
       {!t.meta && t.source === "task" && <div className="tp-meta">{t.role ? `${t.role} · ` : ""}{t.status === "done" || t.status === "stopped" ? `finished ${hhmm(t.updated)}` : `started ${hhmm(t.created)}`}</div>}
-      {(t.choices.length > 0 || onStop || onAsk) && (
+      {(t.choices.length > 0 || onStop || onAsk || onHand) && (
         <div className="tp-acts">
           {t.choices.map((c) => <button key={c} type="button" className="loki-chipbtn" disabled={busy} onClick={() => onAnswer(t, c)}>{c}</button>)}
           {onAsk && <button type="button" className="loki-chipbtn" onClick={() => onAsk(`Help me with "${t.title}".${t.summary ? ` Next action: ${t.summary}.` : ""}`)}>Ask Loki</button>}
+          {onHand && <button type="button" className="loki-chipbtn" disabled={busy} title="Loki works on it in the background and reports back" onClick={() => onHand(t)}>Hand to Loki</button>}
           {onStop && <button type="button" className="loki-chipbtn" disabled={busy} onClick={() => onStop(t)}>Stop</button>}
         </div>
       )}
@@ -126,7 +127,9 @@ export default function TasksPanel({ data, refresh, onAsk, run, full }: { data: 
       <div className="tp-body">
         {!view && !data && <div className="tp-empty">Loading…</div>}
         {tab === "needs" && (ready.length === 0 ? (view || data) && <div className="tp-empty">Nothing needs you right now.</div> : ready.map((t) => (
-          <TaskCard key={t.id} t={t} busy={busy === t.id} onAnswer={(x, c) => void act(x, () => answerTask(x, c))} onAsk={t.source === "needs_you" ? onAsk : undefined} onStop={t.source === "task" ? (x) => void act(x, () => stopTask(x.id)) : undefined} />
+          <TaskCard key={t.id} t={t} busy={busy === t.id} onAnswer={(x, c) => void act(x, () => answerTask(x, c))} onAsk={t.source === "needs_you" ? onAsk : undefined}
+            onHand={t.source === "needs_you" ? (x) => void act(x, async () => { await startTask(x.title, `Work on this item from my list: "${x.title}".${x.summary ? ` Next action: ${x.summary}.` : ""}${x.source_path ? ` It comes from the note ${x.source_path}.` : ""} Do what you can with your tools, and say what's left for me.`); pick("working"); }) : undefined}
+            onStop={t.source === "task" ? (x) => void act(x, () => stopTask(x.id)) : undefined} />
         )))}
         {tab === "working" && (
           <>

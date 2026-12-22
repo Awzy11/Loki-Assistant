@@ -331,6 +331,8 @@ pub fn router(core: Arc<Core>, static_dir: Option<PathBuf>) -> Router {
         .route("/api/v1/tasks", get(v1_tasks))
         .route("/api/v1/tasks/answer", post(v1_task_answer))
         .route("/api/v1/tasks/stop", post(v1_task_stop))
+        .route("/api/v1/tasks/start", post(v1_task_start))
+        .route("/api/v1/bridge/task", post(bridge_task))
         .route("/api/v1/needs-you/decision", post(v1_needs_you_decision))
         .route("/api/v1/day", get(v1_day))
         .route("/api/v1/improve/run", post(v1_improve_run))
@@ -505,7 +507,23 @@ async fn v1_chat_stream(
         let session_id = session_id.clone();
         let session_id_done = session_id.clone();
         tokio::spawn(async move {
+            // A reply typed in a task's own thread steers that task: it shows as Working again, then reports back.
+            let task_id = crate::jobs::task_of_thread(&session_id);
+            if let Some(t) = &task_id {
+                crate::jobs::update(t, |j| {
+                    j.status = crate::jobs::Status::Working;
+                    j.question.clear();
+                    j.choices.clear();
+                });
+            }
             let result = core.send_message_streaming(&session_id, req.message, true, req.images, Some(sink.clone())).await;
+            if let Some(t) = &task_id {
+                let (reply, ok) = match &result {
+                    Ok(turn) => (turn.reply.clone(), true),
+                    Err(e) => (e.to_string(), false),
+                };
+                core.finish_task_turn(t, &reply, core.last_turn_private(&session_id), ok).await;
+            }
             if let Ok(turn) = &result {
                 if core.auto_audit_all_local() && !matches!(turn.via.as_str(), "claude" | "system") {
                     let (core, sid) = (core.clone(), session_id.clone());
@@ -818,7 +836,49 @@ async fn v1_task_answer(State(core): State<Arc<Core>>, Json(req): Json<TaskAnswe
     if !task.choices.is_empty() && !task.choices.iter().any(|c| c == &req.choice) {
         return Err((StatusCode::BAD_REQUEST, "that isn't one of the answers offered".into()));
     }
-    if crate::jobs::answer(&req.id, &req.choice) { Ok(StatusCode::OK) } else { Err((StatusCode::NOT_FOUND, "this task isn't waiting for an answer".into())) }
+    if !task.approval.is_empty() && matches!(req.choice.as_str(), "Allow" | "Deny") {
+        // An approval the task's thread is waiting on, answered from the Tasks page.
+        return if core.bridge().respond(&task.approval, serde_json::json!({ "allow": req.choice == "Allow" })) { Ok(StatusCode::OK) } else { Err((StatusCode::NOT_FOUND, "that approval was already answered".into())) };
+    }
+    if crate::jobs::answer(&req.id, &req.choice) {
+        return Ok(StatusCode::OK);
+    }
+    if task.kind == "worker" && task.status == crate::jobs::Status::NeedsYou && !task.thread.is_empty() {
+        // The worker ended its turn on a question: the tap is your reply in its thread.
+        if RUNNING_TURNS.lock().unwrap().contains_key(&task.thread) {
+            return Err((StatusCode::CONFLICT, "the task is still working".into()));
+        }
+        let id = task.id.clone();
+        crate::jobs::track(&id, tokio::spawn(core.clone().run_task_turn(task.id, req.choice)).abort_handle());
+        return Ok(StatusCode::OK);
+    }
+    Err((StatusCode::NOT_FOUND, "this task isn't waiting for an answer".into()))
+}
+
+#[derive(Deserialize)]
+struct TaskStart {
+    #[serde(default)]
+    session_id: String,
+    #[serde(default)]
+    title: String,
+    brief: String,
+}
+
+/// `POST /api/v1/tasks/start` — "Hand to Loki": starts a worker task that reports back in `session_id` (or a new conversation).
+async fn v1_task_start(State(core): State<Arc<Core>>, Json(req): Json<TaskStart>) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    let origin = if req.session_id.is_empty() { core.new_session() } else { req.session_id };
+    core.start_worker(&origin, &req.title, &req.brief).map(|j| Json(crate::jobs::task_json(&j))).map_err(|e| (StatusCode::BAD_REQUEST, e))
+}
+
+/// `POST /api/v1/bridge/task` — Claude's `start_task` (through `loki-bridge-mcp`). A worker can't start another worker.
+async fn bridge_task(State(core): State<Arc<Core>>, Json(req): Json<TaskStart>) -> Json<serde_json::Value> {
+    if crate::jobs::task_of_thread(&req.session_id).is_some() {
+        return Json(serde_json::json!({ "error": "you are already a task's worker: do this part yourself" }));
+    }
+    match core.start_worker(&req.session_id, &req.title, &req.brief) {
+        Ok(j) => Json(serde_json::json!({ "result": format!("Task {} started: \"{}\". It runs in its own thread and posts back here when it's done or needs the user. Tell the user in one line; don't wait for it.", j.id, j.title) })),
+        Err(e) => Json(serde_json::json!({ "error": e })),
+    }
 }
 
 #[derive(Deserialize)]
@@ -828,6 +888,12 @@ struct TaskStop {
 
 /// `POST /api/v1/tasks/stop` — stops a task that is working or waiting.
 async fn v1_task_stop(Json(req): Json<TaskStop>) -> StatusCode {
+    // A steering turn in the task's thread runs as an ordinary chat turn: stop that too.
+    if let Some(thread) = crate::jobs::get(&req.id).map(|j| j.thread).filter(|t| !t.is_empty()) {
+        if let Some(h) = RUNNING_TURNS.lock().unwrap().remove(&thread) {
+            h.abort();
+        }
+    }
     if crate::jobs::stop(&req.id) { StatusCode::OK } else { StatusCode::NOT_FOUND }
 }
 
