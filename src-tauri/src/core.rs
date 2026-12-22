@@ -267,6 +267,9 @@ pub enum SendMessageError {
 /// What a worker is told at the top of its thread.
 const WORKER_BRIEF: &str = "You are working on a task Loki handed off from the chat, in this task's own thread. The user may open this thread and reply to steer you. Do the whole task with your tools, then reply with the result: lead with one or two sentences on what you found or did, then the detail. Name any note you wrote by its path. If you need the user to decide something, end your reply with the question on its own line, and when there are a few clear answers add a last line `Choices: A | B | C` (at most four). Don't ask when you can reasonably decide yourself.";
 
+/// Added for a watch's worker.
+const WATCH_BRIEF: &str = "This is a watch: check the thing below. If nothing has changed that the user needs to know about or act on, reply with exactly `Nothing to report.` and nothing else: the user won't be told. Otherwise lead with what changed and why it matters.";
+
 fn new_session_id() -> String {
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
     let suffix: u32 = rand::thread_rng().gen();
@@ -371,6 +374,9 @@ impl Core {
         }
         tools.register(Box::new(crate::agent::tools::AskStaff));
         tools.register(Box::new(crate::agent::tools::StartTask));
+        tools.register(Box::new(crate::agent::tools::ScheduleCreate));
+        tools.register(Box::new(crate::agent::tools::ScheduleList));
+        tools.register(Box::new(crate::agent::tools::ScheduleCancel));
         tools.register(Box::new(crate::agent::tools::McpServers));
         tools.register(Box::new(crate::agent::tools::McpManage));
         let routine_working_dir = config.claude.routine_working_dir.clone();
@@ -2984,6 +2990,11 @@ impl Core {
     /// the same agent loop, engines, tool rules and approvals as the chat. The thread takes the engine and local-only setting of
     /// the conversation it came from, so a task started in Money or Mail stays on the local model.
     pub fn start_worker(self: &Arc<Self>, origin: &str, title: &str, brief: &str) -> Result<crate::jobs::Job, String> {
+        self.start_worker_as(origin, title, brief, "worker")
+    }
+
+    /// `start_worker` for a given kind of task: "worker", "routine" (a schedule's run) or "watch" (silent unless it finds something).
+    pub fn start_worker_as(self: &Arc<Self>, origin: &str, title: &str, brief: &str, kind: &str) -> Result<crate::jobs::Job, String> {
         let brief = brief.trim();
         if brief.is_empty() {
             return Err("say what the task is".into());
@@ -3007,14 +3018,14 @@ impl Core {
             status: crate::jobs::Status::Queued,
             created: t,
             updated: t,
-            kind: "worker".into(),
+            kind: kind.into(),
             title,
             thread: thread.clone(),
             ..Default::default()
         };
         crate::jobs::upsert(&job);
         crate::jobs::register_thread(&thread, &job.id);
-        let message = format!("{WORKER_BRIEF}\n\n## The task\n{brief}");
+        let message = if kind == "watch" { format!("{WORKER_BRIEF}\n\n{WATCH_BRIEF}\n\n## What to watch\n{brief}") } else { format!("{WORKER_BRIEF}\n\n## The task\n{brief}") };
         let id = job.id.clone();
         crate::jobs::track(&id, tokio::spawn(self.clone().run_task_turn(job.id.clone(), message)).abort_handle());
         Ok(job)
@@ -3048,6 +3059,15 @@ impl Core {
     /// never quoted in the card, the task or the push.
     pub async fn finish_task_turn(&self, task_id: &str, reply: &str, private: bool, ok: bool) {
         use crate::jobs::Status;
+        // A watch that found nothing stays silent: no card, no push.
+        if ok && crate::jobs::get(task_id).is_some_and(|j| j.kind == "watch") && reply.trim_start().trim_start_matches('*').to_ascii_lowercase().starts_with("nothing to report") {
+            crate::jobs::update(task_id, |j| {
+                j.steps.iter_mut().filter(|s| !s.done).for_each(|s| s.done = true);
+                j.status = Status::Done;
+                j.summary = "Nothing to report.".into();
+            });
+            return;
+        }
         let question = if ok { crate::jobs::ending_question(reply) } else { None };
         let summary = if private { "Finished; the result stayed local. Open the thread to read it.".to_string() } else { crate::push::preview(reply) };
         let Some(job) = crate::jobs::update(task_id, |j| {
@@ -3091,6 +3111,29 @@ impl Core {
         }
     }
 
+    /// Fires a schedule (`schedules`): a reminder pushes and posts a note; a routine or watch starts a worker task.
+    pub async fn fire_schedule(self: Arc<Self>, s: crate::schedules::Schedule) {
+        match s.kind.as_str() {
+            "reminder" => {
+                let text = if s.what.is_empty() { format!("⏰ **Reminder:** {}", s.title) } else { format!("⏰ **Reminder:** {}\n\n{}", s.title, s.what) };
+                let t = crate::jobs::now();
+                crate::jobs::upsert(&crate::jobs::Job { id: format!("rem-{}-{}", s.id, t), session_id: s.session_id.clone(), role: "reminder".into(), task: s.what.clone(), status: crate::jobs::Status::Done, created: t, updated: t, kind: "reminder".into(), title: s.title.clone(), summary: "Reminder sent".into(), ..Default::default() });
+                if !s.session_id.is_empty() {
+                    self.post_job_note(&s.session_id, &text, false).await;
+                }
+                if crate::push::configured() {
+                    crate::push::send_in_background(serde_json::json!({ "title": "Reminder", "body": s.title, "url": if s.session_id.is_empty() { "/".to_string() } else { format!("/?session={}", s.session_id) }, "tag": format!("reminder-{}", s.id) }));
+                }
+            }
+            kind => {
+                let origin = if s.session_id.is_empty() { self.new_session() } else { s.session_id.clone() };
+                if let Err(e) = self.start_worker_as(&origin, &s.title, &s.what, kind) {
+                    eprintln!("[loki-debug] schedule {} couldn't start: {e}", s.id);
+                }
+            }
+        }
+    }
+
     /// Re-runs background jobs a restart interrupted.
     pub fn resume_jobs(self: &Arc<Self>) {
         for job in crate::jobs::unfinished() {
@@ -3103,7 +3146,7 @@ impl Core {
 
     /// Adds a message from Loki to a conversation outside a turn, once no turn is running there (a turn replaces the history when
     /// it ends), then tells attached clients to reload. `private` keeps it out of anything sent to cloud models.
-    async fn post_job_note(&self, session_id: &str, text: &str, private: bool) {
+    pub(crate) async fn post_job_note(&self, session_id: &str, text: &str, private: bool) {
         self.ensure_session_seeded(session_id).await;
         for _ in 0..720 {
             let posted = {

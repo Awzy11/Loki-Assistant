@@ -964,6 +964,20 @@ export async function startTask(title: string, brief: string, sessionId = ""): P
   return res.json();
 }
 
+/** A reminder, routine or watch set by asking. */
+export type ScheduleInfo = { id: string; kind: "reminder" | "routine" | "watch"; title: string; what: string; when: string; next: number; session_id: string };
+
+export async function getSchedules(): Promise<ScheduleInfo[]> {
+  const res = await fetch("/api/v1/schedules", { headers: authHeaderIfPresent() });
+  if (!res.ok) throw new Error(await res.text());
+  return (await res.json()).schedules;
+}
+
+export async function cancelSchedule(id: string): Promise<void> {
+  const res = await fetch("/api/v1/schedules/cancel", { method: "POST", headers: { "Content-Type": "application/json", ...authHeaderIfPresent() }, body: JSON.stringify({ id }) });
+  if (!res.ok && res.status !== 404) throw new Error(await res.text());
+}
+
 export async function stopTask(id: string): Promise<void> {
   const res = await fetch("/api/v1/tasks/stop", { method: "POST", headers: { "Content-Type": "application/json", ...authHeaderIfPresent() }, body: JSON.stringify({ id }) });
   if (!res.ok && res.status !== 404) throw new Error(await res.text());

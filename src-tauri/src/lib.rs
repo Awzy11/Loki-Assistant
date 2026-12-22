@@ -18,6 +18,7 @@ pub mod conversation_log;
 pub mod device;
 pub mod core;
 pub mod jobs;
+pub mod schedules;
 pub mod engines;
 pub mod audit;
 pub mod event_log;

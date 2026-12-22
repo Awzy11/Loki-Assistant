@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { navigate } from "../router";
-import { answerTask, getTasks, startTask, stopTask, type TaskInfo, type TasksView, type NeedsYou } from "../transport";
+import { answerTask, cancelSchedule, getSchedules, getTasks, startTask, stopTask, type ScheduleInfo, type TaskInfo, type TasksView, type NeedsYou } from "../transport";
 import { briefingOf } from "./spaces";
 
 type Tab = "needs" | "working" | "done";
@@ -18,6 +18,27 @@ export function useTasks(trigger: unknown): [TasksView | null, () => void] {
     return () => window.clearInterval(t);
   }, [trigger]);
   return [view, load];
+}
+
+/** Reminders, routines and watches set by asking, folded under Working (UI rule 2). Cancelling one is a tap. */
+function Scheduled({ trigger }: { trigger: unknown }) {
+  const [list, setList] = useState<ScheduleInfo[]>([]);
+  const load = () => { getSchedules().then(setList).catch(() => {}); };
+  useEffect(load, [trigger]);
+  if (list.length === 0) return null;
+  const when = (secs: number) => new Date(secs * 1000).toLocaleString([], { weekday: "short", hour: "2-digit", minute: "2-digit" });
+  return (
+    <details className="tp-sched">
+      <summary>Scheduled · {list.length}</summary>
+      {list.map((s) => (
+        <article key={s.id} className="tp-card">
+          <div className="tp-task-h"><div className="tp-title">{s.title}</div><span className="tp-state">{s.kind}</span></div>
+          <div className="tp-meta">{s.when} · next {when(s.next)}</div>
+          <div className="tp-acts"><button type="button" className="loki-chipbtn" onClick={() => void cancelSchedule(s.id).then(load)}>Cancel</button></div>
+        </article>
+      ))}
+    </details>
+  );
 }
 
 /** A live Loki run, as the Tasks panel and the chat's thread card show it. */
@@ -150,6 +171,7 @@ export default function TasksPanel({ data, refresh, onAsk, run, full }: { data: 
               </article>
             ))}
             {!run && active.length === 0 && working.length === 0 && <div className="tp-empty">Nothing in progress. Loki's tasks and active sprint items show here.</div>}
+            <Scheduled trigger={view} />
             <button type="button" className="tp-more" onClick={() => navigate("/b/backlog")}>Open the backlog</button>
           </>
         )}

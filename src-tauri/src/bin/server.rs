@@ -73,6 +73,7 @@ async fn main() -> anyhow::Result<()> {
     core.spawn_proactive(proactive);
     loki_lib::recordings::resume_all(core.clone());
     loki_lib::daily_brief::spawn(core.clone(), brief);
+    loki_lib::schedules::spawn(core.clone());
     loki_lib::request_watch::spawn();
     loki_lib::files::spawn_cleanup();
 

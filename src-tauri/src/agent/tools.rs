@@ -2041,3 +2041,73 @@ impl Tool for StartTask {
         Ok(format!("[Task {} started: \"{}\". It runs in its own thread and posts back here when it's done or needs the user. Tell the user in one line; don't wait for it.]", job.id, job.title))
     }
 }
+
+const SCHEDULE_WHEN_HELP: &str = "When, in the server's local time, written exactly one of these ways: 'once 2026-12-24 18:00', 'daily 07:30', 'weekdays 16:45', 'weekends 09:00', 'weekly mon,thu 09:00', 'every 3 hours' (at least 15 minutes; a watch at least an hour).";
+
+/// Tier 2: sets a reminder, routine or watch (`schedules`). The user approves each one.
+pub struct ScheduleCreate;
+#[async_trait]
+impl Tool for ScheduleCreate {
+    fn def(&self) -> ToolDef {
+        ToolDef::function(
+            "schedule_create",
+            "Set a reminder, routine or watch when the user asks for one ('remind me…', 'every Monday do…', 'keep an eye on…'). A reminder pushes the phone and posts here. A routine runs a background task on its schedule and reports back. A watch checks something on its schedule and only speaks up when it finds something. The user approves each schedule. Work out the exact time from today's date before calling.",
+            json!({
+                "type": "object",
+                "properties": {
+                    "kind": { "type": "string", "enum": ["reminder", "routine", "watch"] },
+                    "title": { "type": "string", "description": "Short title, e.g. 'Call the plumber' or 'Weekly backlog sweep'." },
+                    "when": { "type": "string", "description": SCHEDULE_WHEN_HELP },
+                    "what": { "type": "string", "description": "For a routine or watch: the complete, self-contained instructions the worker follows each time. For a reminder: optional detail." }
+                },
+                "required": ["kind", "title", "when"]
+            }),
+        )
+    }
+    fn tier(&self) -> Tier {
+        Tier::ConfirmRequired
+    }
+    fn validate(&self, args: &Value) -> Result<(), String> {
+        crate::schedules::parse(args.get("when").and_then(|v| v.as_str()).unwrap_or_default()).map(|_| ())
+    }
+    async fn execute(&self, args: &Value, ctx: &ToolCtx<'_>) -> anyhow::Result<String> {
+        let get = |k: &str| args.get(k).and_then(|v| v.as_str()).unwrap_or_default().to_string();
+        let s = crate::schedules::create(&get("kind"), &get("title"), &get("what"), &get("when"), ctx.session_id).map_err(|e| anyhow::anyhow!(e))?;
+        Ok(format!("Set {} {} \"{}\" ({}); first time: {}.", s.kind, s.id, s.title, s.when, crate::conversation_log::date_format_at(s.next as i64, "%a %d %b %H:%M")))
+    }
+}
+
+/// Tier 0: lists the active reminders, routines and watches.
+pub struct ScheduleList;
+#[async_trait]
+impl Tool for ScheduleList {
+    fn def(&self) -> ToolDef {
+        ToolDef::function("schedule_list", "List the reminders, routines and watches that are set, with their ids and next times.", json!({ "type": "object", "properties": {} }))
+    }
+    fn tier(&self) -> Tier {
+        Tier::Ambient
+    }
+    async fn execute(&self, _args: &Value, _ctx: &ToolCtx<'_>) -> anyhow::Result<String> {
+        Ok(crate::schedules::render(&crate::schedules::active()))
+    }
+}
+
+/// Tier 2: cancels a reminder, routine or watch. The user approves it.
+pub struct ScheduleCancel;
+#[async_trait]
+impl Tool for ScheduleCancel {
+    fn def(&self) -> ToolDef {
+        ToolDef::function(
+            "schedule_cancel",
+            "Cancel a reminder, routine or watch by its id (from schedule_list).",
+            json!({ "type": "object", "properties": { "id": { "type": "string" } }, "required": ["id"] }),
+        )
+    }
+    fn tier(&self) -> Tier {
+        Tier::ConfirmRequired
+    }
+    async fn execute(&self, args: &Value, _ctx: &ToolCtx<'_>) -> anyhow::Result<String> {
+        let id = args.get("id").and_then(|v| v.as_str()).unwrap_or_default();
+        if crate::schedules::cancel(id) { Ok(format!("Cancelled {id}.")) } else { anyhow::bail!("no active schedule '{id}': check schedule_list") }
+    }
+}

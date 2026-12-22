@@ -333,6 +333,9 @@ pub fn router(core: Arc<Core>, static_dir: Option<PathBuf>) -> Router {
         .route("/api/v1/tasks/stop", post(v1_task_stop))
         .route("/api/v1/tasks/start", post(v1_task_start))
         .route("/api/v1/bridge/task", post(bridge_task))
+        .route("/api/v1/bridge/schedule", post(bridge_schedule))
+        .route("/api/v1/schedules", get(v1_schedules))
+        .route("/api/v1/schedules/cancel", post(v1_schedule_cancel))
         .route("/api/v1/needs-you/decision", post(v1_needs_you_decision))
         .route("/api/v1/day", get(v1_day))
         .route("/api/v1/improve/run", post(v1_improve_run))
@@ -895,6 +898,59 @@ async fn v1_task_stop(Json(req): Json<TaskStop>) -> StatusCode {
         }
     }
     if crate::jobs::stop(&req.id) { StatusCode::OK } else { StatusCode::NOT_FOUND }
+}
+
+#[derive(Deserialize)]
+struct BridgeSchedule {
+    session_id: String,
+    /// "create", "list" or "cancel".
+    action: String,
+    #[serde(default)]
+    input: serde_json::Value,
+}
+
+/// `POST /api/v1/bridge/schedule` — Claude's schedule tools (through `loki-bridge-mcp`). Creating or cancelling one asks the
+/// user here, through the same approval gate as every other Tier 2 action.
+async fn bridge_schedule(State(core): State<Arc<Core>>, Json(req): Json<BridgeSchedule>) -> Json<serde_json::Value> {
+    let s = |k: &str| req.input.get(k).and_then(|v| v.as_str()).unwrap_or_default().to_string();
+    let out = match req.action.as_str() {
+        "list" => Ok(crate::schedules::render(&crate::schedules::active())),
+        "create" => match crate::schedules::parse(&s("when")) {
+            Err(e) => Err(e),
+            Ok(_) if !core.bridge().request_permission(&req.session_id, "schedule_create", &req.input).await => Err("the user didn't approve this schedule".to_string()),
+            Ok(_) => crate::schedules::create(&s("kind"), &s("title"), &s("what"), &s("when"), &req.session_id)
+                .map(|x| format!("Set {} {} \"{}\" ({}); first time: {}.", x.kind, x.id, x.title, x.when, crate::conversation_log::date_format_at(x.next as i64, "%a %d %b %H:%M"))),
+        },
+        "cancel" => {
+            if !core.bridge().request_permission(&req.session_id, "schedule_cancel", &req.input).await {
+                Err("the user didn't approve cancelling it".to_string())
+            } else if crate::schedules::cancel(&s("id")) {
+                Ok(format!("Cancelled {}.", s("id")))
+            } else {
+                Err(format!("no active schedule '{}'", s("id")))
+            }
+        }
+        _ => Err("action must be create, list or cancel".to_string()),
+    };
+    Json(match out {
+        Ok(r) => serde_json::json!({ "result": r }),
+        Err(e) => serde_json::json!({ "error": e }),
+    })
+}
+
+/// `GET /api/v1/schedules` — the reminders, routines and watches that are set, soonest first.
+async fn v1_schedules() -> Json<serde_json::Value> {
+    Json(serde_json::json!({ "schedules": crate::schedules::active() }))
+}
+
+#[derive(Deserialize)]
+struct ScheduleCancelReq {
+    id: String,
+}
+
+/// `POST /api/v1/schedules/cancel` — the user cancels one from the Tasks page.
+async fn v1_schedule_cancel(Json(req): Json<ScheduleCancelReq>) -> StatusCode {
+    if crate::schedules::cancel(&req.id) { StatusCode::OK } else { StatusCode::NOT_FOUND }
 }
 
 async fn v1_needs_you(State(core): State<Arc<Core>>) -> Json<serde_json::Value> {

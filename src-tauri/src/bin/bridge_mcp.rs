@@ -75,6 +75,25 @@ struct TaskParams {
     brief: String,
 }
 
+#[derive(Deserialize, JsonSchema)]
+struct ScheduleParams {
+    /// "reminder", "routine" or "watch".
+    kind: String,
+    /// Short title, e.g. "Call the plumber".
+    title: String,
+    /// Server local time, exactly one of: "once 2026-12-24 18:00", "daily 07:30", "weekdays 16:45", "weekends 09:00",
+    /// "weekly mon,thu 09:00", "every 3 hours" (at least 15 minutes; a watch at least an hour).
+    when: String,
+    /// For a routine or watch: the complete instructions the worker follows each time. For a reminder: optional detail.
+    #[serde(default)]
+    what: String,
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct IdParams {
+    id: String,
+}
+
 #[derive(Clone)]
 struct Bridge {
     http: reqwest::Client,
@@ -152,6 +171,31 @@ impl Bridge {
             Ok(v) => v["result"].as_str().map(String::from).unwrap_or_else(|| format!("error: {}", v["error"].as_str().unwrap_or("couldn't start the task"))),
             Err(e) => format!("error: {e}"),
         }
+    }
+
+    async fn schedule(&self, action: &str, input: Value) -> String {
+        match self.post("/api/v1/bridge/schedule", json!({ "session_id": self.session_id, "action": action, "input": input })).await {
+            Ok(v) => v["result"].as_str().map(String::from).unwrap_or_else(|| format!("error: {}", v["error"].as_str().unwrap_or("failed"))),
+            Err(e) => format!("error: {e}"),
+        }
+    }
+
+    #[tool(
+        name = "schedule_create",
+        description = "Set a reminder, routine or watch when the user asks ('remind me…', 'every Monday do…', 'keep an eye on…'). A reminder pushes the phone and posts here; a routine runs a background task on its schedule and reports back; a watch checks something and only speaks up when it finds something. The user approves each one. Work out the exact time from today's date first."
+    )]
+    async fn schedule_create(&self, Parameters(p): Parameters<ScheduleParams>) -> String {
+        self.schedule("create", json!({ "kind": p.kind, "title": p.title, "when": p.when, "what": p.what })).await
+    }
+
+    #[tool(name = "schedule_list", description = "List the reminders, routines and watches that are set, with ids and next times.")]
+    async fn schedule_list(&self) -> String {
+        self.schedule("list", json!({})).await
+    }
+
+    #[tool(name = "schedule_cancel", description = "Cancel a reminder, routine or watch by its id (from schedule_list). The user approves it.")]
+    async fn schedule_cancel(&self, Parameters(p): Parameters<IdParams>) -> String {
+        self.schedule("cancel", json!({ "id": p.id })).await
     }
 
     #[tool(name = "device_read_file", description = "Read a text file on the user's computer (the device running the Loki desktop app). Returns numbered lines.")]
