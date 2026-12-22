@@ -105,6 +105,15 @@ struct MemoryParams {
     said_by_user: bool,
 }
 
+#[derive(Deserialize, JsonSchema)]
+struct SuggestParams {
+    /// The task as he'd write it, starting with a verb.
+    title: String,
+    /// One short line: why now.
+    #[serde(default)]
+    why: String,
+}
+
 #[derive(Clone)]
 struct Bridge {
     http: reqwest::Client,
@@ -224,6 +233,17 @@ impl Bridge {
     async fn memory_list(&self) -> String {
         match self.post("/api/v1/bridge/memory", json!({ "session_id": self.session_id, "action": "list" })).await {
             Ok(v) => v["result"].as_str().unwrap_or_default().to_string(),
+            Err(e) => format!("error: {e}"),
+        }
+    }
+
+    #[tool(
+        name = "suggest_task",
+        description = "Suggest a task the user may want when one clearly follows from the conversation. It shows in his Needs you list with Add / Not now; Add puts it in today's captures. At most one per conversation unless he asks."
+    )]
+    async fn suggest_task(&self, Parameters(p): Parameters<SuggestParams>) -> String {
+        match self.post("/api/v1/bridge/suggest", json!({ "session_id": self.session_id, "title": p.title, "why": p.why })).await {
+            Ok(v) => v["result"].as_str().map(String::from).unwrap_or_else(|| format!("error: {}", v["error"].as_str().unwrap_or("failed"))),
             Err(e) => format!("error: {e}"),
         }
     }

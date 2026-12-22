@@ -292,6 +292,33 @@ pub fn set_status(job: &mut Job, status: Status, note: &str) {
     upsert(job);
 }
 
+/// Removes a task (a suggestion you passed on: "Not now" leaves no record).
+pub fn remove(id: &str) {
+    let _g = LOCK.lock().unwrap();
+    let mut jobs = load();
+    jobs.retain(|j| j.id != id);
+    save(&jobs);
+}
+
+/// A suggested task: shown in Needs you with Add / Not now. At most three wait at once; the same title is suggested once.
+pub fn suggest(session_id: &str, title: &str, why: &str) -> Result<Job, String> {
+    let title = title.trim().chars().take(100).collect::<String>();
+    if title.is_empty() {
+        return Err("give the suggestion a title".into());
+    }
+    let open: Vec<Job> = load().into_iter().filter(|j| j.kind == "suggestion" && j.status.is_open()).collect();
+    if open.iter().any(|j| j.title.eq_ignore_ascii_case(&title)) {
+        return Err("that is already suggested".into());
+    }
+    if open.len() >= 3 {
+        return Err("three suggestions are already waiting: let the user get to those first".into());
+    }
+    let t = now();
+    let job = Job { id: format!("sug-{t}-{:04x}", rand::random::<u16>()), session_id: session_id.to_string(), role: "suggestion".into(), task: why.trim().to_string(), status: Status::NeedsYou, created: t, updated: t, kind: "suggestion".into(), title, summary: why.trim().chars().take(240).collect(), choices: vec!["Add".into(), "Not now".into()], ..Default::default() };
+    upsert(&job);
+    Ok(job)
+}
+
 /// One task by id.
 pub fn get(id: &str) -> Option<Job> {
     load().into_iter().find(|j| j.id == id)
@@ -644,6 +671,23 @@ mod tests {
         assert!(j.approval.is_empty() && j.choices.is_empty());
         observe("some-other-chat", &E::ToolStart { id: "c2".into(), name: "simple_search".into(), input: serde_json::json!({}) });
         assert_eq!(get(&id).unwrap().steps.len(), 1, "other conversations don't touch the task");
+        let _ = std::fs::remove_file(&file);
+    }
+
+    #[test]
+    fn suggestions_are_capped_and_not_repeated() {
+        let file = std::env::temp_dir().join(format!("loki-tasks-sug-{}-{:?}.json", std::process::id(), std::thread::current().id()));
+        let _ = std::fs::remove_file(&file);
+        TEST_FILE.with(|f| *f.borrow_mut() = Some(file.clone()));
+        let a = suggest("s", "Book the race hotel", "race is in 3 weeks").unwrap();
+        assert_eq!(a.choices, ["Add", "Not now"]);
+        assert_eq!(a.status, Status::NeedsYou);
+        assert!(suggest("s", "book the race hotel", "").is_err(), "same title");
+        suggest("s", "Two", "").unwrap();
+        suggest("s", "Three", "").unwrap();
+        assert!(suggest("s", "Four", "").is_err(), "three wait at most");
+        remove(&a.id);
+        assert!(get(&a.id).is_none());
         let _ = std::fs::remove_file(&file);
     }
 }

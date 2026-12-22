@@ -2157,3 +2157,31 @@ impl Tool for MemoryList {
         Ok(crate::memory_marks::render(&crate::memory_marks::list()))
     }
 }
+
+/// Tier 1: suggests a task the user can add with a tap (`jobs::suggest`). Nothing is added until he taps Add.
+pub struct SuggestTask;
+#[async_trait]
+impl Tool for SuggestTask {
+    fn def(&self) -> ToolDef {
+        ToolDef::function(
+            "suggest_task",
+            "Suggest a task the user may want, when one clearly follows from the conversation (a follow-up he mentioned, a deadline that needs prep). It shows in his Needs you list with Add / Not now; Add puts it in today's captures. Use sparingly: at most one per conversation unless he asks, never for things he already has.",
+            json!({
+                "type": "object",
+                "properties": {
+                    "title": { "type": "string", "description": "The task as he'd write it, starting with a verb." },
+                    "why": { "type": "string", "description": "One short line: why now." }
+                },
+                "required": ["title"]
+            }),
+        )
+    }
+    fn tier(&self) -> Tier {
+        Tier::FreeWrite
+    }
+    async fn execute(&self, args: &Value, ctx: &ToolCtx<'_>) -> anyhow::Result<String> {
+        let get = |k: &str| args.get(k).and_then(|v| v.as_str()).unwrap_or_default().to_string();
+        let j = crate::jobs::suggest(ctx.session_id, &get("title"), &get("why")).map_err(|e| anyhow::anyhow!(e))?;
+        Ok(format!("Suggested \"{}\": it waits in Needs you with Add / Not now.", j.title))
+    }
+}

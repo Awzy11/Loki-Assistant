@@ -379,6 +379,7 @@ impl Core {
         tools.register(Box::new(crate::agent::tools::ScheduleCancel));
         tools.register(Box::new(crate::agent::tools::MemoryNote));
         tools.register(Box::new(crate::agent::tools::MemoryList));
+        tools.register(Box::new(crate::agent::tools::SuggestTask));
         tools.register(Box::new(crate::agent::tools::McpServers));
         tools.register(Box::new(crate::agent::tools::McpManage));
         let routine_working_dir = config.claude.routine_working_dir.clone();

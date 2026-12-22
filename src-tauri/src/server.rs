@@ -340,6 +340,7 @@ pub fn router(core: Arc<Core>, static_dir: Option<PathBuf>) -> Router {
         .route("/api/v1/memory/decide", post(v1_memory_decide))
         .route("/api/v1/memory/log", get(v1_memory_log))
         .route("/api/v1/bridge/memory", post(bridge_memory))
+        .route("/api/v1/bridge/suggest", post(bridge_suggest))
         .route("/api/v1/schedules/cancel", post(v1_schedule_cancel))
         .route("/api/v1/needs-you/decision", post(v1_needs_you_decision))
         .route("/api/v1/day", get(v1_day))
@@ -851,6 +852,21 @@ async fn v1_task_answer(State(core): State<Arc<Core>>, Json(req): Json<TaskAnswe
     if crate::jobs::answer(&req.id, &req.choice) {
         return Ok(StatusCode::OK);
     }
+    if task.kind == "suggestion" {
+        // Add: it goes into today's captures, which flow to the inbox like anything you capture. Not now: gone, no record.
+        if req.choice == "Add" {
+            let text = if task.summary.is_empty() { task.title.clone() } else { format!("{} — {}", task.title, task.summary) };
+            core.add_capture(&text).await.map_err(|e| (StatusCode::BAD_GATEWAY, e))?;
+            crate::jobs::update(&task.id, |j| {
+                j.status = crate::jobs::Status::Done;
+                j.choices.clear();
+                j.summary = "Added to today's captures".into();
+            });
+        } else {
+            crate::jobs::remove(&task.id);
+        }
+        return Ok(StatusCode::OK);
+    }
     if task.kind == "checkin" {
         // "Got it" on a check-in: it moves to Done.
         crate::jobs::update(&task.id, |j| {
@@ -1009,6 +1025,22 @@ async fn bridge_memory(Json(req): Json<BridgeMemory>) -> Json<serde_json::Value>
             Err(e) => serde_json::json!({ "error": e }),
         },
         _ => serde_json::json!({ "error": "action must be note or list" }),
+    })
+}
+
+#[derive(Deserialize)]
+struct BridgeSuggest {
+    session_id: String,
+    title: String,
+    #[serde(default)]
+    why: String,
+}
+
+/// `POST /api/v1/bridge/suggest` — Claude's `suggest_task`.
+async fn bridge_suggest(Json(req): Json<BridgeSuggest>) -> Json<serde_json::Value> {
+    Json(match crate::jobs::suggest(&req.session_id, &req.title, &req.why) {
+        Ok(j) => serde_json::json!({ "result": format!("Suggested \"{}\": it waits in Needs you with Add / Not now.", j.title) }),
+        Err(e) => serde_json::json!({ "error": e }),
     })
 }
 
