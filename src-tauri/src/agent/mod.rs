@@ -199,6 +199,99 @@ async fn build_context_window(
 }
 
 /// Shown to cloud models so the free local model does the reading. Kept short: it is re-sent with every request.
+/// When this turn's web pages came back empty or failed and none had content, a note for the end of the reply, saying the
+/// answer is not from those pages (and correcting a claim of official sources). `None` when at least one page had content
+/// or no page was fetched.
+pub(crate) fn sources_note(turn: &[Message], reply: &str) -> Option<String> {
+    let fetches = fetch_results(turn);
+    if fetches.is_empty() {
+        return None;
+    }
+    let useful = fetches.iter().filter(|c| !fetch_failed(c)).count();
+    if useful > 0 {
+        return None;
+    }
+    let claims = regex::Regex::new(r"(?i)\b(official (?:site|website|docs|documentation|pages?|sources?|repositor(?:y|ies))|based on (?:their|the) (?:official|documentation|docs|websites?)|according to (?:their|the) (?:official )?(?:docs|documentation|websites?))").expect("claims");
+    let n = fetches.len();
+    let pages = if n == 1 { "the 1 web page".to_string() } else { format!("all {n} web pages") };
+    Some(if claims.is_match(reply) {
+        format!("\n\n_(Loki check: {pages} fetched for this came back empty or failed, so this answer is from the model's own knowledge, not from official sources as it says. Check the facts before relying on them.)_")
+    } else {
+        format!("\n\n_(Loki check: {pages} fetched for this came back empty or failed, so this answer is from the model's own knowledge. Check the facts before relying on them.)_")
+    })
+}
+
+/// The results of this turn's page fetches, whatever the model called: `web_fetch` directly, `call_tool` naming a fetch tool
+/// (how a task worker reaches it), or an MCP fetch tool. A tool result keeps the name the model used, so each one is matched
+/// to the call it answers (in order, after the assistant message that made the calls).
+fn fetch_results(turn: &[Message]) -> Vec<&str> {
+    let mut pending: std::collections::VecDeque<String> = std::collections::VecDeque::new();
+    let mut out = Vec::new();
+    for m in turn {
+        match m.role.as_str() {
+            "assistant" => {
+                pending = m.tool_calls.iter().flatten().map(|c| effective_tool_name(&c.function.name, &c.function.arguments)).collect();
+            }
+            "tool" => {
+                let name = pending.pop_front().or_else(|| m.tool_name.clone()).unwrap_or_default();
+                if is_fetch_tool(&name) {
+                    out.push(m.content.as_str());
+                }
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
+/// The tool a call really runs: `call_tool`'s target, else the name itself.
+fn effective_tool_name(name: &str, args: &serde_json::Value) -> String {
+    if name == "call_tool" {
+        let args = match args {
+            serde_json::Value::String(s) => serde_json::from_str(s).unwrap_or(serde_json::Value::Null),
+            v => v.clone(),
+        };
+        if let Some(t) = args.get("name").and_then(|v| v.as_str()) {
+            return t.to_string();
+        }
+    }
+    name.to_string()
+}
+
+/// A tool that fetches one web page: `web_fetch`, or an MCP fetch tool such as `mcp__fetch__fetch`.
+fn is_fetch_tool(name: &str) -> bool {
+    name == "web_fetch" || name == "fetch" || name.ends_with("__fetch") || name.ends_with("fetch_url") || name.ends_with("__fetch_page")
+}
+
+/// Puts `note` into `reply` so that a closing question stays last: before the question line (and its "Choices:" line),
+/// or at the end when the reply doesn't end on a question (see `jobs::ending_question`).
+pub(crate) fn add_note_keeping_question(reply: &str, note: &str) -> String {
+    if crate::jobs::ending_question(reply).is_none() {
+        return format!("{reply}{note}");
+    }
+    let lines: Vec<&str> = reply.trim_end().lines().collect();
+    let mut idx: Vec<usize> = (0..lines.len()).filter(|&i| !lines[i].trim().is_empty()).collect();
+    let mut cut = idx.pop().unwrap_or(0);
+    let last = lines[cut].trim();
+    if last.starts_with("Choices:") || last.starts_with("**Choices:**") {
+        cut = idx.pop().unwrap_or(cut);
+    }
+    let head = lines[..cut].join("\n");
+    let tail = lines[cut..].join("\n");
+    format!("{}{}\n\n{}", head.trim_end(), note, tail)
+}
+
+/// A web_fetch result with nothing to use: an empty page or an error.
+fn fetch_failed(content: &str) -> bool {
+    let c = content.trim();
+    c.starts_with(tools::EMPTY_PAGE) || tools::is_empty_page(c) || c.starts_with("Error") || c.starts_with("error") || c.starts_with("[error") || c.starts_with("Tool error")
+}
+
+/// Added to a request whose message looks like long work (`jobs::looks_long`).
+pub(crate) const HANDOFF_HINT: &str = "Loki note, not from the user: this request looks like long work (several sources or tool rounds). \
+Hand it to a background worker with start_task (a short title and a complete, self-contained brief), tell the user in one line that \
+it has started, and don't do the work in this chat. Only if it is in fact quick, answer it yourself.";
+
 const DELEGATION_HINT: &str = "You are the user's Chief of Staff, on a paid cloud model. Your staff are free local models (ask_staff): \
 a researcher (find and read notes or web pages), an analyst (Fabric patterns, analysis), a drafter (first drafts), a planner (dates and \
 schedules) and a clerk (proposes note edits). Hand them the token-heavy work: any job that means reading more than three notes or a long page, summaries, first drafts. \
@@ -314,6 +407,10 @@ pub async fn run_turn(
     if llm.is_cloud() && tools.iter().any(|t| t.function.name == "ask_staff" || t.function.name == "delegate_local") {
         suffix = format!("{suffix}\n\n[{DELEGATION_HINT}]");
     }
+    // A long ask in a main chat (not a task's own thread): remind the model to hand it to a worker.
+    if tools.iter().any(|t| t.function.name == "start_task") && crate::jobs::task_of_thread(session_id).is_none() && history.last().is_some_and(|m| m.role == "user" && crate::jobs::looks_long(&m.content)) {
+        suffix = format!("{suffix}\n\n[{HANDOFF_HINT}]");
+    }
     if let Some(pos) = context_for_model.iter().rposition(|m| m.role == "user") {
         // Appended to the user turn (this request's copy only): chat templates often ignore
         // system messages after the first, and small models weight the final lines most.
@@ -333,6 +430,10 @@ pub async fn run_turn(
     // Whether any change actually succeeded this turn, and whether the model was already asked about a false report (see `claim`).
     let mut wrote = false;
     let mut asked_about_claim = false;
+    // The reply that tripped the claim check, kept so the check's follow-up can never replace the real answer.
+    let mut claimed_reply: Option<String> = None;
+    // Index in `history` where this turn starts, for the sources check at the end.
+    let turn_start = history.len();
     // A routine reply that says it is about to read/scan/check but called no tool: asked once to do it.
     let mut nudged_to_act = false;
     let routine_turn = history.iter().find(|m| m.role == "user").is_some_and(|m| m.content.trim_start().starts_with('/'));
@@ -442,6 +543,7 @@ pub async fn run_turn(
                 claim::Verdict::AskAgain => {
                     eprintln!("[loki-debug] reply reports a change but nothing was written; asking the model again");
                     asked_about_claim = true;
+                    claimed_reply = Some(reply.content.clone());
                     emit(sink, ChatEvent::Reset);
                     emit(sink, ChatEvent::Status { message: "The reply reported a change that wasn't made. Asking the model to do it or correct itself…".into() });
                     // Only in this request's working copy: the false reply and the check are not kept in the conversation.
@@ -455,6 +557,29 @@ pub async fn run_turn(
                     emit(sink, ChatEvent::TextDelta { text: claim::NOTE.to_string() });
                 }
                 claim::Verdict::Fine => {}
+            }
+            // After the check asked again and nothing was written: if the new reply only answers the check ("No write was
+            // intended…") or is much shorter, show the original answer with the note instead.
+            if let Some(original) = claimed_reply.take().filter(|_| !wrote) {
+                if let Some(kept) = claim::keep_answer(&original, &reply.content) {
+                    emit(sink, ChatEvent::Reset);
+                    emit(sink, ChatEvent::TextDelta { text: kept.clone() });
+                    reply.content = kept;
+                }
+            }
+            // A local model whose web pages all came back empty must not present its answer as sourced.
+            if !llm.is_cloud() {
+                if let Some(note) = sources_note(&history[turn_start.min(history.len())..], &reply.content) {
+                    // A closing question stays last, so the task still waits for the user's answer.
+                    let with_note = add_note_keeping_question(&reply.content, &note);
+                    if with_note == format!("{}{note}", reply.content) {
+                        emit(sink, ChatEvent::TextDelta { text: note });
+                    } else {
+                        emit(sink, ChatEvent::Reset);
+                        emit(sink, ChatEvent::TextDelta { text: with_note.clone() });
+                    }
+                    reply.content = with_note;
+                }
             }
             let final_text = reply.content.clone();
             history.push(reply.clone());
@@ -772,6 +897,62 @@ fn tools_for(llm: &dyn LlmProvider, registry: &ToolRegistry) -> Vec<crate::provi
 
 #[cfg(test)]
 mod log_tests {
+    use super::*;
+
+    #[test]
+    fn empty_pages_mean_the_answer_is_not_sourced() {
+        let empty = |url: &str| Message::tool_result("web_fetch", format!("{} {url} returned no readable text (15 characters; the page may need JavaScript).", tools::EMPTY_PAGE));
+        let turn = vec![Message::user("compare them".to_string()), empty("https://joplinapp.org"), Message::tool_result("web_fetch", "error: the page answered 404 Not Found"), empty("https://logseq.com")];
+        let note = sources_note(&turn, "This comparison is based on their official documentation and repositories.").expect("note");
+        assert!(note.contains("all 3 web pages") && note.contains("not from official sources"), "{note}");
+        let note = sources_note(&turn, "Joplin is AGPL.").expect("note");
+        assert!(note.contains("model's own knowledge") && !note.contains("official"), "{note}");
+        // One page with content: no note. No fetch at all: no note.
+        let good = Message::tool_result("web_fetch", "Joplin is a free, open source note taking and to-do application, which can handle a large number of notes organised into notebooks. The notes are searchable and can be synchronised.");
+        assert_eq!(sources_note(&[empty("https://a.example"), good], "From the official site."), None);
+        assert_eq!(sources_note(&[Message::user("hi".to_string())], "From the official site."), None);
+    }
+
+    #[test]
+    fn the_note_never_hides_a_closing_question() {
+        let note = "\n\n_(Loki check: all 3 web pages fetched for this came back empty or failed.)_";
+        let reply = "Joplin\nLogseq\nTrilium\n\nWhich one would you like a deeper look at? (Joplin, Logseq, or Trilium)";
+        let out = add_note_keeping_question(reply, note);
+        assert!(out.contains("Loki check") && out.ends_with("(Joplin, Logseq, or Trilium)"), "{out}");
+        assert_eq!(crate::jobs::ending_question(&out), Some(("Which one would you like a deeper look at?".into(), vec!["Joplin".into(), "Logseq".into(), "Trilium".into()])));
+        let with_choices = "Found two.\nWhich one should I keep?\nChoices: First | Second";
+        let out = add_note_keeping_question(with_choices, note);
+        assert!(out.ends_with("Which one should I keep?\nChoices: First | Second"), "{out}");
+        assert!(crate::jobs::ending_question(&out).is_some());
+        // No question: the note goes at the end.
+        assert_eq!(add_note_keeping_question("Joplin is AGPL.", note), format!("Joplin is AGPL.{note}"));
+    }
+
+    #[test]
+    fn fetches_through_call_tool_and_mcp_count_as_pages() {
+        let call = |name: &str, args: serde_json::Value| {
+            let mut m = Message::assistant(String::new());
+            m.tool_calls = Some(vec![crate::providers::types::ToolCall { function: crate::providers::types::ToolCallFunction { name: name.into(), arguments: args } }]);
+            m
+        };
+        let empty = || Message::tool_result("call_tool", format!("{} https://joplinapp.org returned no readable text (0 characters).", tools::EMPTY_PAGE));
+        let turn = vec![call("call_tool", serde_json::json!({"name": "web_fetch", "arguments": {"url": "https://joplinapp.org"}})), empty(),
+                        call("mcp__fetch__fetch", serde_json::json!({"url": "https://logseq.com"})), Message::tool_result("mcp__fetch__fetch", "error: the page answered 403")];
+        let note = sources_note(&turn, "This is based on their official documentation.").expect("note");
+        assert!(note.contains("all 2 web pages"), "{note}");
+        // call_tool to something that isn't a fetch: no note.
+        let other = vec![call("call_tool", serde_json::json!({"name": "get_weather", "arguments": {}})), Message::tool_result("call_tool", "error: no data")];
+        assert_eq!(sources_note(&other, "From the official site."), None);
+        // Arguments sent as a JSON string are read too.
+        let as_string = vec![call("call_tool", serde_json::Value::String("{\"name\":\"web_fetch\",\"arguments\":{}}".into())), empty()];
+        assert!(sources_note(&as_string, "x").is_some());
+    }
+
+    #[test]
+    fn the_handoff_hint_names_start_task() {
+        assert!(HANDOFF_HINT.contains("start_task"));
+    }
+
     #[test]
     fn tool_logs_carry_no_argument_or_result_text() {
         let args = serde_json::json!({ "query": "secret medical question", "path": "Journal/private.md" });

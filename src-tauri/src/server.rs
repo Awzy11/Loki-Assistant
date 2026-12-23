@@ -1066,7 +1066,10 @@ async fn v1_start(State(core): State<Arc<Core>>) -> Json<serde_json::Value> {
 }
 
 async fn v1_needs_you(State(core): State<Arc<Core>>) -> Json<serde_json::Value> {
-    Json(core.needs_you().await)
+    // Tasks waiting on an answer join the list here only (the Tasks page, brief and check-ins add them their own way).
+    let mut v = core.needs_you().await;
+    crate::jobs::add_waiting_tasks(&mut v, &crate::jobs::load());
+    Json(v)
 }
 
 /// `GET /api/v1/mail/plan` — the drafted cleanup plan as plain text.

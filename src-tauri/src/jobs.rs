@@ -8,6 +8,7 @@
 //! local tasks at once (default 2), and only one while the busy-gpu-box warning is on. Every safety rule applies to a task's
 //! tools as in the chat.
 
+use regex::Regex;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -193,20 +194,133 @@ pub fn observe(session: &str, ev: &crate::events::ChatEvent) {
 static CALLS: Mutex<Option<HashMap<String, String>>> = Mutex::new(None);
 
 /// How a worker's reply ends: a question for the user, with tap answers when it lists them on a last line
-/// "Choices: A | B | C". `None` when the reply doesn't end on a question.
+/// "Choices: A | B | C" or in brackets after the question ("…? (Joplin, Logseq or Trilium)"). `None` when the reply doesn't
+/// end on a question. The last line counts as a question when it ends in "?", or when only a bracketed list, a closing
+/// quote or emphasis follows its last "?".
 pub fn ending_question(reply: &str) -> Option<(String, Vec<String>)> {
     let lines: Vec<&str> = reply.trim().lines().map(str::trim).filter(|l| !l.is_empty()).collect();
     let last = *lines.last()?;
-    let (choices, rest) = match last.strip_prefix("Choices:").or_else(|| last.strip_prefix("**Choices:**")) {
+    let (mut choices, rest) = match last.strip_prefix("Choices:").or_else(|| last.strip_prefix("**Choices:**")) {
         Some(c) => (c.split('|').map(|x| x.trim().trim_matches('*').to_string()).filter(|x| !x.is_empty()).take(4).collect::<Vec<_>>(), &lines[..lines.len() - 1]),
         None => (Vec::new(), &lines[..]),
     };
-    let q = rest.last().copied().unwrap_or("");
-    if q.ends_with('?') || !choices.is_empty() {
-        Some((q.chars().take(300).collect(), choices))
+    let line = rest.last().copied().unwrap_or("");
+    let plain = line.trim_end_matches(|c: char| c == '*' || c == '_' || c == '"' || c == '”' || c == '\'' || c.is_whitespace());
+    let q = if plain.ends_with('?') {
+        Some(plain.to_string())
+    } else if let Some(i) = plain.rfind('?') {
+        // Only a bracketed list of options may follow the question mark.
+        let tail = plain[i + 1..].trim();
+        let inner = tail.strip_prefix('(').and_then(|t| t.strip_suffix(')')).or_else(|| tail.strip_prefix('[').and_then(|t| t.strip_suffix(']')));
+        match inner {
+            Some(inner) if !inner.contains('(') => {
+                if choices.is_empty() {
+                    choices = split_options(inner);
+                }
+                Some(plain[..=i].trim().to_string())
+            }
+            _ => None,
+        }
     } else {
         None
+    };
+    match q {
+        Some(q) => Some((q.chars().take(300).collect(), choices)),
+        None if !choices.is_empty() => Some((line.chars().take(300).collect(), choices)),
+        None => None,
     }
+}
+
+/// "Joplin, Logseq, or Trilium" → three options (two to four short items, else none).
+fn split_options(text: &str) -> Vec<String> {
+    let parts: Vec<String> = text
+        .split(|c| c == ',' || c == '/' || c == '|')
+        .flat_map(|p| p.split(" or "))
+        .map(|p| p.trim().trim_start_matches("or ").trim().trim_matches('*').to_string())
+        .filter(|p| !p.is_empty())
+        .collect();
+    if (2..=4).contains(&parts.len()) && parts.iter().all(|p| p.chars().count() <= 40) {
+        parts
+    } else {
+        Vec::new()
+    }
+}
+
+/// A short title for a task from its brief: the job itself, without polite or handoff openers ("Please do this in the
+/// background:", "Hand this off as a task:", "Could you…"), at most 80 characters.
+pub fn title_from(text: &str) -> String {
+    let first = text.trim().lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or("");
+    let mut t = first.trim_start_matches('#').trim().to_string();
+    // A lead-in before a colon that only says how to run it ("do this in the background:") gives way to what follows.
+    if let Some((lead, rest)) = t.split_once(':') {
+        let l = lead.to_lowercase();
+        let meta = ["background", "hand", "task", "this chat", "for me", "please", "do this", "could you", "can you", "when you can", "quick job", "job"];
+        if !rest.trim().is_empty() && lead.split_whitespace().count() <= 10 && meta.iter().any(|m| l.contains(m)) {
+            t = rest.trim().to_string();
+        }
+    }
+    // Polite and handoff phrases at the start, repeatedly ("Please could you, in the background, …").
+    let leads = ["please ", "could you ", "can you ", "would you ", "kindly ", "in the background,", "in the background ", "as a task,", "as a task ", "hand this off ", "hand it off ", "do this ", "go ahead and ", "i'd like you to ", "i want you to ", "put together ", "make me ", "give me ", "write me ", "a ", "an "];
+    loop {
+        let low = t.to_lowercase();
+        // An opener counts when followed by a space or a comma ("Could you, in the background, …").
+        let hit = leads.iter().map(|l| l.trim_end_matches(|c: char| c == ',' || c == ' ')).find(|l| low.starts_with(*l) && low[l.len()..].starts_with(|c: char| c == ' ' || c == ','));
+        match hit {
+            Some(l) => t = t[l.len()..].trim_start_matches(|c: char| c == ',' || c.is_whitespace()).to_string(),
+            None => break,
+        }
+    }
+    // One sentence or clause: stop at the first full stop, question mark or semicolon, and drop trailing handoff words.
+    let mut t: String = t.split(|c| c == '.' || c == '?' || c == ';').next().unwrap_or("").trim().to_string();
+    for tail in [" in the background", " as a task", " for me", " please"] {
+        if t.to_lowercase().ends_with(tail) {
+            t.truncate(t.len() - tail.len());
+        }
+    }
+    let t = t.trim().trim_end_matches(',');
+    let mut out: String = t.chars().take(80).collect();
+    if out.chars().count() == 80 {
+        if let Some(i) = out.rfind(' ') {
+            out.truncate(i);
+        }
+    }
+    if let Some(c) = out.chars().next() {
+        out = c.to_uppercase().collect::<String>() + &out[c.len_utf8()..];
+    }
+    if out.is_empty() { "Task".into() } else { out }
+}
+
+/// Whether the provider that answered a turn (`SentTurn::via`) is a model on the user's own machines: Ollama, or the
+/// configured local model when that isn't a cloud one. `configured` / `configured_cloud` describe `Core::llm`.
+pub fn via_is_local(via: &str, configured: &str, configured_cloud: bool) -> bool {
+    let v = via.trim();
+    v == "ollama" || v.starts_with("ollama") || (!configured_cloud && !v.is_empty() && v == configured)
+}
+
+/// Whether an engine id names a model on the user's own machines (gpu-box), so its tasks are labelled "local".
+pub fn engine_is_local(engine: &str) -> bool {
+    let e = engine.trim();
+    e.starts_with("ollama:") || e == "configured" || e.starts_with("local")
+}
+
+/// Whether a chat message asks for work that will likely take more than a minute or several tool rounds: research across
+/// several sources, a comparison, a write-up from pages or notes, or an explicit "in the background". Used to remind the
+/// main chat to hand it to `start_task`. Quick questions, single lookups and routines are not long.
+pub fn looks_long(message: &str) -> bool {
+    let m = message.to_lowercase();
+    if m.trim_start().starts_with('/') || m.split_whitespace().count() < 8 {
+        return false;
+    }
+    let explicit = ["in the background", "background task", "hand it off", "hand this off", "hand off", "as a task", "while i", "keep this chat free", "so this chat stays free"];
+    if explicit.iter().any(|k| m.contains(k)) {
+        return true;
+    }
+    let work = ["summary", "summarize", "summarise", "compare", "comparing", "comparison", "research", "report", "write-up", "write up", "overview", "review of", "survey", "brief on", "analysis", "analyse", "analyze", "look into", "dig into", "go through"];
+    let sources = ["web", "website", "websites", "pages", "docs", "documentation", "sources", "articles", "notes", "papers", "repos", "sites", "reviews"];
+    let many = Regex::new(r"\b(three|four|five|six|several|multiple|all the|each of|[3-9]|\d{2})\b").expect("count");
+    let has_work = work.iter().any(|k| m.contains(k));
+    let has_sources = sources.iter().any(|k| Regex::new(&format!(r"\b{k}\b")).map(|r| r.is_match(&m)).unwrap_or(false));
+    has_work && (has_sources || many.is_match(&m)) && (many.is_match(&m) || m.split_whitespace().count() >= 20)
 }
 
 impl Default for Status {
@@ -540,6 +654,35 @@ pub fn tasks_view(jobs: &[Job], needs: &serde_json::Value, decisions: &[crate::n
     serde_json::json!({ "date": today, "tasks": tasks, "finished": finished, "done": view(jobs, decisions, today, midnight)["done"] })
 }
 
+/// Adds Loki's tasks that wait on the user's answer to the front of a Needs-you list (`GET /api/v1/needs-you`), so the
+/// Needs you page, the nav badge and the home card count and show them, not only the vault's items. Kind "loki_task";
+/// `task_id`, `choices` and the thread `link` let the page answer it. A local-only question isn't quoted (see `finish_task_turn`).
+pub fn add_waiting_tasks(needs: &mut serde_json::Value, jobs: &[Job]) {
+    let mut waiting: Vec<&Job> = jobs.iter().filter(|j| j.status == Status::NeedsYou && j.kind != "suggestion").collect();
+    waiting.sort_by(|a, b| b.updated.cmp(&a.updated));
+    let items: Vec<serde_json::Value> = waiting
+        .into_iter()
+        .map(|j| {
+            let why = if j.question.trim().is_empty() { "Loki has a question in the task's thread.".to_string() } else { j.question.clone() };
+            serde_json::json!({
+                "id": format!("task:{}", j.id), "title": title_of(j), "why": why, "source": "Loki task", "source_path": "",
+                "kind": "loki_task", "score": 100, "when": null, "next_action": null,
+                "link": if j.thread.is_empty() { serde_json::Value::Null } else { serde_json::json!(format!("/chat/{}", j.thread)) },
+                "task_id": j.id, "choices": j.choices,
+            })
+        })
+        .collect();
+    if items.is_empty() {
+        return;
+    }
+    let list = needs.get("items").and_then(|v| v.as_array()).cloned().unwrap_or_default();
+    // Never twice, if a list already carries them.
+    let rest: Vec<serde_json::Value> = list.into_iter().filter(|i| i["kind"] != "loki_task").collect();
+    if let Some(obj) = needs.as_object_mut() {
+        obj.insert("items".into(), serde_json::Value::Array(items.into_iter().chain(rest).collect()));
+    }
+}
+
 /// A short title for a job: its title, or the first line of its task, cut to 80 characters.
 pub fn title_of(j: &Job) -> String {
     if !j.title.trim().is_empty() {
@@ -552,6 +695,95 @@ pub fn title_of(j: &Job) -> String {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn waiting_tasks_join_the_needs_you_list() {
+        let ask = Job { id: "task-1".into(), status: Status::NeedsYou, kind: "worker".into(), title: "List the apps".into(), thread: "session-9".into(), question: "Which one?".into(), choices: vec!["Joplin".into(), "Logseq".into()], updated: 5, ..Default::default() };
+        let local = Job { id: "task-2".into(), status: Status::NeedsYou, kind: "worker".into(), title: "Private one".into(), updated: 9, ..Default::default() };
+        let busy = Job { id: "task-3".into(), status: Status::Working, kind: "worker".into(), ..Default::default() };
+        let sugg = Job { id: "sug-1".into(), status: Status::NeedsYou, kind: "suggestion".into(), ..Default::default() };
+        let mut needs = serde_json::json!({ "date": "2026-12-22", "items": [{ "id": "a", "title": "Book the dentist", "kind": "task" }] });
+        add_waiting_tasks(&mut needs, &[ask, local, busy, sugg]);
+        let items = needs["items"].as_array().unwrap();
+        assert_eq!(items.len(), 3, "{items:?}");
+        assert_eq!(items[0]["task_id"], "task-2"); // newest first
+        assert_eq!(items[0]["why"], "Loki has a question in the task's thread.");
+        assert_eq!(items[1]["kind"], "loki_task");
+        assert_eq!(items[1]["choices"], serde_json::json!(["Joplin", "Logseq"]));
+        assert_eq!(items[1]["link"], "/chat/session-9");
+        assert_eq!(items[2]["title"], "Book the dentist");
+        // Adding again doesn't duplicate; nothing waiting leaves the list alone.
+        let again = needs.clone();
+        let mut twice = again.clone();
+        add_waiting_tasks(&mut twice, &[Job { id: "task-1".into(), status: Status::NeedsYou, kind: "worker".into(), ..Default::default() }]);
+        assert_eq!(twice["items"].as_array().unwrap().iter().filter(|i| i["kind"] == "loki_task").count(), 1);
+        let mut plain = serde_json::json!({ "items": [] });
+        add_waiting_tasks(&mut plain, &[]);
+        assert_eq!(plain, serde_json::json!({ "items": [] }));
+    }
+
+
+    #[test]
+    fn a_task_title_comes_from_the_brief() {
+        assert_eq!(title_from("Please compare Joplin, Logseq and Trilium from their websites. Cover sync."), "Compare Joplin, Logseq and Trilium from their websites");
+        assert_eq!(title_from("\n# research the School reading list\nthen draft"), "Research the School reading list");
+        assert_eq!(title_from(""), "Task");
+        assert!(title_from(&"word ".repeat(40)).chars().count() <= 80);
+    }
+
+    #[test]
+    fn titles_skip_polite_and_handoff_openers() {
+        let t = title_from("Please do this in the background: a one-page summary comparing three open-source note apps (Joplin, Logseq and Trilium) from their public websites or docs, covering sync, plugins, mobile apps and licence.");
+        assert!(t.starts_with("One-page summary comparing three open-source note apps"), "{t}");
+        assert!(t.chars().count() <= 80 && !t.ends_with(' '), "{t}");
+        assert_eq!(title_from("Hand this off as a task: list the open RFIs by owner"), "List the open RFIs by owner");
+        assert_eq!(title_from("Could you, in the background, draft the week plan?"), "Draft the week plan");
+        assert_eq!(title_from("Summarise the School readings in the background"), "Summarise the School readings");
+        // A colon that is part of the job stays.
+        assert_eq!(title_from("Compare two options: rent or sell"), "Compare two options: rent or sell");
+    }
+
+    #[test]
+    fn a_turn_on_gpu_box_is_local() {
+        assert!(via_is_local("ollama", "ollama", false));
+        assert!(via_is_local("openai_compatible", "openai_compatible", false));
+        assert!(!via_is_local("openai_compatible", "openai_compatible", true));
+        for v in ["claude-inference", "claude", "anthropic", "agy", "gemini", "", "system"] {
+            assert!(!via_is_local(v, "ollama", false), "{v}");
+        }
+    }
+
+    #[test]
+    fn gpu_box_engines_are_local() {
+        for e in ["configured", "ollama:gemma4-26b:shared", "local"] {
+            assert!(engine_is_local(e), "{e}");
+        }
+        for e in ["", "auto", "claude:sonnet", "claude-code", "agy:gemini-3.1-pro-high"] {
+            assert!(!engine_is_local(e), "{e}");
+        }
+    }
+
+    #[test]
+    fn long_asks_are_recognised_without_the_word_task() {
+        for m in [
+            "Could you put together a one-page summary comparing three open-source note apps — Joplin, Logseq and Trilium — from their public websites or docs? Cover sync, plugins, mobile apps and licence.",
+            "Please do this in the background so this chat stays free: a summary of the Zotero plugins I use.",
+            "Research the five best GPS modules for an SDR backpack and write up a comparison from their datasheets and reviews.",
+            "Go through my training notes from the last six weeks and give me an overview of how my squat has moved.",
+        ] {
+            assert!(looks_long(m), "not long: {m}");
+        }
+        for m in [
+            "What's the weather in Springfield?",
+            "Summarize this note for me please.",
+            "/eod",
+            "Compare 3 and 5.",
+            "Add milk to the shopping list and remind me at six to call the plumber about the leak.",
+        ] {
+            assert!(!looks_long(m), "long: {m}");
+        }
+    }
+
     use super::*;
 
     #[test]
@@ -639,6 +871,16 @@ mod tests {
         assert_eq!(ending_question("I found two flights.\nWhich one should I hold?\nChoices: Morning | Evening"), Some(("Which one should I hold?".into(), vec!["Morning".into(), "Evening".into()])));
         assert_eq!(ending_question("Done. The memo is in the vault."), None);
         assert_eq!(ending_question("Should I send it?"), Some(("Should I send it?".into(), vec![])));
+        // The test job's ending: options in brackets after the question mark.
+        assert_eq!(
+            ending_question("Joplin\nLogseq\nTrilium\n\nWhich one would you like a deeper look at? (Joplin, Logseq, or Trilium)"),
+            Some(("Which one would you like a deeper look at?".into(), vec!["Joplin".into(), "Logseq".into(), "Trilium".into()]))
+        );
+        assert_eq!(ending_question("Want the longer version? [Yes / No]"), Some(("Want the longer version?".into(), vec!["Yes".into(), "No".into()])));
+        assert_eq!(ending_question("**Shall I save it to the vault?**"), Some(("**Shall I save it to the vault?".into(), vec![])));
+        // A "?" earlier in a line that goes on is not a question to the user.
+        assert_eq!(ending_question("Why does Logseq lag? Its sync is still being rebuilt."), None);
+        assert_eq!(ending_question("See the FAQ (what is sync?) for more."), None);
     }
 
     #[test]

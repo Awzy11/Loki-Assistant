@@ -1614,8 +1614,20 @@ impl Tool for WebFetch {
         let bytes = res.bytes().await.map_err(|e| anyhow::anyhow!("couldn't read the page: {e}"))?;
         let body = String::from_utf8_lossy(&bytes[..bytes.len().min(2_000_000)]).into_owned();
         let text = if is_html { crate::mail::strip_html(&body) } else { body };
-        Ok(text.chars().take(30_000).collect())
+        let text: String = text.chars().take(30_000).collect();
+        if is_empty_page(&text) {
+            return Ok(format!("{EMPTY_PAGE} {url} returned no readable text ({} characters; the page may need JavaScript). You have nothing from this page: don't cite it or say you read it.", text.trim().chars().count()));
+        }
+        Ok(text)
     }
+}
+
+/// Starts a web_fetch result for a page that came back empty (see `agent::sources_note`).
+pub const EMPTY_PAGE: &str = "[Empty page]";
+
+/// A fetched page with almost no readable text (a script-only page, a blank body).
+pub fn is_empty_page(text: &str) -> bool {
+    text.split_whitespace().count() < 20
 }
 
 /// Marks the briefing packet inside a routine's first message.
@@ -1742,6 +1754,18 @@ fn staff_role(name: &str) -> Option<(&'static str, &'static str)> {
     STAFF_ROLES.iter().find(|(r, _)| r.eq_ignore_ascii_case(name.trim())).copied()
 }
 
+/// The one-line job description of a staff role, for a background task's brief.
+fn staff_role_line(role: &str) -> &'static str {
+    match role {
+        "researcher" => "Find and read notes or public web pages and report facts with their sources.",
+        "analyst" => "Analyse the material you are given.",
+        "drafter" => "Write a first draft in the user's voice.",
+        "planner" => "Work out dates, weeks and schedules.",
+        "clerk" => "Read the note and propose edits; never write.",
+        _ => "",
+    }
+}
+
 pub struct AskStaff;
 
 #[async_trait]
@@ -1749,7 +1773,7 @@ impl Tool for AskStaff {
     fn def(&self) -> ToolDef {
         ToolDef::function(
             "ask_staff",
-            "Give a job to one of the user's local staff (free to run, unlike you). Staff: researcher (find and read notes or web pages, report facts with paths), analyst (Fabric patterns, analysis of material), drafter (first drafts in the user's voice), planner (dates, weeks, schedules), clerk (reads a note and proposes edits; never writes). Staff can read the vault and public web pages but cannot write: you check their work and make every write yourself. Give a complete job, including the form you want back. To send work back, call again with `job` (the id from the result) and `correction` saying exactly what is wrong; the staff member keeps its earlier work. At most 2 returns per job, then do it yourself. For a long job, set background: true and keep the conversation going; the result arrives later as a message here.",
+            "Give a job to one of the user's local staff (free to run, unlike you). Staff: researcher (find and read notes or web pages, report facts with paths), analyst (Fabric patterns, analysis of material), drafter (first drafts in the user's voice), planner (dates, weeks, schedules), clerk (reads a note and proposes edits; never writes). Staff can read the vault and public web pages but cannot write: you check their work and make every write yourself. Give a complete job, including the form you want back. To send work back, call again with `job` (the id from the result) and `correction` saying exactly what is wrong; the staff member keeps its earlier work. At most 2 returns per job, then do it yourself. For a long job, set background: true: it becomes a task on the local model with its own thread and steps, and the result arrives later as a message here. For long research or several sources, start_task is usually the better choice.",
             json!({"type":"object","properties":{
                 "role":{"type":"string","enum":["researcher","analyst","drafter","planner","clerk"],"description":"Which staff member. Not needed with job."},
                 "task":{"type":"string","description":"The complete job, including the form of the result."},
@@ -1788,12 +1812,13 @@ impl Tool for AskStaff {
             (id, role, history, 0)
         };
         if args.get("background").and_then(|v| v.as_bool()).unwrap_or(false) && returns == 0 {
+            // "In the background" is a proper task on the local model: its own thread, steps on the Tasks page, a title, and
+            // the result posted back here (not an untitled staff job).
             let Some(core) = crate::core::global() else { anyhow::bail!("background jobs aren't available here: call again without background") };
-            let t = crate::jobs::now();
-            let job = crate::jobs::Job { id: job_id.clone(), session_id: ctx.session_id.to_string(), role: role.to_string(), task: get("task"), status: crate::jobs::Status::Queued, created: t, updated: t, note: String::new(), title: String::new(), ..Default::default() };
-            crate::jobs::upsert(&job);
-            crate::jobs::track(&job_id, tokio::spawn(core.run_staff_job(job, history)).abort_handle());
-            return Ok(format!("[Background job {job_id} started: the {role} is working on it. The result will be posted in this conversation when it's done (the user gets a push if they're away). Tell the user in one line that it's started; don't wait for it.]"));
+            let task = get("task");
+            let brief = format!("You are working as the user's local {role}. {}\n\n{task}", staff_role_line(role));
+            let job = core.start_local_worker(ctx.session_id, &crate::jobs::title_from(&task), &brief).map_err(|e| anyhow::anyhow!(e))?;
+            return Ok(format!("[Task {} started on the local model: \"{}\". It runs in its own thread, shows its steps on the Tasks page and posts the result here when it's done or needs the user. Tell the user in one line that it's started; don't wait for it.]", job.id, job.title));
         }
         let (body, _private) = run_staff(local.as_ref(), ctx, &job_id, role, history, returns, STAFF_TIMEOUT).await?;
         let left = STAFF_MAX_RETURNS - returns;
@@ -1957,6 +1982,22 @@ mod weather_tests {
 
 #[cfg(test)]
 mod ndu_tests {
+
+    #[test]
+    fn a_blank_page_counts_as_empty() {
+        assert!(is_empty_page(""));
+        assert!(is_empty_page("Loading…\n\nPlease enable JavaScript"));
+        assert!(!is_empty_page(&"Joplin is an open source note app with sync. ".repeat(5)));
+    }
+
+    #[test]
+    fn start_task_is_offered_for_long_work_without_being_asked() {
+        let d = StartTask.def();
+        assert!(d.function.description.contains("without waiting to be asked"));
+        assert!(d.function.description.contains("doesn't have to say 'task' or 'background'"));
+        assert!(AskStaff.def().function.description.contains("it becomes a task on the local model"));
+    }
+
     use super::*;
     use crate::mcp_hub::{McpHub, McpTool};
 
@@ -2017,7 +2058,7 @@ impl Tool for StartTask {
     fn def(&self) -> ToolDef {
         ToolDef::function(
             "start_task",
-            "Hand longer work to a background worker so this chat stays free: research, drafting from several notes, multi-step tool work, anything likely to take more than a minute or several tool rounds. The worker gets its own thread (same tools, rules and approvals as this chat), shows its steps on the Tasks page, and posts the result back here. The user can open its thread to steer it. Use it when the user says 'in the background', 'hand it off', or the job is clearly long; answer quick things yourself. After calling it, tell the user in one line that the task has started.",
+            "Hand longer work to a background worker so this chat stays free. Use it, without waiting to be asked, for anything likely to take more than a minute or several tool rounds: research across several web pages or notes, comparisons, summaries or reports from several sources, drafting from several notes, multi-step tool work. The user doesn't have to say 'task' or 'background'. Prefer it to ask_staff (without background) for such jobs. The worker gets its own thread (same tools, rules and approvals as this chat), shows its steps on the Tasks page, and posts the result back here; the user can open its thread to steer it. Answer quick things (one lookup, one note, a short reply) yourself. After calling it, tell the user in one line that the task has started.",
             json!({
                 "type": "object",
                 "properties": {

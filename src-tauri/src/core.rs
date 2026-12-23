@@ -3045,25 +3045,37 @@ impl Core {
 
     /// `start_worker` for a given kind of task: "worker", "routine" (a schedule's run) or "watch" (silent unless it finds something).
     pub fn start_worker_as(self: &Arc<Self>, origin: &str, title: &str, brief: &str, kind: &str) -> Result<crate::jobs::Job, String> {
+        self.start_worker_with(origin, title, brief, kind, false)
+    }
+
+    /// A worker task that runs on the local model (gpu-box) whatever the origin chat uses: "in the background" staff work.
+    pub fn start_local_worker(self: &Arc<Self>, origin: &str, title: &str, brief: &str) -> Result<crate::jobs::Job, String> {
+        self.start_worker_with(origin, title, brief, "worker", true)
+    }
+
+    fn start_worker_with(self: &Arc<Self>, origin: &str, title: &str, brief: &str, kind: &str, local: bool) -> Result<crate::jobs::Job, String> {
         let brief = brief.trim();
         if brief.is_empty() {
             return Err("say what the task is".into());
         }
         let thread = new_session_id();
         let (force_local, engine) = self.sessions.lock().unwrap().get(origin).map(|s| (s.force_local, s.engine.clone())).unwrap_or_default();
+        let force_local = force_local || local;
+        // A task on the GPU box is labelled "local", whether the chat was set to local mode or to a local engine.
+        let runs_local = force_local || engine.as_deref().is_some_and(crate::jobs::engine_is_local);
         {
             let mut sessions = self.sessions.lock().unwrap();
             let state = sessions.entry(thread.clone()).or_default();
             state.force_local = force_local;
             state.engine = engine;
         }
-        let title = if title.trim().is_empty() { brief.lines().next().unwrap_or("Task").chars().take(80).collect::<String>() } else { title.trim().chars().take(80).collect() };
+        let title = if title.trim().is_empty() { crate::jobs::title_from(brief) } else { title.trim().chars().take(80).collect() };
         let _ = self.rename_session(&thread, &format!("Task: {title}"));
         let t = crate::jobs::now();
         let job = crate::jobs::Job {
             id: format!("task-{}", t % 10_000_000),
             session_id: origin.to_string(),
-            role: if force_local { "local".into() } else { "worker".into() },
+            role: if runs_local { "local".into() } else { "worker".into() },
             task: brief.to_string(),
             status: crate::jobs::Status::Queued,
             created: t,
@@ -3092,6 +3104,15 @@ impl Core {
         let sink = crate::events::EventSink { bus: self.bus().clone(), session_id: job.thread.clone(), client_id: format!("worker-{}", job.id) };
         let result = self.send_message_streaming(&job.thread, message, true, Vec::new(), Some(sink.clone())).await;
         let private = self.last_turn_private(&job.thread);
+        // The label follows where the turn really ran: "local" on the GPU box, "worker" on a cloud model (Auto can go either way).
+        if let Ok(turn) = &result {
+            let local = crate::jobs::via_is_local(&turn.via, self.llm.name(), self.llm.is_cloud());
+            crate::jobs::update(&task_id, |j| {
+                if j.role == "worker" || j.role == "local" {
+                    j.role = if local { "local".into() } else { "worker".into() };
+                }
+            });
+        }
         let (reply, ok) = match &result {
             Ok(turn) => (turn.reply.clone(), true),
             Err(e) => (e.to_string(), false),

@@ -862,6 +862,9 @@ export type NeedsItem = {
   next_action: string | null;
   link?: string | null;
   blurb?: string | null;
+  /** A Loki task waiting on an answer (kind "loki_task"): its id and tap answers. */
+  task_id?: string;
+  choices?: string[];
 };
 export type BriefingRow = { head: string; text: string; link: string | null; status?: "ok" | "fail" | "off" | "warn" | null; group?: string | null; heading?: boolean };
 export type BriefingSeries = { name: string; unit: string; points: (number | null)[] };

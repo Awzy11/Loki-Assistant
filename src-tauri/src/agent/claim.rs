@@ -9,7 +9,8 @@ use std::sync::OnceLock;
 pub const NUDGE: &str = "[Loki check, not from the user] Your reply says something was changed, but no tool that changes anything \
 succeeded in this turn, so nothing was written. If you already have everything the user needs you to write, make the change now \
 with the tools and then report it. If you still need their answers or approval, ask for them and say that nothing has been \
-written yet. Never invent answers for the user. If no change was meant, answer again without claiming one.";
+written yet. Never invent answers for the user. If no change was meant, give your complete answer to the user again, in full, \
+without claiming a change. This check is not from the user: don't mention it or reply to it.";
 
 /// Added to a reply that still claims a change after the nudge.
 pub const NOTE: &str = "\n\n_(Loki check: nothing was written during this reply. Where the text above reports a change, check the note before relying on it.)_";
@@ -25,7 +26,7 @@ pub enum Verdict {
 pub fn claims_change(reply: &str) -> bool {
     static RE: OnceLock<Regex> = OnceLock::new();
     let re = RE.get_or_init(|| {
-        let done = "added|updated|saved|created|written|wrote|filled|logged|recorded|ticked|marked|moved|deleted|removed|appended|initiali[sz]ed|rewritten|archived|checked off|re-?ordered|rescheduled|scheduled|shifted|pushed|edited|corrected";
+        let done = "added|updated|saved|created|written|wrote|filled|logged|recorded|ticked|marked|moved|deleted|removed|appended|initiali[sz]ed|rewritten|archived|checked off|re-?ordered|rescheduled|scheduled|shifted|pushed|edited";
         let thing = "notes?|stub|file|focus windows|schedule|sprint|calendar|events?|tasks?|backlog";
         Regex::new(&format!(
             "(?i)\\bI(?:['’]ve| have)?(?: (?:now|just|also|successfully|already|then|therefore))* (?:{done})\\b\
@@ -48,7 +49,35 @@ pub fn claims_change(reply: &str) -> bool {
             !fenced && !l.trim_start().starts_with('>')
         })
         .collect();
-    re.is_match(&own.join("\n").replace("**", ""))
+    let text = own.join("\n").replace("**", "");
+    re.find_iter(&text).any(|m| !about_the_reply(&text[m.end()..]))
+}
+
+/// The words after a matched verb are about this reply itself ("I've updated the table above", "I corrected the summary"),
+/// not the user's notes or data.
+fn about_the_reply(after: &str) -> bool {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    let re = RE.get_or_init(|| {
+        Regex::new(r"(?i)^\s*(?:it|that|this|them|(?:the|my|this|that|your) (?:summary|answer|reply|response|table|comparison|list|text|draft above|figures?|numbers?|error|mistake|wording|researcher's (?:error|report|work)|staff's (?:error|work))\b|(?:the |a )?(?:mistake|error|typo)\b)")
+            .expect("reply pattern")
+    });
+    re.is_match(after)
+}
+
+/// After the check asked again: the answer to show. `None` keeps the new reply (a full answer that no longer claims a change);
+/// otherwise the original answer with the note, when the new reply only answers the check or is much shorter than the original.
+pub fn keep_answer(original: &str, retry: &str) -> Option<String> {
+    static META: OnceLock<Regex> = OnceLock::new();
+    let meta = META.get_or_init(|| {
+        Regex::new(r"(?i)^\W*(?:no (?:write|change)s? (?:was|were) (?:intended|made)|nothing was (?:written|saved|changed)|i (?:didn['’]t|did not) (?:write|change|save)|you['’]re right|to clarify|correction:|apologies|sorry)").expect("meta")
+    });
+    let short = retry.trim().chars().count() * 2 < original.trim().chars().count();
+    if meta.is_match(retry.trim_start()) || short {
+        let body = if claims_change(original) { format!("{}{NOTE}", original.trim_end()) } else { original.trim_end().to_string() };
+        Some(body)
+    } else {
+        None
+    }
 }
 
 pub fn check(reply: &str, wrote: bool, asked_already: bool, can_ask: bool) -> Verdict {
@@ -64,6 +93,36 @@ pub fn check(reply: &str, wrote: bool, asked_already: bool, can_ask: bool) -> Ve
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn words_about_the_reply_itself_are_not_a_write_claim() {
+        for r in [
+            "I corrected the researcher's error in the summary: the Trilium licence is AGPL-3.0.",
+            "Corrected: Trilium is AGPL-3.0, not MIT.",
+            "I've updated the table above with the licences.",
+            "I fixed the mistake in my answer.",
+            "I've corrected it.",
+        ] {
+            assert!(!claims_change(r), "flagged: {r}");
+        }
+        // A real claim still counts.
+        assert!(claims_change("I've updated your daily note with the summary."));
+    }
+
+    #[test]
+    fn the_checks_follow_up_never_replaces_the_answer() {
+        let original = "Here is the comparison.\n\n| | Joplin | Logseq |\n|---|---|---|\n| Licence | AGPL-3.0 | AGPL-3.0 |\n\nI've updated the daily note with it.";
+        let meta = "No write was intended or made. Nothing was saved, as you asked.";
+        let kept = keep_answer(original, meta).expect("keeps the original");
+        assert!(kept.starts_with("Here is the comparison."));
+        assert!(kept.ends_with(NOTE));
+        // Starting with the check's words keeps the original even when the retry is long.
+        let long_meta = format!("No write was intended or made. {}", "x ".repeat(400));
+        assert!(keep_answer(original, &long_meta).is_some());
+        // A complete new answer that drops the false claim is used as it is.
+        let full = "Here is the comparison.\n\n| | Joplin | Logseq |\n|---|---|---|\n| Licence | AGPL-3.0 | AGPL-3.0 |\n\nNothing is saved yet: say if you want it in a note.";
+        assert_eq!(keep_answer(original, full), None);
+    }
 
     #[test]
     fn catches_the_false_reports_that_happened() {

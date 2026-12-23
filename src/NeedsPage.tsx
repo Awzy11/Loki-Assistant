@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { plain } from "./plainTitle";
 import { artUrl } from "./art";
-import { ActionPanel, KIND_LABELS, askPrompts } from "./NeedsYou";
+import { ActionPanel, KIND_LABELS, TaskAnswers, askPrompts } from "./NeedsYou";
 import { navigate } from "./router";
 import { decideNeedsYou, type NeedsItem, type NeedsYou } from "./transport";
 
@@ -29,15 +29,15 @@ export default function NeedsPage({ data, error, refresh, onAsk }: { data: Needs
         return (
           <article className="now-next ny-focus" key={it.id}>
             <small>{KIND_LABELS[it.kind] ?? it.kind}{it.when ? ` · ${it.when}` : ""}{items.length > 1 ? ` · 1 of ${items.length}` : ""}</small>
-            <h2><button type="button" className="ny-title" onClick={() => setOpen(it)}>{plain(it.title)}</button></h2>
+            <h2><button type="button" className="ny-title" onClick={() => (it.kind === "loki_task" && it.link ? navigate(it.link) : setOpen(it))}>{plain(it.title)}</button></h2>
             {(it.blurb ?? it.why) && <p className="ny-why">{it.blurb ?? it.why}</p>}
             {it.next_action && <p className="ny-why"><b>Next:</b> {it.next_action}</p>}
-            <div className="now-acts">
+            {it.kind === "loki_task" ? <TaskAnswers item={it} onDone={() => { setFocusId(null); refresh(); }} className="now-acts" /> : <div className="now-acts">
               <button type="button" className="now-btn primary" onClick={() => void decide("done")}>Done</button>
               <button type="button" className="now-btn" onClick={() => void decide("defer", 1)}>Tomorrow</button>
               <button type="button" className="now-btn" onClick={() => void decide("not_now")}>Not today</button>
               <button type="button" className="now-btn" onClick={() => onAsk(askPrompts(it)[0].prompt)}>Ask</button>
-            </div>
+            </div>}
           </article>
         );
       })()}

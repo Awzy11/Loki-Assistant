@@ -1,13 +1,42 @@
 import { useEffect, useState } from "react";
 import { itemPrompts } from "./askPrompts";
-import { decideNeedsYou, getNeedsYou, markTask, type NeedsItem, type NeedsYou } from "./transport";
+import { answerTask, decideNeedsYou, getNeedsYou, markTask, type NeedsItem, type NeedsYou } from "./transport";
+import { navigate } from "./router";
 
-const KIND_LABEL: Record<string, string> = { task: "Today", event: "Calendar", sprint: "This sprint", loki: "Loki" };
+/** The answers for a Loki task waiting on the user: its tap answers, and its thread. */
+export function TaskAnswers({ item, onDone, className = "" }: { item: NeedsItem; onDone: () => void; className?: string }) {
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  const answer = (choice: string) => {
+    setBusy(true);
+    setErr(null);
+    answerTask({ id: item.task_id ?? "", title: item.title, source_path: "" }, choice)
+      .then(onDone)
+      .catch((e) => setErr(String(e instanceof Error ? e.message : e)))
+      .finally(() => setBusy(false));
+  };
+  return (
+    <div className={className}>
+      {(item.choices ?? []).map((c, i) => (
+        <button type="button" key={c} className={i === 0 ? "now-btn primary" : "now-btn"} disabled={busy} onClick={() => answer(c)}>{c}</button>
+      ))}
+      {item.link && <button type="button" className="now-btn" onClick={() => navigate(item.link!)}>Open the thread</button>}
+      {err && <p className="loki-home-err">{err}</p>}
+    </div>
+  );
+}
+
+const KIND_LABEL: Record<string, string> = { task: "Today", event: "Calendar", sprint: "This sprint", loki: "Loki", loki_task: "Loki task" };
 
 export const askPrompts = itemPrompts;
 
 /** Everything you can do with one item: decide, rate, and hand it to Loki. */
 export function ActionPanel({ item, onDone, onAsk }: { item: NeedsItem; onDone: () => void; onAsk?: (prompt: string) => void }) {
+  if (item.kind === "loki_task") return <TaskAnswers item={item} onDone={onDone} className="loki-ny-actions" />;
+  return <NoteActions item={item} onDone={onDone} onAsk={onAsk} />;
+}
+
+function NoteActions({ item, onDone, onAsk }: { item: NeedsItem; onDone: () => void; onAsk?: (prompt: string) => void }) {
   const [reason, setReason] = useState("");
   const [busy, setBusy] = useState(false);
   const [rated, setRated] = useState<"up" | "down" | null>(null);
