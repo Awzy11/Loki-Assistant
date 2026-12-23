@@ -2,7 +2,7 @@
 
 A personal AI agent you run yourself. It works with your Obsidian vault, your tools and the models you choose, and everything stays on your own machines: no accounts, no telemetry, nothing hosted for you.
 
-Loki is early software (v0.2). It is in daily use by its author, but expect rough edges, and read [Security](SECURITY.md) before you put it on a network.
+Loki is early software (v0.3.0). It is in daily use by its author, but expect rough edges, and read [Security](SECURITY.md) before you put it on a network.
 
 ## What it does
 
