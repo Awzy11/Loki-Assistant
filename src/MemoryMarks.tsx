@@ -53,7 +53,7 @@ export default function MemoryMarks() {
         {days.length === 0 ? <p className="loki-lessons-hint">No conversations in the last two weeks.</p> : days.map((d) => (
           <div key={d.date} className="mm-day">
             <div className="tp-meta">{d.date}</div>
-            <ul className="mm-list">{d.talks.map((t) => <li key={t.session_id}><a href={`/chat/${encodeURIComponent(t.session_id)}`}>{t.title || "Conversation"}</a>{t.summary ? ` · ${t.summary}` : ""}</li>)}</ul>
+            <ul className="mm-list">{d.talks.map((t) => <li key={t.session_id}><a href={`/chat/${encodeURIComponent(t.session_id)}`}>{t.title || "Conversation"}</a>{t.task ? <span className="mm-tag"> · Task · {t.space ?? "General"}</span> : null}{t.summary ? ` · ${t.summary}` : ""}</li>)}</ul>
           </div>
         ))}
       </Details>

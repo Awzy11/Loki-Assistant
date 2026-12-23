@@ -167,7 +167,7 @@ async fn build_context_window(
         let prev_assistant = history[start..].iter().rev().find(|m| m.role == "assistant").map(|m| m.content.chars().take(300).collect::<String>()).unwrap_or_default();
         let query_text = format!("{latest_user}\n{prev_assistant}");
         let first_in_window = history[1..start].iter().filter(|m| m.role == "user" && router::is_turn(m)).count() + 1;
-        let filter = QueryFilter { source_type: Some("chat_exchange".to_string()), session_id: Some(session_id.to_string()) };
+        let filter = QueryFilter { source_type: Some("chat_exchange".to_string()), session_id: Some(session_id.to_string()), ..Default::default() };
         match ctx.knowledge.query(query_text.trim(), 8, filter).await {
             Ok(results) => {
                 let mut block = String::from(
@@ -352,7 +352,7 @@ pub async fn run_turn(
     max_rounds: usize,
     policy: ContextPolicy,
 ) -> anyhow::Result<(Vec<Message>, String)> {
-    let tools = tools_for(llm, registry);
+    let tools = tools_for(llm, registry, Some(session_id));
 
     // Ensure the system prompt is present exactly once, at the front.
     if history.first().map(|m| m.role.as_str()) != Some("system") {
@@ -882,15 +882,23 @@ pub async fn warm(llm: &dyn LlmProvider, registry: &ToolRegistry, local_context:
     let msgs = vec![Message::system(system_prompt(local_context)), Message::user("Reply with the single word OK.".to_string())];
     // Same call as a real turn (streaming): it sets the same request flags (e.g. Ollama's `think`),
     // which change how the prompt is rendered and so whether the cache matches.
-    llm.chat_stream(&msgs, &tools_for(llm, registry), &mut |_t: &str| {}).await.map(|_| ())
+    llm.chat_stream(&msgs, &tools_for(llm, registry, None), &mut |_t: &str| {}).await.map(|_| ())
 }
 
 /// The tools a model is offered. Handing work to the local staff only makes sense from a cloud model; a local model would only be
 /// calling itself.
-fn tools_for(llm: &dyn LlmProvider, registry: &ToolRegistry) -> Vec<crate::providers::ToolDef> {
+fn tools_for(llm: &dyn LlmProvider, registry: &ToolRegistry, session_id: Option<&str>) -> Vec<crate::providers::ToolDef> {
     let mut tools = registry.definitions();
     if !llm.is_cloud() {
         tools.retain(|t| t.function.name != "ask_staff" && t.function.name != "delegate_local");
+    }
+    // The main chat's tools are only offered in the main chat, and only with `[main] enabled = true`.
+    if !session_id.is_some_and(crate::main_chat::tools_on) {
+        tools.retain(|t| !crate::main_chat::TOOLS.contains(&t.function.name.as_str()));
+    }
+    // `task_note` only in a task's own thread, with `[main] shared_context = true`.
+    if !session_id.is_some_and(crate::agent::tools::task_note_on) {
+        tools.retain(|t| t.function.name != crate::shared_context::TASK_NOTE);
     }
     tools
 }

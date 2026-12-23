@@ -90,6 +90,12 @@ struct V1ChatRequest {
     /// the turn (what `loki-cli` relies on for Stop).
     #[serde(default)]
     detach: bool,
+    /// The layout-A space this chat belongs to (`spaces`): recorded on the chat, never trusted for routing.
+    #[serde(default)]
+    space: Option<String>,
+    /// Where a new chat was opened from ("home", "voice", …); only used the first time a chat is seen (`main_chat`).
+    #[serde(default)]
+    origin: Option<String>,
 }
 
 #[derive(serde::Serialize)]
@@ -148,7 +154,17 @@ async fn chat_turn_with_images(
 /// one; the response always echoes back which session was used.
 async fn v1_chat(State(core): State<Arc<Core>>, Json(req): Json<V1ChatRequest>) -> Result<Json<V1ChatResponse>, (StatusCode, String)> {
     let session_id = req.session_id.unwrap_or_else(|| core.new_session());
-    chat_turn_with_images(&core, session_id, req.message, req.images).await
+    note_space(&core, &session_id, req.space.as_deref()).await;
+    let kind = req.client.as_ref().map(|c| c.kind.clone()).unwrap_or_default();
+    core.note_origin(&session_id, &crate::main_chat::origin_of(req.space.as_deref(), req.origin.as_deref(), &kind)).await;
+    let out = chat_turn_with_images(&core, session_id.clone(), req.message, req.images).await;
+    // Same as the streamed route: a chat under the main chat that ends on a question tells the main chat in one line.
+    if let Ok(r) = &out {
+        if crate::jobs::task_of_thread(&session_id).is_none() && crate::jobs::ending_question(&r.reply).is_some() {
+            core.report_up(&session_id, "A chat has a question for you.").await;
+        }
+    }
+    out
 }
 
 /// `multipart/form-data`, not JSON — the Pebble Index 01's phone companion app posts three
@@ -188,6 +204,7 @@ async fn webhook_voice_note(State(core): State<Arc<Core>>, mut multipart: Multip
     eprintln!("[loki-debug] voice-note webhook: client={client:?} recordedAt={recorded_at:?}");
 
     let session_id = core.new_session();
+    core.note_origin(&session_id, "voice").await;
     let result = chat_turn(&core, session_id.clone(), message).await;
     // The ring has no screen: the answer (or the error) goes to the phone, and tapping it opens the conversation.
     if crate::push::configured() {
@@ -316,6 +333,14 @@ pub fn router(core: Arc<Core>, static_dir: Option<PathBuf>) -> Router {
         .route("/api/v1/history", get(v1_history))
         .route("/api/v1/sessions", get(v1_sessions))
         .route("/api/v1/sessions/rename", post(v1_session_rename))
+        .route("/api/v1/sessions/privacy", get(v1_session_privacy))
+        .route("/api/v1/main", get(v1_main_get).post(v1_main_set))
+        .route("/api/v1/main/backfill", post(v1_main_backfill))
+        .route("/api/v1/main/overview", get(v1_main_overview))
+        .route("/api/v1/main/levels/migrate", post(v1_levels_migrate))
+        .route("/api/v1/chats/threads", get(v1_chat_threads))
+        .route("/api/v1/spaces/chats", get(v1_space_chats))
+        .route("/api/v1/spaces/chat", post(v1_space_chat))
         .route("/api/v1/commands", get(v1_commands))
         .route("/api/v1/feedback", post(v1_feedback))
         .route("/api/v1/audit", post(v1_audit))
@@ -335,6 +360,8 @@ pub fn router(core: Arc<Core>, static_dir: Option<PathBuf>) -> Router {
         .route("/api/v1/tasks/start", post(v1_task_start))
         .route("/api/v1/bridge/task", post(bridge_task))
         .route("/api/v1/bridge/schedule", post(bridge_schedule))
+        .route("/api/v1/bridge/chats", post(bridge_chats))
+        .route("/api/v1/bridge/task_note", post(bridge_task_note))
         .route("/api/v1/schedules", get(v1_schedules))
         .route("/api/v1/checkin/run", post(v1_checkin_run))
         .route("/api/v1/memory", get(v1_memory))
@@ -507,6 +534,9 @@ async fn v1_chat_stream(
     use crate::events::{ChatEvent, EventSink};
 
     let session_id = req.session_id.clone().unwrap_or_else(|| core.new_session());
+    note_space(&core, &session_id, req.space.as_deref()).await;
+    let kind = req.client.as_ref().map(|c| c.kind.clone()).unwrap_or_default();
+    core.note_origin(&session_id, &crate::main_chat::origin_of(req.space.as_deref(), req.origin.as_deref(), &kind)).await;
     let req_detach = req.detach;
     let client = normalized_client(req.client.clone());
     let (rx, sub) = core.bus().subscribe(&session_id, client.clone());
@@ -533,6 +563,12 @@ async fn v1_chat_stream(
                     Err(e) => (e.to_string(), false),
                 };
                 core.finish_task_turn(t, &reply, core.last_turn_private(&session_id), ok).await;
+            }
+            // A chat under the main chat that ends its turn on a question for the user tells the main chat in one line.
+            if let (Ok(turn), None) = (&result, &task_id) {
+                if crate::jobs::ending_question(&turn.reply).is_some() {
+                    core.report_up(&session_id, "A chat has a question for you.").await;
+                }
             }
             if let Ok(turn) = &result {
                 if core.auto_audit_all_local() && !matches!(turn.via.as_str(), "claude" | "system") {
@@ -731,6 +767,94 @@ async fn v1_sessions(State(core): State<Arc<Core>>) -> Json<serde_json::Value> {
 struct SessionRenameRequest {
     session_id: String,
     title: String,
+}
+
+/// Records the chat's space when the browser names one. A bad or changed space is logged and ignored, so the turn runs as before.
+async fn note_space(core: &Core, session_id: &str, space: Option<&str>) {
+    if let Some(key) = space.map(str::trim).filter(|k| !k.is_empty()) {
+        if let Err(e) = core.set_space(session_id, key).await {
+            eprintln!("[loki-debug] space for {session_id}: {e}");
+        }
+    }
+}
+
+#[derive(Deserialize)]
+struct SessionIdQuery {
+    session_id: String,
+}
+
+/// `GET /api/v1/sessions/privacy?session_id=…` — how the server keeps this chat local (read-only).
+async fn v1_session_privacy(State(core): State<Arc<Core>>, Query(q): Query<SessionIdQuery>) -> Json<crate::core::Privacy> {
+    Json(core.privacy(&q.session_id).await)
+}
+
+/// `GET /api/v1/main` — the main chat's id, or null when none is chosen (the default).
+async fn v1_main_get() -> Json<serde_json::Value> {
+    Json(serde_json::json!({ "session_id": crate::main_chat::get() }))
+}
+
+/// `GET /api/v1/main/overview` — the main chat's side panel (`Core::main_overview`).
+async fn v1_main_overview(State(core): State<Arc<Core>>) -> Json<serde_json::Value> {
+    Json(core.main_overview().await)
+}
+
+#[derive(Deserialize)]
+struct MainSetRequest {
+    #[serde(default)]
+    session_id: Option<String>,
+}
+
+/// `POST /api/v1/main` — chooses the main chat (`{"session_id": null}` clears it). Existing chats aren't touched.
+async fn v1_main_set(Json(req): Json<MainSetRequest>) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    let id = req.session_id.as_deref().map(str::trim).filter(|s| !s.is_empty());
+    crate::main_chat::set(id).map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    Ok(Json(serde_json::json!({ "session_id": id })))
+}
+
+#[derive(Deserialize)]
+struct BackfillRequest {
+    /// Write the links. Without it (the default) the backfill only reports what it would do.
+    #[serde(default)]
+    apply: bool,
+    /// The browser's space chats ({space key: session id}), so their origin is known.
+    #[serde(default)]
+    spaces: HashMap<String, String>,
+}
+
+/// `POST /api/v1/main/backfill` — links recent chats to the main chat. A dry run unless `apply` is true.
+async fn v1_main_backfill(State(core): State<Arc<Core>>, Json(req): Json<BackfillRequest>) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    let by_session: HashMap<String, String> = req.spaces.into_iter().filter(|(k, _)| crate::spaces::local_only(k).is_some()).map(|(k, v)| (v, k)).collect();
+    core.backfill_parents(&by_session, req.apply).await.map(Json).map_err(|e| (StatusCode::CONFLICT, e))
+}
+
+/// `GET /api/v1/chats/threads?session_id=…` — the Threads list for any chat (`Core::chat_threads`). `{"enabled": false}`
+/// while three levels are off.
+async fn v1_chat_threads(State(core): State<Arc<Core>>, Query(q): Query<SessionIdQuery>) -> Json<serde_json::Value> {
+    Json(core.chat_threads(&q.session_id).await)
+}
+
+/// `GET /api/v1/spaces/chats` — each space's chat, as the server records it.
+async fn v1_space_chats() -> Json<serde_json::Value> {
+    Json(serde_json::json!({ "enabled": crate::levels::on(), "chats": crate::levels::all() }))
+}
+
+#[derive(Deserialize)]
+struct SpaceChatRequest {
+    space: String,
+    /// The chat this browser already uses for the space, adopted if the server has none yet.
+    #[serde(default)]
+    browser_id: Option<String>,
+}
+
+/// `POST /api/v1/spaces/chat` — the space's one chat, made the first time it is opened. Refused while three levels are off.
+async fn v1_space_chat(State(core): State<Arc<Core>>, Json(req): Json<SpaceChatRequest>) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    core.space_chat(&req.space, req.browser_id.as_deref()).await.map(|id| Json(serde_json::json!({ "session_id": id }))).map_err(|e| (StatusCode::CONFLICT, e))
+}
+
+/// `POST /api/v1/main/levels/migrate` — moves chats and tasks to three levels. A dry run unless `apply` is true.
+async fn v1_levels_migrate(State(core): State<Arc<Core>>, Json(req): Json<BackfillRequest>) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    let browser: Vec<(String, String)> = req.spaces.into_iter().filter(|(k, _)| crate::spaces::local_only(k).is_some()).collect();
+    core.levels_migrate(&browser, req.apply).await.map(Json).map_err(|e| (StatusCode::CONFLICT, e))
 }
 
 /// `POST /api/v1/sessions/rename` — custom conversation title.
@@ -968,6 +1092,42 @@ async fn bridge_schedule(State(core): State<Arc<Core>>, Json(req): Json<BridgeSc
     })
 }
 
+/// `POST /api/v1/bridge/chats` — Claude's main-chat tools (through `loki-bridge-mcp`). Claude is a cloud model, so a chat
+/// kept local shows only its title and status. Refused outside the main chat or with `[main] enabled = false`.
+async fn bridge_chats(State(core): State<Arc<Core>>, Json(req): Json<BridgeSchedule>) -> Json<serde_json::Value> {
+    let id = req.input.get("id").and_then(|v| v.as_str()).unwrap_or_default().trim().to_string();
+    let out = if !crate::main_chat::tools_on(&req.session_id) {
+        Err("this tool only works in the main chat".to_string())
+    } else {
+        match req.action.as_str() {
+            "list" => Ok(crate::main_chat::render_list(&core.main_children(&req.session_id).await)),
+            "summary" => core.main_read(&req.session_id, &id, true, false).await,
+            "read" => core.main_read(&req.session_id, &id, true, true).await,
+            "post" => core.main_post(&req.session_id, &id, req.input.get("text").and_then(|v| v.as_str()).unwrap_or_default(), true).await,
+            "close" => core.main_close(&req.session_id, &id).await,
+            _ => Err("action must be list, summary, read, post or close".to_string()),
+        }
+    };
+    Json(match out {
+        Ok(r) => serde_json::json!({ "result": r }),
+        Err(e) => serde_json::json!({ "error": e }),
+    })
+}
+
+#[derive(Deserialize)]
+struct BridgeTaskNote {
+    session_id: String,
+    finding: String,
+}
+
+/// `POST /api/v1/bridge/task_note` — Claude's `task_note` in a task's thread (`Core::task_note`).
+async fn bridge_task_note(State(core): State<Arc<Core>>, Json(req): Json<BridgeTaskNote>) -> Json<serde_json::Value> {
+    Json(match core.task_note(&req.session_id, &req.finding) {
+        Ok(r) => serde_json::json!({ "result": r }),
+        Err(e) => serde_json::json!({ "error": e }),
+    })
+}
+
 /// `POST /api/v1/checkin/run` — runs a check-in now (local model only), whatever the schedule; returns what it said.
 async fn v1_checkin_run(State(core): State<Arc<Core>>) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
     crate::checkin::run(&core, false).await.map(|lines| Json(serde_json::json!({ "said": lines }))).map_err(|e| (StatusCode::SERVICE_UNAVAILABLE, e))
@@ -1001,7 +1161,11 @@ async fn v1_memory_log(State(core): State<Arc<Core>>, Query(q): Query<HashMap<St
     let days = q.get("days").and_then(|d| d.parse().ok()).unwrap_or(14usize).clamp(1, 90);
     let sessions = core.list_sessions().await;
     let summary_of = |id: &str| crate::session_store::load(id).map(|p| p.summary).unwrap_or_default();
-    Json(serde_json::json!({ "days": crate::memory_marks::talk_log(&sessions, &summary_of, days) }))
+    let mut log = crate::memory_marks::talk_log(&sessions, &summary_of, days);
+    if crate::shared_context::on() {
+        crate::memory_marks::add_task_records(&mut log, &crate::jobs::load(), days);
+    }
+    Json(serde_json::json!({ "days": log }))
 }
 
 #[derive(Deserialize)]

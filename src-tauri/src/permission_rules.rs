@@ -15,6 +15,10 @@ use std::sync::Mutex;
 /// Tool names whose approval can never be made permanent.
 pub fn can_always(tool: &str) -> bool {
     let t = tool.to_lowercase();
+    // Closing a chat from the main chat asks every time (`main_chat`).
+    if t.rsplit("__").next() == Some("chat_close") {
+        return false;
+    }
     !["delete", "merge", "push", "publish", "send", "trash", "spam", "remove", "drop"].iter().any(|w| t.contains(w))
 }
 
@@ -38,6 +42,8 @@ pub fn rule_key(tool: &str, input: &Value) -> String {
         "Glob" | "Grep" => Some(str_field(input, &["path"]).unwrap_or("").to_string()),
         // A rule for a page fetch covers that exact address: a rule for a whole host could carry data out in the address.
         "fetch" | "web_fetch" => str_field(input, &["url"]).map(str::to_string),
+        // "Always allow" for posting from the main chat covers one chat, never every chat.
+        "chat_post" => str_field(input, &["chat"]).map(str::to_string),
         "WebFetch" => str_field(input, &["url"]).and_then(|u| {
             u.split("://").nth(1).and_then(|rest| rest.split(['/', '?', '#']).next()).map(str::to_string)
         }),
@@ -176,6 +182,18 @@ mod tests {
         assert!(r.is_allowed("Bash", &json!({"command": "git status"})));
         assert!(!r.is_allowed("Bash", &json!({"command": "git push --force"})));
         assert!(!r.is_allowed("Bash", &json!({"command": "git status; rm -rf ~"})));
+    }
+
+    #[test]
+    fn main_chat_posts_are_allowed_per_chat_and_closes_always_ask() {
+        assert!(!can_always("chat_close"));
+        assert!(!can_always("mcp__loki-bridge__chat_close"));
+        assert!(can_always("chat_post"));
+        let a = rule_key("chat_post", &serde_json::json!({ "chat": "c1", "text": "hello" }));
+        let b = rule_key("chat_post", &serde_json::json!({ "chat": "c1", "text": "something else" }));
+        let c = rule_key("chat_post", &serde_json::json!({ "chat": "c2", "text": "hello" }));
+        assert_eq!(a, b, "one rule covers every post to that chat");
+        assert_ne!(a, c, "and never another chat");
     }
 
     #[test]

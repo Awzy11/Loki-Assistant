@@ -33,6 +33,7 @@ function Recent({ sessions, currentId, onNew }: { sessions: SessionSummary[]; cu
       {shown.map((x) => (
         <button type="button" key={x.session_id} className={`sm-chat${x.session_id === currentId ? " on" : ""}`} title={x.title} onClick={() => navigate(`/chat/${encodeURIComponent(x.session_id)}`)}>
           {x.title}
+          {x.local && <span className="sm-local" title="Kept on the local model">local</span>}
         </button>
       ))}
       {sessions.length > 5 && <button type="button" className="sm-new sm-more" onClick={flip}>{more ? "Show fewer" : `Show more (${Math.min(sessions.length, 25) - 5})`}</button>}
@@ -40,7 +41,7 @@ function Recent({ sessions, currentId, onNew }: { sessions: SessionSummary[]; cu
   );
 }
 
-export default function SideMenu({ route, path, data, sessions, currentId, onNew }: { route: Route; path: string; data: NeedsYou | null; sessions: SessionSummary[]; currentId: string | null; onNew: () => void }) {
+export default function SideMenu({ route, path, data, sessions, currentId, main, spaceWaiting, onNew }: { route: Route; path: string; data: NeedsYou | null; sessions: SessionSummary[]; currentId: string | null; main?: { id: string; waiting: number } | null; spaceWaiting?: Record<string, number>; onNew: () => void }) {
   const waiting = data?.items.length ?? 0;
   const up = useServerUp();
   const backup = lastBackup(data);
@@ -59,7 +60,8 @@ export default function SideMenu({ route, path, data, sessions, currentId, onNew
         <span>LOKI</span>
       </button>
       <div className="sm-group">
-        {item("chat", "Chat", "chat", "/chat", route.name === "chat")}
+        {main && item("main", "Main", "chat", `/chat/${encodeURIComponent(main.id)}`, route.name === "chat" && currentId === main.id, main.waiting)}
+        {item("chat", "Chat", "chat", "/chat", route.name === "chat" && currentId !== main?.id)}
         {route.name === "chat" && <Recent sessions={sessions} currentId={currentId} onNew={onNew} />}
         {item("tasks", "Tasks", "needs", "/tasks", isTasks(path) || route.name === "needs" || route.name === "needslist", waiting)}
         {item("today", "Today", "today", "/day", route.name === "day" && (route.date === "" || route.date === today))}
@@ -73,7 +75,7 @@ export default function SideMenu({ route, path, data, sessions, currentId, onNew
             <button type="button" key={sp.key} className={`sm-item${on ? " on" : ""}`} aria-current={on ? "page" : undefined} onClick={() => navigate(`/s/${sp.key}`)}>
               <RailIcon name={sp.icon} size={18} />
               <span className="sm-label">{sp.label}</span>
-              {st && <span className={`sm-status ${st.tone}`}>{st.text}</span>}
+              {spaceWaiting?.[sp.key] ? <span className="sm-count" aria-label={`${spaceWaiting[sp.key]} need you`}>{spaceWaiting[sp.key]}</span> : st && <span className={`sm-status ${st.tone}`}>{st.text}</span>}
             </button>
           );
         })}

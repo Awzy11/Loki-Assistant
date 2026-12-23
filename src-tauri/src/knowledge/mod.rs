@@ -15,6 +15,8 @@ use serde::Serialize;
 pub struct QueryFilter {
     pub source_type: Option<String>,
     pub session_id: Option<String>,
+    /// Only items from one of these chats (recall across chats under Main, `shared_context`).
+    pub session_in: Option<Vec<String>>,
 }
 
 #[derive(Debug, Serialize)]
@@ -24,6 +26,9 @@ pub struct SearchResult {
     pub snippet: String,
     pub distance: f64,
     pub tags: Vec<String>,
+    /// The chat an item came from, for chat exchanges.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub session_id: Option<String>,
 }
 
 /// A document to ingest — one note, one chat message, one imported/connected item.

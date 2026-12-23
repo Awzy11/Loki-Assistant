@@ -2,6 +2,8 @@ import Rail, { SpaceTabs } from "./Rail";
 import StartPage from "./StartPage";
 import SideMenu, { BottomTabs, SpacesList } from "./layoutA/SideMenu";
 import TasksPanel, { ThreadCard, type LiveRun } from "./layoutA/TasksPanel";
+import MainPanel, { useMainOverview } from "./layoutA/MainPanel";
+import { RightPanel, ThreadsList, openSpaceChat, useChatThreads, type PanelTab } from "./layoutA/ThreadsPanel";
 import { pageContext, stripPageContext } from "./layoutA/pageContext";
 import { SpaceHeader, SpacePanel, spaceTabKey, type SpaceTab } from "./layoutA/SpacePage";
 import { markScopeStarted, scopeSession, scopeStarted, setScopeSession, spaceByKey, useLayoutChoice, type SpaceA } from "./layoutA/spaces";
@@ -22,6 +24,8 @@ import {
   setScreenClearMarker,
   newSession,
   listSessions,
+  setMainChat,
+  getSpaceChat,
   cancelTurn,
   renameSession,
   listEngines,
@@ -393,8 +397,11 @@ function App() {
   }
 
   // "Ask Loki" from a card: a new conversation with the prompt filled in (never auto-sent).
+  // Where the next new chat was opened from, for the server's main-chat link (read once, on its first message).
+  const originRef = useRef<string | undefined>(undefined);
   function askLoki(prompt: string) {
     clearConversation();
+    originRef.current = "home";
     setInput(prompt);
     navigate("/chat");
   }
@@ -433,10 +440,47 @@ function App() {
     if (space) localStorage.setItem(spaceTabKey(space.key), t);
   };
   const spaceChat = layoutA && !!space && spaceTab === "chat";
+  // The main chat (`[main] enabled`): its Threads panel replaces Tasks in that chat; chats under it get a "Part of Main" bar.
+  const [mainOv, reloadMain] = useMainOverview(sending);
+  const mainId = layoutA && mainOv?.enabled ? mainOv.session_id : null;
+  const isMain = !!mainId && currentId === mainId && !spaceChat;
+  const underMain = !!mainId && !isMain && sessions.find((s) => s.session_id === currentId)?.parent === mainId;
+  const [mainTab, setMainTab] = useState<"chat" | "threads">("chat");
+  // Three levels (`[main] levels`): every chat has a Threads list. On a computer it's a tab in the right panel (C9),
+  // with a thin rail when the panel is closed; on a phone it's the Chat / Threads tabs.
+  const levels = !!mainId && !!mainOv?.levels;
+  const [threads, reloadThreads] = useChatThreads(currentId, levels && (route.name === "chat" || spaceChat), sending);
+  const [panelTab, setPanelTabState] = useState<PanelTab>(() => (localStorage.getItem("loki.panel.tab") === "details" ? "details" : "threads"));
+  const setPanelTab = (t: PanelTab) => { setPanelTabState(t); localStorage.setItem("loki.panel.tab", t); };
+  const [panelClosed, setPanelClosedState] = useState(() => localStorage.getItem("loki.panel.closed") === "1");
+  const setPanelClosed = (c: boolean) => { setPanelClosedState(c); localStorage.setItem("loki.panel.closed", c ? "1" : "0"); };
+  const threadsOn = levels && !!threads?.enabled;
+  const spaceWaiting = mainOv?.space_waiting ?? {};
+  const parentId = sessions.find((s) => s.session_id === currentId)?.parent ?? null;
+  const parentSpace = levels ? Object.entries(mainOv?.spaces ?? {}).find(([, id]) => id === parentId)?.[0] ?? null : null;
   const showChat = route.name === "chat" || spaceChat;
   const [spaceQueue, setSpaceQueue] = useState<string[]>([]);
   useEffect(() => {
     if (!spaceChat || !space || sending) return;
+    // Three levels: the server owns each space's one chat, so every device opens the same one. This browser's old chat
+    // for the space is handed over once (adopted if the server has none). A new Money or Mail chat starts local on the
+    // server, so no /exit is sent for it.
+    if (levels) {
+      const key = space.key;
+      void getSpaceChat(key, scopeSession(key)).then((id) => {
+        setScopeSession(key, id);
+        markScopeStarted(key);
+        if (id !== getCurrentSessionId()) {
+          switchSession(id);
+          setCurrentId(id);
+          setError(null);
+          setHistory([]);
+          reloadHistory();
+          refreshEngines();
+        }
+      }).catch(() => {});
+      return;
+    }
     const sid = scopeSession(space.key);
     if (sid) {
       if (sid !== getCurrentSessionId()) {
@@ -458,7 +502,7 @@ function App() {
       }
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [spaceChat, space?.key]);
+  }, [spaceChat, space?.key, levels]);
   useEffect(() => {
     if (!spaceChat || !space || sending || remoteBusy || spaceQueue.length === 0) return;
     if (getCurrentSessionId() !== scopeSession(space.key)) return;
@@ -819,7 +863,10 @@ function App() {
           }
         },
         controller.signal,
+        spaceChat && space ? space.key : undefined,
+        originRef.current,
       );
+      originRef.current = undefined;
       if (!finished && !controller.signal.aborted) throw new DroppedStream();
     } catch (e) {
       if (controller.signal.aborted) {
@@ -866,8 +913,8 @@ function App() {
   // The Start page stands alone (a browser home page): none of the chat chrome.
   if (route.name === "start") return <StartPage />;
   return (
-    <div className={layoutA ? `loki-app layout-a${route.name === "chat" || route.name === "space" ? "" : " la-wide"}` : "loki-app has-rail"}>
-      {layoutA ? <SideMenu route={route} path={path} data={needs.data} sessions={sessions} currentId={currentId} onNew={() => { if (sending) return; clearConversation(); navigate("/chat"); }} /> : <Rail route={route} data={needs.data} onTroubleshoot={() => setShowTroubleshoot(true)} />}
+    <div className={layoutA ? `loki-app layout-a${route.name === "chat" || route.name === "space" ? "" : " la-wide"}${threadsOn && showChat && panelClosed ? " rp-closed" : ""}` : "loki-app has-rail"}>
+      {layoutA ? <SideMenu route={route} path={path} data={needs.data} sessions={sessions} currentId={currentId} main={mainId ? { id: mainId, waiting: mainOv?.waiting ?? 0 } : null} spaceWaiting={levels ? spaceWaiting : undefined} onNew={() => { if (sending) return; clearConversation(); navigate("/chat"); }} /> : <Rail route={route} data={needs.data} onTroubleshoot={() => setShowTroubleshoot(true)} />}
       {layoutA && <BottomTabs route={route} path={path} data={needs.data} />}
       <div className="edge-art" aria-hidden="true" />
       {!layoutA && route.name === "chat" && sidebarOpen && <div className="loki-sidebar-backdrop" onClick={closeDrawerIfNarrow} aria-hidden="true" />}
@@ -969,7 +1016,30 @@ function App() {
             <ContextChip report={ctxReport} onClick={() => setShowCtx(true)} />
           </span>
         )}
+        {showOpts && layoutA && mainOv?.enabled && currentId && !isMain && !spaceChat && (
+          <button type="button" className="loki-chipbtn" onClick={() => void setMainChat(currentId).then(reloadMain)} title="Other chats will report to this one">
+            Make this the main chat
+          </button>
+        )}
       </div>
+      {parentSpace && (
+        <div className="mc-bar">
+          Part of {spaceByKey(parentSpace)?.label ?? parentSpace} · <button type="button" onClick={() => openSpaceChat(parentSpace)}>back</button>
+        </div>
+      )}
+      {underMain && !parentSpace && (
+        <div className="mc-bar">
+          Part of Main · <button type="button" onClick={() => navigate(`/chat/${encodeURIComponent(mainId!)}`)}>back</button>
+        </div>
+      )}
+      {(isMain || threadsOn) && (
+        <div className="mc-tabs" role="tablist" aria-label="Chat and threads">
+          <button type="button" role="tab" aria-selected={mainTab === "chat"} className={mainTab === "chat" ? "on" : ""} onClick={() => setMainTab("chat")}>Chat</button>
+          <button type="button" role="tab" aria-selected={mainTab === "threads"} className={mainTab === "threads" ? "on" : ""} onClick={() => setMainTab("threads")}>Threads{(threadsOn ? threads?.waiting : mainOv?.waiting) ? ` (${threadsOn ? threads?.waiting : mainOv?.waiting})` : ""}</button>
+        </div>
+      )}
+      {threadsOn && mainTab === "threads" && threads && <aside className="tp mp tp-full" aria-label="Threads"><ThreadsList ov={threads} refresh={reloadThreads} /></aside>}
+      {!threadsOn && isMain && mainTab === "threads" && mainOv && <MainPanel ov={mainOv} refresh={reloadMain} full />}
       {forceLocal ? (
         <div className="loki-routine-banner loki-local-banner">
           Local-only mode — nothing is being sent to Claude Code. Type <code>/exit</code> to go back to Claude.
@@ -997,7 +1067,7 @@ function App() {
         </div>
       )}
       <UiSendContext.Provider value={(t: string) => void send(t)}>
-      <div className="loki-messages">
+      <div className={`loki-messages${(isMain || threadsOn) && mainTab === "threads" ? " mc-hide" : ""}`}>
         {spaceChat && visibleHistory.length === 0 && clearedCount === 0 && !live && space && (
           <div className="loki-empty">This is the {space.label} chat. Ask anything about {space.scope.split(":")[0]}; it stays in this space{space.local ? " and on the local model" : ""}.</div>
         )}
@@ -1308,9 +1378,16 @@ function App() {
         </>
       )}
     </main>
-    {layoutA && (space
-      ? <SpacePanel sp={space} data={needs.data} onTroubleshoot={() => setShowTroubleshoot(true)} onAsk={(t) => askInSpace(space, t)} />
-      : route.name === "chat" && <TasksPanel data={needs.data} refresh={needs.refresh} onAsk={askLoki} run={liveRun} />)}
+    {layoutA && (() => {
+      const details = space
+        ? <SpacePanel sp={space} data={needs.data} onTroubleshoot={() => setShowTroubleshoot(true)} onAsk={(t) => askInSpace(space, t)} />
+        : route.name === "chat" && (isMain && mainOv && !threadsOn
+          ? <MainPanel ov={mainOv} refresh={reloadMain} />
+          : <TasksPanel data={needs.data} refresh={needs.refresh} onAsk={askLoki} run={liveRun} />);
+      return threadsOn && threads && showChat
+        ? <RightPanel ov={threads} refresh={reloadThreads} details={details} tab={panelTab} setTab={setPanelTab} collapsed={panelClosed} setCollapsed={setPanelClosed} />
+        : details;
+    })()}
     </RefreshContext.Provider>
     </RunContext.Provider>
     <CaptureDock />

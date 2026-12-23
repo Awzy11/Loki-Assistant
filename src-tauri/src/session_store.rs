@@ -37,6 +37,21 @@ pub struct Persisted {
     pub updated: u64,
     #[serde(default)]
     pub turns: usize,
+    /// The layout-A space this chat belongs to (`spaces`), set by the server when the browser says so.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub space: Option<String>,
+    /// The space keeps this chat on the local model (decided from `spaces::SPACES`, not by the browser).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub local_only: bool,
+    /// The chat this one reports to (`main_chat`): the main chat, or the chat that started a task.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent: Option<String>,
+    /// How it started: home, space:<key>, task, voice, sidebar, cli, web, manual…
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origin: Option<String>,
+    /// When it was closed (unix seconds), if it was.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub closed: Option<u64>,
     /// Transcript turn indices that stayed local for privacy — never handed to Claude or
     /// folded into the summary.
     #[serde(default)]
@@ -94,6 +109,44 @@ pub struct SessionSummary {
     pub title: String,
     pub updated: u64,
     pub turns: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub space: Option<String>,
+    /// Kept on the local model: a local-only space, or the `/exit` switch is on.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub local: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub parent: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub origin: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub closed: Option<u64>,
+}
+
+/// Every saved chat with its full saved state (for the main chat's backfill).
+pub fn all() -> Vec<(String, Persisted)> {
+    let Ok(d) = dir() else { return Vec::new() };
+    let Ok(entries) = std::fs::read_dir(d) else { return Vec::new() };
+    entries
+        .filter_map(|e| e.ok())
+        .filter(|e| e.path().extension().and_then(|x| x.to_str()) == Some("json"))
+        .filter_map(|e| {
+            let v: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(e.path()).ok()?).ok()?;
+            Some((v["session_id"].as_str()?.to_string(), serde_json::from_value(v).ok()?))
+        })
+        .collect()
+}
+
+/// Copies the sessions folder aside before a backfill writes to it; returns the copy's path.
+pub fn backup_dir() -> anyhow::Result<PathBuf> {
+    let d = dir()?;
+    let to = d.with_file_name(format!("sessions-backup-{}", now_unix()));
+    std::fs::create_dir_all(&to)?;
+    for e in std::fs::read_dir(&d)?.flatten() {
+        if e.path().is_file() {
+            std::fs::copy(e.path(), to.join(e.file_name()))?;
+        }
+    }
+    Ok(to)
 }
 
 /// Sessions with persisted state, newest first.
@@ -112,6 +165,11 @@ pub fn list() -> Vec<SessionSummary> {
                 session_id: id,
                 updated: p.updated,
                 turns: p.turns,
+                local: p.local_only || p.force_local,
+                space: p.space,
+                parent: p.parent,
+                origin: p.origin,
+                closed: p.closed,
             })
         })
         .collect();
@@ -197,6 +255,18 @@ pub async fn summarize(provider: &Arc<dyn LlmProvider>, existing: &str, turns: &
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn space_fields_load_from_old_files_and_stay_out_of_plain_chats() {
+        let old: Persisted = serde_json::from_str(r#"{"force_local":false,"turns":3,"title":"x"}"#).unwrap();
+        assert_eq!((old.space.clone(), old.local_only), (None, false));
+        let plain = serde_json::to_value(&old).unwrap();
+        assert!(plain.get("space").is_none() && plain.get("local_only").is_none(), "a chat outside any space saves exactly as before");
+        let money = Persisted { space: Some("money".into()), local_only: true, ..Default::default() };
+        let back: Persisted = serde_json::from_value(serde_json::to_value(&money).unwrap()).unwrap();
+        assert_eq!(back, money);
+    }
+
     use super::*;
 
     #[test]

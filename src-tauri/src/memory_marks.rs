@@ -174,6 +174,29 @@ pub fn talk_log(sessions: &[crate::session_store::SessionSummary], summary_of: &
     by_day.into_iter().rev().take(days).map(|(date, talks)| serde_json::json!({ "date": date, "talks": talks })).collect()
 }
 
+/// Shared context: finished tasks join the talk log under their day and space, with their result's first sentence. A task
+/// whose result stayed local already says so in its result, so nothing private is added.
+pub fn add_task_records(log: &mut Vec<serde_json::Value>, jobs: &[crate::jobs::Job], days: usize) {
+    use std::collections::BTreeMap;
+    let mut by_day: BTreeMap<String, Vec<serde_json::Value>> = BTreeMap::new();
+    for j in jobs.iter().filter(|j| j.status == crate::jobs::Status::Done && !j.thread.is_empty() && j.kind != "suggestion" && j.kind != "watch") {
+        let date = crate::conversation_log::date_format_at(j.updated as i64, "%Y-%m-%d");
+        if date.is_empty() {
+            continue;
+        }
+        let first: String = j.summary.split_inclusive(['.', '\n']).next().unwrap_or("").trim().chars().take(200).collect();
+        by_day.entry(date).or_default().push(serde_json::json!({ "session_id": j.thread, "title": crate::jobs::title_of(j), "summary": first, "task": true, "space": j.space.as_deref().map(crate::spaces::label).unwrap_or("General") }));
+    }
+    for (date, tasks) in by_day {
+        match log.iter_mut().find(|d| d["date"] == date.as_str()) {
+            Some(d) => d["talks"].as_array_mut().into_iter().for_each(|a| a.extend(tasks.clone())),
+            None => log.push(serde_json::json!({ "date": date, "talks": tasks })),
+        }
+    }
+    log.sort_by(|a, b| b["date"].as_str().cmp(&a["date"].as_str()));
+    log.truncate(days);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -221,5 +244,27 @@ mod tests {
         assert!(b.contains("His goals (confirmed):\n- Finish the garden shed"));
         assert!(b.contains("NOT confirmed by him (don't treat as fact or mention as settled; ask if it matters):\n- (guess) Likes Brave"));
         assert_eq!(prompt_block_for(&[]), "");
+    }
+
+    #[test]
+    fn finished_tasks_join_the_talk_log_under_their_space() {
+        use crate::jobs::{Job, Status};
+        let t = 1_800_000_000;
+        let day = crate::conversation_log::date_format_at(t as i64, "%Y-%m-%d");
+        let mut log = vec![serde_json::json!({ "date": day, "talks": [{ "title": "A chat" }] })];
+        let jobs = vec![
+            Job { id: "1".into(), title: "Plan runs".into(), status: Status::Done, updated: t, thread: "th1".into(), space: Some("fitness".into()), summary: "Three easy runs. Then more.".into(), ..Default::default() },
+            Job { id: "2".into(), title: "Still going".into(), status: Status::Working, updated: t, thread: "th2".into(), ..Default::default() },
+            Job { id: "3".into(), title: "Older".into(), status: Status::Done, updated: t - 86_400 * 3, thread: "th3".into(), summary: "ok".into(), ..Default::default() },
+        ];
+        add_task_records(&mut log, &jobs, 14);
+        let talks = log[0]["talks"].as_array().unwrap();
+        assert_eq!(talks.len(), 2);
+        assert_eq!(talks[1]["space"], "Fitness");
+        assert_eq!(talks[1]["summary"], "Three easy runs.");
+        assert_eq!(log.len(), 2, "an older day is added");
+        assert_eq!(log[1]["talks"][0]["space"], "General");
+        add_task_records(&mut log, &[], 1);
+        assert_eq!(log.len(), 1);
     }
 }

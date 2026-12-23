@@ -510,6 +510,9 @@ pub struct Config {
     pub brief: crate::daily_brief::BriefConfig,
     #[serde(default)]
     pub checkin: crate::checkin::CheckinConfig,
+    /// `[main]`: the main chat's tools (`main_chat`). Off unless `enabled = true`.
+    #[serde(default)]
+    pub main: crate::main_chat::MainConfig,
 }
 
 /// `[proactive]`: notifications Loki sends on its own (see `proactive`). Times are the server's local "HH:MM"; "" turns one off.

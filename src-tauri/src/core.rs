@@ -73,6 +73,39 @@ struct SessionState {
     engine: Option<String>,
     /// Thumbs up/down per assistant message index.
     feedback: std::collections::HashMap<usize, String>,
+    /// The layout-A space this chat belongs to (`spaces`), if any. See `Core::set_space`.
+    space: Option<String>,
+    /// The space keeps this chat local (Money, Mail). Recorded only: routing still follows `force_local`.
+    local_only: bool,
+    /// The chat this one reports to (`main_chat`), how it started, and when it was closed.
+    parent: Option<String>,
+    origin: Option<String>,
+    closed: Option<u64>,
+}
+
+/// Whether a chat now in `current` (or none) may be recorded in space `key`, and whether that keeps it local.
+/// An unknown key is refused, and so is moving a chat to a different space.
+fn space_rule(current: Option<&str>, key: &str) -> Result<bool, String> {
+    let local = crate::spaces::local_only(key).ok_or_else(|| format!("unknown space '{key}'"))?;
+    match current {
+        Some(k) if k != key => Err(format!("this chat already belongs to the {k} space")),
+        _ => Ok(local),
+    }
+}
+
+/// `Core::privacy`: how a chat is kept local, as the server sees it.
+#[derive(Debug, Clone, Default, serde::Serialize, PartialEq)]
+pub struct Privacy {
+    pub session_id: String,
+    pub space: Option<String>,
+    /// Its space keeps it local (Money, Mail).
+    pub local_only: bool,
+    /// The `/exit` switch is on.
+    pub force_local: bool,
+    /// Turn indices that stayed local and never reach a cloud model.
+    pub private_turns: Vec<usize>,
+    /// Anything reading this chat for a cloud model must leave its text out.
+    pub keep_local: bool,
 }
 
 static GLOBAL: std::sync::OnceLock<std::sync::Weak<Core>> = std::sync::OnceLock::new();
@@ -115,6 +148,11 @@ fn persist_state(sessions: &StdMutex<HashMap<String, SessionState>>, session_id:
             private_turns: state.private_turns.clone(),
             engine: state.engine.clone(),
             feedback: state.feedback.clone(),
+            space: state.space.clone(),
+            local_only: state.local_only,
+            parent: state.parent.clone(),
+            origin: state.origin.clone(),
+            closed: state.closed,
         }
     };
     session_store::save(session_id, &snapshot);
@@ -374,6 +412,15 @@ impl Core {
         }
         tools.register(Box::new(crate::agent::tools::AskStaff));
         tools.register(Box::new(crate::agent::tools::StartTask));
+        crate::main_chat::set_enabled(config.main.enabled);
+        crate::levels::set_on(config.main.levels);
+        crate::shared_context::set_on(config.main.shared_context);
+        // The main chat's tools: offered only in the main chat with `[main] enabled = true` (`agent::tools_for`).
+        tools.register(Box::new(crate::agent::tools::ChatsList));
+        tools.register(Box::new(crate::agent::tools::ChatRead { full: false }));
+        tools.register(Box::new(crate::agent::tools::ChatRead { full: true }));
+        tools.register(Box::new(crate::agent::tools::ChatPost));
+        tools.register(Box::new(crate::agent::tools::ChatClose));
         tools.register(Box::new(crate::agent::tools::ScheduleCreate));
         tools.register(Box::new(crate::agent::tools::ScheduleList));
         tools.register(Box::new(crate::agent::tools::ScheduleCancel));
@@ -607,6 +654,11 @@ impl Core {
             private_turns: p.private_turns,
             engine: p.engine,
             feedback: p.feedback,
+            space: p.space,
+            local_only: p.local_only,
+            parent: p.parent,
+            origin: p.origin,
+            closed: p.closed,
             ..Default::default()
         });
     }
@@ -921,6 +973,8 @@ impl Core {
                 || (engine_now == engines::AUTO && self.claude_cfg.enabled && self.claude_cfg.mode == crate::config::ClaudeMode::Delegated);
             if allow_routines && !delegated_now { crate::commands::expand(&message) } else { None }
         };
+        // Shared context: Main is handed its spaces' latest summaries when they changed since its last turn.
+        let main_brief = if expansion.is_none() && !message.trim_start().starts_with('/') { self.main_brief(session_id) } else { None };
         let (history, active_routine_session, force_local, claude_synced, summary, summarized_upto, private_turns) = {
             let mut sessions = self.sessions.lock().unwrap();
             let state = sessions.entry(session_id.to_string()).or_default();
@@ -938,6 +992,10 @@ impl Core {
                 user_msg.content = format!("{}{}", self.local_context.routine_block().unwrap_or_default(), e.text);
                 user_msg.display = Some(message.clone());
                 state.routine_name.get_or_insert_with(|| e.name.clone());
+            }
+            if let Some(b) = &main_brief {
+                user_msg.display.get_or_insert_with(|| message.clone());
+                user_msg.content = format!("{b}{}", user_msg.content);
             }
             user_msg.at = Some(conversation_log::now_local());
             state.history.push(user_msg);
@@ -1207,6 +1265,8 @@ impl Core {
             session_id,
             context: &self.local_context,
             skills: &self.skills,
+            // Any cloud model in this turn's chain counts: the main chat's read tools then leave local-only text out.
+            cloud: chain.iter().any(|p| p.is_cloud()),
         };
         let summary_ref = (!summary.is_empty()).then_some(summary.as_str());
         // A named routine (/eod, /bod, …) reads a lot before it writes: give it more rounds.
@@ -1552,6 +1612,11 @@ impl Core {
                     title: format!("{date} · earlier conversation"),
                     updated: 0,
                     turns: 0,
+                    space: None,
+                    local: false,
+                    parent: None,
+                    origin: None,
+                    closed: None,
                 });
             }
         }
@@ -2980,6 +3045,524 @@ impl Core {
     /// frontend can distinguish "never talked to Claude yet" from "deliberately forced local."
     /// Whether the conversation's newest exchange stayed local for privacy (its text must never be
     /// put in a push notification, which travels through Google's push service).
+    /// Records the layout-A space a chat belongs to. The server decides whether that keeps it local
+    /// (`spaces::local_only`); an unknown key is refused, and a chat never moves to another space.
+    /// Nothing about routing changes: the `/exit` switch (`force_local`) still decides where a turn runs.
+    pub async fn set_space(&self, session_id: &str, key: &str) -> Result<(), String> {
+        crate::spaces::local_only(key).ok_or_else(|| format!("unknown space '{key}'"))?;
+        self.ensure_session_seeded(session_id).await;
+        let mut sessions = self.sessions.lock().unwrap();
+        let state = sessions.entry(session_id.to_string()).or_default();
+        let local = space_rule(state.space.as_deref(), key)?;
+        state.space = Some(key.to_string());
+        state.local_only = local;
+        Ok(())
+    }
+
+    /// Records how a brand-new chat started and, once a main chat is chosen, links it to the main chat. A chat that
+    /// already has turns or an origin is left alone, so this never re-parents anything.
+    pub async fn note_origin(&self, session_id: &str, origin: &str) {
+        self.ensure_session_seeded(session_id).await;
+        let main = crate::main_chat::get();
+        let mut sessions = self.sessions.lock().unwrap();
+        let state = sessions.entry(session_id.to_string()).or_default();
+        if state.origin.is_some() || !state.history.is_empty() {
+            return;
+        }
+        state.origin = Some(origin.to_string());
+        if state.parent.is_none() {
+            state.parent = crate::main_chat::parent_for_new(main.as_deref(), session_id);
+        }
+    }
+
+    /// The parent-link backfill (`main_chat::plan_backfill`). `apply = false` only reports what it would change. With
+    /// `apply`, it copies the sessions folder aside first, then writes only the new fields.
+    pub async fn backfill_parents(&self, browser_spaces: &HashMap<String, String>, apply: bool) -> Result<serde_json::Value, String> {
+        let main = crate::main_chat::get().ok_or("choose a main chat first")?;
+        let chats: Vec<crate::main_chat::ChatFacts> = session_store::all()
+            .into_iter()
+            .map(|(id, p)| crate::main_chat::ChatFacts { session_id: id, updated: p.updated, parent: p.parent, origin: p.origin, space: p.space })
+            .collect();
+        let threads: HashMap<String, String> = crate::jobs::load().into_iter().filter(|j| !j.thread.is_empty()).map(|j| (j.thread, j.session_id)).collect();
+        let plan = crate::main_chat::plan_backfill(&chats, &threads, browser_spaces, &main, session_store::now_unix(), crate::main_chat::BACKFILL_DAYS);
+        let mut backup = None;
+        if apply && !plan.is_empty() {
+            backup = Some(session_store::backup_dir().map_err(|e| e.to_string())?.display().to_string());
+            for l in &plan {
+                self.ensure_session_seeded(&l.session_id).await;
+                {
+                    let mut sessions = self.sessions.lock().unwrap();
+                    let s = sessions.entry(l.session_id.clone()).or_default();
+                    s.parent = Some(l.parent.clone());
+                    s.origin.get_or_insert_with(|| l.origin.clone());
+                }
+                persist_state(&self.sessions, &l.session_id);
+            }
+        }
+        Ok(serde_json::json!({ "main": main, "chats_checked": chats.len(), "days": crate::main_chat::BACKFILL_DAYS, "changes": plan, "applied": apply && backup.is_some(), "backup": backup }))
+    }
+
+    /// The chats under the main chat (`main_chat::descendants`), newest first, for `chats_list`.
+    pub async fn main_children(&self, main: &str) -> Vec<crate::main_chat::ChildView> {
+        let saved = session_store::all();
+        let parents: HashMap<String, String> = saved.iter().filter_map(|(id, p)| p.parent.clone().map(|par| (id.clone(), par))).collect();
+        let under = crate::main_chat::descendants(main, &parents);
+        let jobs = crate::jobs::load();
+        let mut out: Vec<crate::main_chat::ChildView> = saved
+            .into_iter()
+            .filter(|(id, _)| under.contains(id))
+            .map(|(id, p)| {
+                let mine = |j: &&crate::jobs::Job| j.session_id == id || j.thread == id;
+                crate::main_chat::ChildView {
+                    title: p.title.clone().unwrap_or_else(|| "Untitled conversation".into()),
+                    origin: p.origin.clone().unwrap_or_else(|| "manual".into()),
+                    space: p.space.clone(),
+                    updated: p.updated,
+                    turns: p.turns,
+                    closed: p.closed.is_some(),
+                    keep_local: p.local_only || p.force_local,
+                    waiting: jobs.iter().filter(mine).any(|j| j.status == crate::jobs::Status::NeedsYou),
+                    open_tasks: jobs.iter().filter(mine).filter(|j| matches!(j.status, crate::jobs::Status::Queued | crate::jobs::Status::Working | crate::jobs::Status::NeedsYou)).count(),
+                    session_id: id,
+                }
+            })
+            .collect();
+        out.sort_by(|a, b| b.updated.cmp(&a.updated));
+        out
+    }
+
+    /// `true` when `target` is under the main chat `main` (so the main chat may act on it).
+    pub fn is_main_child(&self, main: &str, target: &str) -> bool {
+        let parents: HashMap<String, String> = session_store::all().into_iter().filter_map(|(id, p)| p.parent.map(|par| (id, par))).collect();
+        crate::main_chat::descendants(main, &parents).contains(target)
+    }
+
+    /// `chat_summary` (last few turns plus the stored summary) and `chat_read` (up to 20 turns) for a chat under the main
+    /// chat. `cloud`: the model that will see the result is a cloud one, so local-only chats and private turns are left out.
+    pub async fn main_read(&self, main: &str, target: &str, cloud: bool, full: bool) -> Result<String, String> {
+        if !self.is_main_child(main, target) {
+            return Err(format!("'{target}' isn't one of the main chat's chats: use chats_list"));
+        }
+        // Shared context: a task's thread is read as its record (brief, steps, findings, result), not its raw turns.
+        if crate::shared_context::on() {
+            if let Some(job) = crate::jobs::task_of_thread(target).and_then(|id| crate::jobs::get(&id)) {
+                return Ok(crate::shared_context::render_record(&job, cloud));
+            }
+        }
+        self.ensure_session_seeded(target).await;
+        let sessions = self.sessions.lock().unwrap();
+        let s = sessions.get(target).ok_or_else(|| format!("couldn't open '{target}'"))?;
+        let turns: Vec<(String, String)> = s
+            .history
+            .iter()
+            .filter(|m| router::is_turn(m))
+            .map(|m| (m.role.clone(), conversation_log::strip_preamble(m.display.as_deref().unwrap_or(&m.content)).to_string()))
+            .collect();
+        let title = s.title.clone().unwrap_or_else(|| "Untitled conversation".into());
+        Ok(crate::main_chat::render_read(&title, &turns, &s.private_turns, &s.summary, cloud, s.local_only || s.force_local, if full { 20 } else { 4 }))
+    }
+
+    /// `chat_post`: posts `text` into a chat under the main chat and runs a turn there with that chat's own settings (its
+    /// engine, `/exit` switch and approvals), as if the user typed it, marked as coming from the main chat. Asks the user
+    /// first. A saved "always allow" for that chat answers, except for a chat kept local, which asks every time (plan
+    /// choice C2). With `cloud`, a reply from a chat kept local isn't handed back.
+    pub async fn main_post(&self, main: &str, target: &str, text: &str, cloud: bool) -> Result<String, String> {
+        let text = text.trim();
+        if text.is_empty() {
+            return Err("say what to post".into());
+        }
+        if !self.is_main_child(main, target) {
+            return Err(format!("'{target}' isn't one of the main chat's chats: use chats_list"));
+        }
+        let p = self.privacy(target).await;
+        let title = session_store::load(target).and_then(|s| s.title).unwrap_or_else(|| "Untitled conversation".into());
+        if session_store::load(target).is_some_and(|s| s.closed.is_some()) {
+            return Err(format!("\"{title}\" is closed"));
+        }
+        let mut ask = serde_json::json!({ "chat": target, "title": title, "text": text });
+        if p.keep_local {
+            ask["kept_local"] = true.into();
+        }
+        let approved = if p.keep_local {
+            self.bridge.request_permission_fresh(main, "chat_post", &ask).await
+        } else {
+            self.bridge.request_permission(main, "chat_post", &ask).await
+        };
+        if !approved {
+            return Err("the user didn't approve posting this, so nothing was posted".into());
+        }
+        let sink = crate::events::EventSink { bus: self.bus().clone(), session_id: target.to_string(), client_id: format!("main-{main}") };
+        sink.send(crate::events::ChatEvent::Started { session_id: target.to_string() });
+        let turn = self.send_message_streaming(target, format!("[From the main chat] {text}"), false, Vec::new(), Some(sink.clone())).await;
+        match turn {
+            Ok(t) => {
+                sink.send(crate::events::ChatEvent::Done { session_id: target.to_string(), reply: t.reply.clone(), via: t.via.clone(), note: t.note.clone(), in_routine_mode: false, force_local: p.force_local });
+                if cloud && (p.keep_local || self.last_turn_private(target)) {
+                    Ok(format!("Posted to \"{title}\". Its reply stayed on the local model; the user can read it there."))
+                } else {
+                    Ok(format!("Posted to \"{title}\". Its reply:\n{}", t.reply))
+                }
+            }
+            Err(e) => Err(format!("posted to \"{title}\", but its turn failed: {e}")),
+        }
+    }
+
+    /// `chat_close`: marks a chat under the main chat done and stops its open tasks. Asks the user every time.
+    pub async fn main_close(&self, main: &str, target: &str) -> Result<String, String> {
+        if !self.is_main_child(main, target) {
+            return Err(format!("'{target}' isn't one of the main chat's chats: use chats_list"));
+        }
+        let title = session_store::load(target).and_then(|s| s.title).unwrap_or_else(|| "Untitled conversation".into());
+        if !self.bridge.request_permission_fresh(main, "chat_close", &serde_json::json!({ "chat": target, "title": title })).await {
+            return Err("the user didn't approve closing it".into());
+        }
+        self.ensure_session_seeded(target).await;
+        {
+            let mut sessions = self.sessions.lock().unwrap();
+            sessions.entry(target.to_string()).or_default().closed = Some(session_store::now_unix());
+        }
+        persist_state(&self.sessions, target);
+        let mut stopped = 0;
+        for j in crate::jobs::load().into_iter().filter(|j| (j.session_id == target || j.thread == target) && matches!(j.status, crate::jobs::Status::Queued | crate::jobs::Status::Working | crate::jobs::Status::NeedsYou)) {
+            crate::jobs::update(&j.id, |x| {
+                x.status = crate::jobs::Status::Stopped;
+                x.note = "closed from the main chat".into();
+            });
+            stopped += 1;
+        }
+        Ok(format!("Closed \"{title}\"{}.", if stopped > 0 { format!(" and stopped {stopped} open task(s)") } else { String::new() }))
+    }
+
+    /// Posts one line into the main chat about `from`, one of its chats, when the main chat is on (`[main] enabled`) and
+    /// chosen. Lines carry titles and status only, never a chat's text, so a chat kept local reports the same way.
+    pub async fn report_up(&self, from: &str, line: &str) {
+        let main = crate::main_chat::get();
+        let child = main.as_deref().is_some_and(|m| self.is_main_child(m, from));
+        let Some(main) = crate::main_chat::report_target(crate::main_chat::enabled(), main.as_deref(), from, child) else { return };
+        let title = session_store::load(from).and_then(|s| s.title).unwrap_or_else(|| "a chat".into());
+        self.post_job_note(&main, &format!("↳ {line} [{}](/chat/{from})", title.replace(['[', ']'], "")), false).await;
+    }
+
+    /// The main chat's side panel (`GET /api/v1/main/overview`): what waits on the user, the open chats, and what was
+    /// closed or finished today. Titles and status only.
+    pub async fn main_overview(&self) -> serde_json::Value {
+        let on = crate::main_chat::enabled();
+        let Some(main) = crate::main_chat::get().filter(|_| on) else {
+            return serde_json::json!({ "enabled": on, "session_id": crate::main_chat::get() });
+        };
+        let children = self.main_children(&main).await;
+        let ids: std::collections::HashSet<String> = children.iter().map(|c| c.session_id.clone()).chain(std::iter::once(main.clone())).collect();
+        // Local midnight, from the server's own clock (the same `date` the conversation log uses).
+        let day_start = conversation_log::date_format("%H %M %S")
+            .and_then(|t| {
+                let n: Vec<u64> = t.split_whitespace().filter_map(|x| x.parse().ok()).collect();
+                (n.len() == 3).then(|| session_store::now_unix().saturating_sub(n[0] * 3600 + n[1] * 60 + n[2]))
+            })
+            .unwrap_or(0);
+        let jobs = crate::jobs::load();
+        let mine: Vec<&crate::jobs::Job> = jobs.iter().filter(|j| ids.contains(&j.session_id) || ids.contains(&j.thread)).filter(|j| j.kind != "suggestion").collect();
+        let needs: Vec<serde_json::Value> = mine
+            .iter()
+            .filter(|j| j.status == crate::jobs::Status::NeedsYou)
+            .map(|j| serde_json::json!({ "kind": "loki_task", "id": format!("task:{}", j.id), "task_id": j.id, "title": crate::jobs::title_of(j),
+                "why": if j.question.is_empty() { "Loki has a question in the task's thread.".to_string() } else { j.question.clone() },
+                "choices": j.choices, "link": format!("/chat/{}", j.thread), "source": "Loki task", "score": 100 }))
+            .collect();
+        let active: Vec<serde_json::Value> = children
+            .iter()
+            .filter(|c| !c.closed && crate::jobs::task_of_thread(&c.session_id).is_none())
+            .map(|c| serde_json::json!({ "session_id": c.session_id, "title": c.title, "origin": c.origin, "updated": c.updated, "local": c.keep_local, "open_tasks": c.open_tasks, "waiting": c.waiting }))
+            .collect();
+        let mut done: Vec<serde_json::Value> = children
+            .iter()
+            .filter(|c| c.closed && session_store::load(&c.session_id).and_then(|s| s.closed).unwrap_or(0) >= day_start)
+            .map(|c| serde_json::json!({ "kind": "chat", "title": c.title, "link": format!("/chat/{}", c.session_id) }))
+            .collect();
+        done.extend(mine.iter().filter(|j| j.status == crate::jobs::Status::Done && j.updated >= day_start).map(|j| serde_json::json!({ "kind": "task", "title": crate::jobs::title_of(j), "link": format!("/chat/{}", j.thread) })));
+        let waiting = needs.len();
+        serde_json::json!({ "enabled": true, "levels": crate::levels::on(), "spaces": if crate::levels::on() { serde_json::json!(crate::levels::all()) } else { serde_json::json!({}) }, "space_waiting": if crate::levels::on() {
+            serde_json::json!(crate::spaces::SPACES.iter().map(|(k, _)| (k.to_string(), jobs.iter().filter(|j| j.space.as_deref() == Some(*k) && j.status == crate::jobs::Status::NeedsYou).count())).filter(|(_, n)| *n > 0).collect::<std::collections::BTreeMap<_, _>>())
+        } else { serde_json::json!({}) }, "session_id": main, "waiting": waiting, "needs": needs, "active": active, "done_today": done })
+    }
+
+    /// Three levels: the chat of space `key`, made the first time it is opened (titled after the space, linked to Main,
+    /// recorded in `spaces.json`). With `browser_id`, a chat that browser already uses for the space is adopted instead
+    /// when the server has none yet (the browser's ids move to the server once). Refused while three levels are off.
+    pub async fn space_chat(&self, key: &str, browser_id: Option<&str>) -> Result<String, String> {
+        if !crate::levels::on() {
+            return Err("three levels are off ([main] levels)".into());
+        }
+        crate::spaces::local_only(key).ok_or_else(|| format!("unknown space '{key}'"))?;
+        if let Some(id) = crate::levels::chat_of(key) {
+            return Ok(id);
+        }
+        let adopt = browser_id.map(str::trim).filter(|id| !id.is_empty() && session_store::load(id).is_some_and(|s| s.space.as_deref().is_none_or(|k| k == key)));
+        let id = match adopt {
+            Some(id) => id.to_string(),
+            None => {
+                new_session_id()
+            }
+        };
+        self.set_space(&id, key).await?;
+        {
+            let mut sessions = self.sessions.lock().unwrap();
+            let st = sessions.entry(id.clone()).or_default();
+            st.origin.get_or_insert_with(|| format!("space:{key}"));
+            // A new Money or Mail chat starts on the local model; the browser no longer sends /exit for a chat the
+            // server made (sending it twice would switch the chat back).
+            if adopt.is_none() && crate::spaces::local_only(key) == Some(true) {
+                st.force_local = true;
+            }
+            if let Some(m) = crate::main_chat::get().filter(|m| *m != id) {
+                st.parent = Some(m);
+            }
+        }
+        persist_state(&self.sessions, &id);
+        if adopt.is_none() {
+            // Titled after the space once it exists, so the automatic title doesn't replace it.
+            let _ = self.rename_session(&id, crate::spaces::label(key));
+        }
+        crate::levels::set(key, &id).map_err(|e| e.to_string())?;
+        Ok(id)
+    }
+
+    /// The Threads list for any chat (`GET /api/v1/chats/threads`): what waits on the user under it, the chats and task
+    /// threads one level down (each with its open tasks), and what finished today. In Main it also lists the spaces.
+    /// Titles and status only, so a chat kept local shows the same way as any other.
+    pub async fn chat_threads(&self, root: &str) -> serde_json::Value {
+        let on = crate::levels::on();
+        if !on {
+            return serde_json::json!({ "enabled": false });
+        }
+        let saved = session_store::all();
+        let parents: HashMap<String, String> = saved.iter().filter_map(|(id, p)| p.parent.clone().map(|par| (id.clone(), par))).collect();
+        let under = crate::main_chat::descendants(root, &parents);
+        let direct = crate::levels::children_of(root, &parents);
+        let jobs = crate::jobs::load();
+        let open = |j: &crate::jobs::Job| matches!(j.status, crate::jobs::Status::Queued | crate::jobs::Status::Working | crate::jobs::Status::NeedsYou);
+        let in_tree = |j: &crate::jobs::Job| j.kind != "suggestion" && (j.session_id == root || under.contains(&j.session_id) || under.contains(&j.thread));
+        let day_start = conversation_log::date_format("%H %M %S")
+            .and_then(|t| {
+                let n: Vec<u64> = t.split_whitespace().filter_map(|x| x.parse().ok()).collect();
+                (n.len() == 3).then(|| session_store::now_unix().saturating_sub(n[0] * 3600 + n[1] * 60 + n[2]))
+            })
+            .unwrap_or(0);
+        let needs: Vec<serde_json::Value> = jobs
+            .iter()
+            .filter(|j| in_tree(j) && j.status == crate::jobs::Status::NeedsYou)
+            .map(|j| serde_json::json!({ "kind": "loki_task", "id": format!("task:{}", j.id), "task_id": j.id, "title": crate::jobs::title_of(j),
+                "why": if j.question.is_empty() { "Loki has a question in the task's thread.".to_string() } else { j.question.clone() },
+                "choices": j.choices, "link": format!("/chat/{}", j.thread), "source": "Loki task", "score": 100 }))
+            .collect();
+        let by_id: HashMap<&str, &session_store::Persisted> = saved.iter().map(|(id, p)| (id.as_str(), p)).collect();
+        let mut rows: Vec<serde_json::Value> = direct
+            .iter()
+            .filter_map(|id| by_id.get(id.as_str()).map(|p| (id, p)))
+            .filter(|(_, p)| p.closed.is_none())
+            .map(|(id, p)| {
+                let sub = crate::main_chat::descendants(id, &parents);
+                let task = jobs.iter().find(|j| &j.thread == id);
+                let mine = |j: &&crate::jobs::Job| (&j.session_id == id || sub.contains(&j.session_id) || sub.contains(&j.thread)) && j.thread != *id;
+                let status = match task {
+                    Some(j) => format!("{:?}", j.status).to_lowercase(),
+                    None => "chat".into(),
+                };
+                serde_json::json!({
+                    "session_id": id,
+                    "title": p.title.clone().unwrap_or_else(|| "Untitled conversation".into()),
+                    "kind": if task.is_some() { "task" } else if crate::levels::space_of_chat(id).is_some() { "space" } else { "chat" },
+                    "space": p.space,
+                    "status": status,
+                    "updated": p.updated,
+                    "local": p.local_only || p.force_local,
+                    "open_tasks": jobs.iter().filter(mine).filter(|j| open(j)).count(),
+                    "waiting": task.is_some_and(|j| j.status == crate::jobs::Status::NeedsYou) || jobs.iter().filter(mine).any(|j| j.status == crate::jobs::Status::NeedsYou),
+                })
+            })
+            .filter(|r| r["status"] == "chat" || r["status"] == "queued" || r["status"] == "working" || r["status"] == "needsyou")
+            .collect();
+        rows.sort_by(|a, b| b["waiting"].as_bool().cmp(&a["waiting"].as_bool()).then(b["updated"].as_u64().cmp(&a["updated"].as_u64())));
+        let done: Vec<serde_json::Value> = jobs
+            .iter()
+            .filter(|j| in_tree(j) && j.status == crate::jobs::Status::Done && j.updated >= day_start)
+            .map(|j| serde_json::json!({ "kind": "task", "title": crate::jobs::title_of(j), "link": format!("/chat/{}", j.thread) }))
+            .collect();
+        let spaces: Vec<serde_json::Value> = if crate::main_chat::get().as_deref() == Some(root) {
+            crate::levels::all()
+                .into_iter()
+                .map(|(k, id)| {
+                    let waiting = jobs.iter().filter(|j| j.space.as_deref() == Some(k.as_str()) && j.status == crate::jobs::Status::NeedsYou).count();
+                    serde_json::json!({ "space": k, "session_id": id, "local": crate::spaces::local_only(&k).unwrap_or(false), "waiting": waiting })
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
+        serde_json::json!({ "enabled": true, "session_id": root, "space": crate::levels::space_of_chat(root), "waiting": needs.len(), "needs": needs, "active": rows, "done_today": done, "spaces": spaces })
+    }
+
+    /// The three-level migration (`levels::plan_migration`). A dry run unless `apply`; with `apply` it copies the sessions
+    /// folder and `jobs.json` aside first, then writes only links and the new fields. Needs a main chat.
+    pub async fn levels_migrate(&self, browser: &[(String, String)], apply: bool) -> Result<serde_json::Value, String> {
+        let main = crate::main_chat::get().ok_or("choose a main chat first")?;
+        let saved = session_store::all();
+        let chats: Vec<crate::levels::Chat> = saved.iter().map(|(id, p)| crate::levels::Chat { session_id: id.clone(), updated: p.updated, space: p.space.clone(), parent: p.parent.clone() }).collect();
+        let tasks: Vec<crate::levels::Task> = crate::jobs::load()
+            .into_iter()
+            .filter(|j| !j.thread.is_empty())
+            .map(|j| crate::levels::Task {
+                open: matches!(j.status, crate::jobs::Status::Queued | crate::jobs::Status::Working | crate::jobs::Status::NeedsYou),
+                id: j.id,
+                starter: j.session_id,
+                thread: j.thread,
+                updated: j.updated,
+                space: j.space,
+            })
+            .collect();
+        let plan = crate::levels::plan_migration(&chats, &tasks, &crate::levels::all(), browser, &main, session_store::now_unix(), crate::main_chat::BACKFILL_DAYS);
+        let mut backup = None;
+        if apply {
+            if !crate::levels::on() {
+                return Err("three levels are off ([main] levels)".into());
+            }
+            let dir = session_store::backup_dir().map_err(|e| e.to_string())?;
+            crate::jobs::backup_into(&dir).map_err(|e| e.to_string())?;
+            backup = Some(dir.display().to_string());
+            for sc in &plan.space_chats {
+                crate::levels::set(&sc.space, &sc.session_id).map_err(|e| e.to_string())?;
+            }
+            let space_chat_ids: Vec<(String, String)> = plan.space_chats.iter().map(|s| (s.session_id.clone(), s.space.clone())).collect();
+            for (id, key) in &space_chat_ids {
+                let _ = self.set_space(id, key).await;
+            }
+            for r in &plan.chats {
+                self.ensure_session_seeded(&r.session_id).await;
+                self.sessions.lock().unwrap().entry(r.session_id.clone()).or_default().parent = Some(r.parent.clone());
+                persist_state(&self.sessions, &r.session_id);
+            }
+            for m in &plan.tasks {
+                let Some(job) = crate::jobs::update(&m.task_id, |j| {
+                    j.space = m.space.clone();
+                    if m.thread_parent != j.session_id {
+                        j.started_from = j.session_id.clone();
+                    }
+                }) else { continue };
+                self.ensure_session_seeded(&job.thread).await;
+                {
+                    let mut sessions = self.sessions.lock().unwrap();
+                    let st = sessions.entry(job.thread.clone()).or_default();
+                    st.parent = Some(m.thread_parent.clone());
+                    if let Some(k) = &m.space {
+                        st.space = Some(k.clone());
+                        st.local_only = crate::spaces::local_only(k).unwrap_or(false);
+                        // A Money or Mail task's thread stays on the local model from here on.
+                        st.force_local |= st.local_only;
+                    }
+                }
+                persist_state(&self.sessions, &job.thread);
+            }
+        }
+        Ok(serde_json::json!({ "main": main, "chats_checked": chats.len(), "tasks_checked": tasks.len(), "plan": plan, "applied": backup.is_some(), "backup": backup }))
+    }
+
+    /// Shared context: the block Main is handed about its spaces (`shared_context::brief_for_main`), or `None` when it's off,
+    /// this isn't Main, or nothing changed since Main last got it. Unless Main is set to local mode, it is written for a
+    /// cloud model: Money and Mail show only their names and counts.
+    fn main_brief(&self, session_id: &str) -> Option<String> {
+        if !crate::shared_context::on() || crate::main_chat::get().as_deref() != Some(session_id) {
+            return None;
+        }
+        let jobs = crate::jobs::load();
+        let mut waiting: HashMap<String, usize> = HashMap::new();
+        for j in jobs.iter().filter(|j| j.status == crate::jobs::Status::NeedsYou) {
+            if let Some(k) = &j.space {
+                *waiting.entry(k.clone()).or_default() += 1;
+            }
+        }
+        let spaces: Vec<(String, Option<String>)> = crate::spaces::SPACES.iter().map(|(k, _)| (k.to_string(), crate::shared_context::read(k))).collect();
+        let cloud = !self.sessions.lock().unwrap().get(session_id).is_some_and(|s| s.force_local);
+        let brief = crate::shared_context::brief_for_main(&spaces, &waiting, cloud);
+        if brief.is_empty() {
+            return None;
+        }
+        static LAST: std::sync::Mutex<Option<(String, String)>> = std::sync::Mutex::new(None);
+        let mut last = LAST.lock().unwrap();
+        if last.as_ref().is_some_and(|(id, b)| id == session_id && *b == brief) {
+            return None;
+        }
+        *last = Some((session_id.to_string(), brief.clone()));
+        Some(brief)
+    }
+
+    /// `task_note`: adds a finding to the record of the task whose thread this is.
+    pub fn task_note(&self, thread: &str, finding: &str) -> Result<String, String> {
+        if !crate::shared_context::on() {
+            return Err("task records are off ([main] shared_context)".into());
+        }
+        let id = crate::jobs::task_of_thread(thread).ok_or("task_note only works in a task's own thread")?;
+        let mut added = false;
+        crate::jobs::update(&id, |j| added = crate::shared_context::add_finding(&mut j.findings, finding)).ok_or("couldn't find the task")?;
+        Ok(if added { "Noted in the task's record.".into() } else { "Already noted (or empty).".into() })
+    }
+
+    /// Shared context: rewrites the running summary of `space` from its newest task records and its chat's summary.
+    /// Local model only (C10): with no local model it is simply not refreshed. Runs in the background.
+    pub fn refresh_space_summary(&self, space: &str) {
+        if !crate::shared_context::on() || crate::spaces::local_only(space).is_none() {
+            return;
+        }
+        let Some(provider) = std::iter::once(&self.llm).chain(self.fallbacks.iter()).find(|p| !p.is_cloud()).cloned() else { return };
+        let mut jobs: Vec<crate::jobs::Job> = crate::jobs::load().into_iter().filter(|j| j.space.as_deref() == Some(space) && matches!(j.status, crate::jobs::Status::Done | crate::jobs::Status::NeedsYou)).collect();
+        jobs.sort_by_key(|j| std::cmp::Reverse(j.updated));
+        let records: Vec<String> = jobs.iter().take(8).map(|j| crate::shared_context::render_record(j, false)).collect();
+        if records.is_empty() {
+            return;
+        }
+        let chat_summary = crate::levels::chat_of(space).and_then(|id| session_store::load(&id)).map(|p| p.summary).unwrap_or_default();
+        let input = crate::shared_context::summary_input(crate::spaces::label(space), crate::shared_context::read(space).as_deref(), &chat_summary, &records);
+        let space = space.to_string();
+        tokio::spawn(async move {
+            match provider.chat_low_effort(&[Message::system(crate::shared_context::SUMMARY_PROMPT), Message::user(input)]).await {
+                Ok(m) if !m.content.trim().is_empty() => {
+                    if let Err(e) = crate::shared_context::write(&space, &m.content) {
+                        eprintln!("[loki-debug] saving the {space} summary failed: {e}");
+                    }
+                }
+                Ok(_) => {}
+                Err(e) => eprintln!("[loki-debug] refreshing the {space} summary failed (will retry next task): {e}"),
+            }
+        });
+    }
+
+    /// Shared context: the chats `recall_conversation` may search from `me` with `scope` (`shared_context::recall_sessions`).
+    pub fn recall_scope(&self, me: &str, scope: crate::shared_context::Scope, cloud: bool) -> Result<Vec<String>, String> {
+        if scope != crate::shared_context::Scope::Chat && !crate::shared_context::on() {
+            return Err("recall across chats is off ([main] shared_context); use scope \"chat\"".into());
+        }
+        let saved = session_store::all();
+        let parents: HashMap<String, String> = saved.iter().filter_map(|(id, p)| p.parent.clone().map(|par| (id.clone(), par))).collect();
+        let keep_local: std::collections::HashSet<String> = saved.iter().filter(|(_, p)| p.local_only || p.force_local).map(|(id, _)| id.clone()).collect();
+        let space_chats: std::collections::HashSet<String> = crate::levels::all().into_values().collect();
+        let root = crate::shared_context::space_root_of(me, &parents, &space_chats);
+        crate::shared_context::recall_sessions(scope, me, crate::main_chat::get().as_deref(), root.as_deref(), &parents, &keep_local, cloud)
+    }
+
+    /// What the server knows about keeping a chat local: its space, the space's rule, the `/exit`
+    /// switch and the turns that stayed local. Read-only; for the main chat's later read tools.
+    pub async fn privacy(&self, session_id: &str) -> Privacy {
+        self.ensure_session_seeded(session_id).await;
+        let sessions = self.sessions.lock().unwrap();
+        let Some(s) = sessions.get(session_id) else { return Privacy { session_id: session_id.to_string(), ..Default::default() } };
+        Privacy {
+            session_id: session_id.to_string(),
+            space: s.space.clone(),
+            local_only: s.local_only,
+            force_local: s.force_local,
+            private_turns: s.private_turns.clone(),
+            keep_local: s.local_only || s.force_local,
+        }
+    }
+
     pub fn last_turn_private(&self, session_id: &str) -> bool {
         let guard = self.sessions.lock().unwrap();
         guard.get(session_id).map(|s| {
@@ -3008,7 +3591,7 @@ impl Core {
         let outcome = match crate::agent::tools::local_provider() {
             None => Err(anyhow::anyhow!("no local model is configured")),
             Some(local) => {
-                let ctx = ToolCtx { obsidian: &self.obsidian, knowledge: self.knowledge.clone(), claude: &self.claude, bridge: &self.bridge, session_id: &job.session_id, context: &self.local_context, skills: &self.skills };
+                let ctx = ToolCtx { obsidian: &self.obsidian, knowledge: self.knowledge.clone(), claude: &self.claude, bridge: &self.bridge, session_id: &job.session_id, context: &self.local_context, skills: &self.skills, cloud: true };
                 crate::agent::tools::run_staff(local.as_ref(), &ctx, &job.id, role, history, 0, std::time::Duration::from_secs(900)).await
             }
         };
@@ -3059,14 +3642,28 @@ impl Core {
             return Err("say what the task is".into());
         }
         let thread = new_session_id();
-        let (force_local, engine) = self.sessions.lock().unwrap().get(origin).map(|s| (s.force_local, s.engine.clone())).unwrap_or_default();
-        let force_local = force_local || local;
+        let (force_local, engine, starter_space) = self.sessions.lock().unwrap().get(origin).map(|s| (s.force_local, s.engine.clone(), s.space.clone())).unwrap_or_default();
+        // Three levels (`levels`, off by default): the task lives in its starter's space (C7) or under Main as General (C8);
+        // its thread reports to that space's chat. A task in Money or Mail always runs on the local model.
+        let levels_on = crate::levels::on();
+        let task_space = if levels_on { crate::levels::task_space(starter_space.as_deref(), crate::levels::space_of_chat(origin).as_deref()) } else { None };
+        let space_chat = task_space.as_deref().and_then(crate::levels::chat_of);
+        let thread_parent = crate::levels::task_parent(levels_on, space_chat.as_deref(), origin);
+        let space_local = task_space.as_deref().and_then(crate::spaces::local_only).unwrap_or(false);
+        let force_local = force_local || local || space_local;
         // A task on the GPU box is labelled "local", whether the chat was set to local mode or to a local engine.
         let runs_local = force_local || engine.as_deref().is_some_and(crate::jobs::engine_is_local);
         {
             let mut sessions = self.sessions.lock().unwrap();
             let state = sessions.entry(thread.clone()).or_default();
             state.force_local = force_local;
+            // A task's thread reports to the chat that started it (with three levels on: its space's chat).
+            state.parent = Some(thread_parent.clone());
+            state.origin = Some("task".into());
+            if let Some(k) = &task_space {
+                state.space = Some(k.clone());
+                state.local_only = space_local;
+            }
             state.engine = engine;
         }
         let title = if title.trim().is_empty() { crate::jobs::title_from(brief) } else { title.trim().chars().take(80).collect() };
@@ -3083,6 +3680,8 @@ impl Core {
             kind: kind.into(),
             title,
             thread: thread.clone(),
+            space: task_space.clone(),
+            started_from: if thread_parent != origin { origin.to_string() } else { String::new() },
             ..Default::default()
         };
         crate::jobs::upsert(&job);
@@ -3171,6 +3770,20 @@ impl Core {
         let body = if private { String::new() } else if let Some((q, _)) = &question { format!("\n\n{q}") } else { format!("\n\n{}", job.summary) };
         let card = format!("{head}{body}\n\n[Open the task's thread](/chat/{})", job.thread);
         self.post_job_note(&job.session_id, &card, private).await;
+        // Three levels: the space's chat gets the card too when the task was started elsewhere.
+        if let Some(sc) = job.space.as_deref().and_then(crate::levels::chat_of).filter(|sc| *sc != job.session_id && crate::levels::on()) {
+            self.post_job_note(&sc, &card, private || job.space.as_deref().and_then(crate::spaces::local_only).unwrap_or(false)).await;
+        }
+        // The main chat also gets one line when a task started in one of its chats finishes or waits.
+        let line = match job.status {
+            Status::NeedsYou => format!("Task \"{}\" in another chat needs you.", crate::jobs::title_of(&job)),
+            Status::Done => format!("Task \"{}\" in another chat is done.", crate::jobs::title_of(&job)),
+            _ => format!("Task \"{}\" in another chat stopped.", crate::jobs::title_of(&job)),
+        };
+        self.report_up(&job.session_id, &line).await;
+        if let Some(k) = &job.space {
+            self.refresh_space_summary(k);
+        }
         if self.bus().subscriber_count(&job.session_id) == 0 && self.bus().subscriber_count(&job.thread) == 0 && crate::push::configured() {
             let title = match job.status {
                 Status::NeedsYou => "Loki: a task is ready for you",
@@ -3287,7 +3900,7 @@ impl Core {
         n: u32,
         session_id: Option<String>,
     ) -> anyhow::Result<Vec<SearchResult>> {
-        self.knowledge.query(query, n, QueryFilter { source_type: None, session_id }).await
+        self.knowledge.query(query, n, QueryFilter { source_type: None, session_id , ..Default::default() }).await
     }
 
     /// Lets an external caller push content directly into the knowledge store — the inverse
@@ -3365,5 +3978,21 @@ mod routine_engine_tests {
         assert_eq!(pick_routine_engine("ollama:big-model:35b", None, true, true, &models(), None).as_deref(), want, "local-only mode still allows a local model");
         assert_eq!(pick_routine_engine("ollama:big-model:35b", Some("configured"), false, true, &models(), None), None, "the person's pick stays");
         assert_eq!(pick_routine_engine("ollama:", None, false, true, &models(), None), None);
+    }
+}
+
+#[cfg(test)]
+mod space_tests {
+    use super::*;
+
+    #[test]
+    fn space_rule_is_decided_by_the_server() {
+        assert_eq!(space_rule(None, "money"), Ok(true));
+        assert_eq!(space_rule(None, "mail"), Ok(true));
+        assert_eq!(space_rule(None, "news"), Ok(false));
+        assert_eq!(space_rule(Some("money"), "money"), Ok(true), "the same space again is fine");
+        assert!(space_rule(Some("money"), "news").is_err(), "a Money chat can't be moved out of Money");
+        assert!(space_rule(Some("news"), "money").is_err());
+        assert!(space_rule(None, "bank").is_err(), "unknown keys are refused, not guessed");
     }
 }

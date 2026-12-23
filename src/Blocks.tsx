@@ -176,7 +176,7 @@ function ApprovalCard({
               Yes, trust host 2h
             </button>
           )}
-          {canAlwaysAllow(block.tool) && (
+          {canAlwaysAllow(block.tool, block.input) && (
             <button type="button" onClick={() => onAnswer(block.id, true, true)} title="Stop asking for this kind of action">
               Yes, always
             </button>

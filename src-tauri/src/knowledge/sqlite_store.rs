@@ -246,11 +246,16 @@ impl KnowledgeStore for SqliteKnowledgeStore {
                     continue;
                 }
             }
+            if let Some(want) = &filter.session_in {
+                if !session_id.as_deref().is_some_and(|s| want.iter().any(|w| w == s)) {
+                    continue;
+                }
+            }
             if !seen_items.insert(item_id.clone()) {
                 continue; // one result per source item, not per chunk
             }
 
-            results.push(SearchResult { id: item_id, title, snippet, distance, tags });
+            results.push(SearchResult { id: item_id, title, snippet, distance, tags, session_id });
             if results.len() >= n as usize {
                 break;
             }
@@ -568,7 +573,7 @@ mod tests {
             .unwrap();
 
         let filtered = store
-            .query("budget planning discussion", 10, QueryFilter { source_type: None, session_id: Some("session-1".into()) })
+            .query("budget planning discussion", 10, QueryFilter { source_type: None, session_id: Some("session-1".into()) , ..Default::default() })
             .await
             .unwrap();
         assert_eq!(filtered.len(), 1);

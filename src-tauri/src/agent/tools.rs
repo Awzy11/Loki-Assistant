@@ -29,6 +29,8 @@ pub struct ToolCtx<'a> {
     /// Standing instructions + memory, for `read_guidance` / `read_memory`.
     pub context: &'a crate::local_context::LocalContext,
     pub skills: &'a crate::skills::Skills,
+    /// A cloud model may see this turn's tool results (`main_chat` read tools redact for it).
+    pub cloud: bool,
 }
 
 /// Fire-and-forget re-ingest of one vault note into the knowledge store, used after Loki
@@ -254,7 +256,7 @@ impl ToolRegistry {
     /// Drops everything that writes, escalates or needs the client, leaving read-only (Ambient and
     /// LocalOnly) tools. Used for `delegate_local`'s sub-turn.
     pub fn retain_read_only(&mut self) {
-        self.tools.retain(|name, t| matches!(t.tier(), Tier::Ambient | Tier::LocalOnly) && !t.is_client_executed() && name != "escalate_to_claude" && name != "delegate_local" && name != "ask_staff");
+        self.tools.retain(|name, t| matches!(t.tier(), Tier::Ambient | Tier::LocalOnly) && !t.is_client_executed() && name != "escalate_to_claude" && name != "delegate_local" && name != "ask_staff" && !crate::main_chat::TOOLS.contains(&name.as_str()));
         self.mcp = None;
     }
 
@@ -278,6 +280,7 @@ impl ToolRegistry {
         r.register(Box::new(SimpleSearch));
         r.register(Box::new(SemanticSearchVault));
         r.register(Box::new(RecallConversation));
+        r.register(Box::new(TaskNote));
         r.register(Box::new(EscalateToClaude));
         r.register(Box::new(DeleteFile));
         r.register(Box::new(ReadGuidance));
@@ -909,7 +912,10 @@ impl Tool for RecallConversation {
             "Search the EARLIER parts of this conversation (older than what you can currently see) by meaning. Each hit shows its turn number, time, tags and the exchange text. Use it when the user refers to something said earlier that you can't see.",
             json!({
                 "type": "object",
-                "properties": { "query": { "type": "string", "description": "What to look for, in plain words." } },
+                "properties": {
+                    "query": { "type": "string", "description": "What to look for, in plain words." },
+                    "scope": { "type": "string", "enum": ["chat", "space", "main"], "description": "Where to look: this chat (the default), this space (its chat and its tasks), or every chat under Main (from the main chat only)." }
+                },
                 "required": ["query"]
             }),
         )
@@ -919,16 +925,26 @@ impl Tool for RecallConversation {
     }
     async fn execute(&self, args: &Value, ctx: &ToolCtx<'_>) -> anyhow::Result<String> {
         let query = args.get("query").and_then(|v| v.as_str()).unwrap_or_default();
-        let filter = QueryFilter { source_type: Some("chat_exchange".to_string()), session_id: Some(ctx.session_id.to_string()) };
+        let scope = crate::shared_context::Scope::parse(args.get("scope").and_then(|v| v.as_str())).map_err(|e| anyhow::anyhow!(e))?;
+        let filter = if scope == crate::shared_context::Scope::Chat {
+            QueryFilter { source_type: Some("chat_exchange".to_string()), session_id: Some(ctx.session_id.to_string()), ..Default::default() }
+        } else {
+            // Shared context: other chats this one may read. A cloud model never reaches a chat kept local.
+            let core = crate::core::global().ok_or_else(|| anyhow::anyhow!("recall across chats isn't available here"))?;
+            let ids = core.recall_scope(ctx.session_id, scope, ctx.cloud).map_err(|e| anyhow::anyhow!(e))?;
+            QueryFilter { source_type: Some("chat_exchange".to_string()), session_in: Some(ids), ..Default::default() }
+        };
         let results = ctx.knowledge.query(query, 6, filter).await?;
         if results.is_empty() {
-            return Ok("Nothing earlier in this conversation matches that (older turns may not be filed yet).".to_string());
+            return Ok(if scope == crate::shared_context::Scope::Chat { "Nothing earlier in this conversation matches that (older turns may not be filed yet).".to_string() } else { "Nothing in those chats matches that (older turns may not be filed yet).".to_string() });
         }
+        let titles: std::collections::HashMap<String, String> = if scope == crate::shared_context::Scope::Chat { Default::default() } else { crate::session_store::all().into_iter().map(|(id, p)| (id, p.title.unwrap_or_default())).collect() };
         Ok(results
             .into_iter()
             .map(|r| {
                 let tags = if r.tags.is_empty() { String::new() } else { format!(" #{}", r.tags.join(" #")) };
-                format!("[{}{tags}]\n{}", r.title.unwrap_or_else(|| r.id.clone()), r.snippet)
+                let from = r.session_id.as_ref().filter(|s| *s != ctx.session_id).and_then(|s| titles.get(s)).map(|t| format!(" · from \"{t}\"")).unwrap_or_default();
+                format!("[{}{tags}{from}]\n{}", r.title.unwrap_or_else(|| r.id.clone()), r.snippet)
             })
             .collect::<Vec<_>>()
             .join("\n\n"))
@@ -2224,5 +2240,135 @@ impl Tool for SuggestTask {
         let get = |k: &str| args.get(k).and_then(|v| v.as_str()).unwrap_or_default().to_string();
         let j = crate::jobs::suggest(ctx.session_id, &get("title"), &get("why")).map_err(|e| anyhow::anyhow!(e))?;
         Ok(format!("Suggested \"{}\": it waits in Needs you with Add / Not now.", j.title))
+    }
+}
+
+
+// --- The main chat's read tools (`main_chat`, plan phase 2). Offered only in the main chat, only when `[main] enabled`. ---
+
+fn main_chat_of(ctx: &ToolCtx<'_>) -> anyhow::Result<std::sync::Arc<crate::core::Core>> {
+    if !crate::main_chat::tools_on(ctx.session_id) {
+        anyhow::bail!("this tool only works in the main chat");
+    }
+    crate::core::global().ok_or_else(|| anyhow::anyhow!("the main chat's tools aren't available here"))
+}
+
+/// Shared context: the worker adds one finding to its task's record (`shared_context`). Only in a task's thread.
+pub struct TaskNote;
+#[async_trait]
+impl Tool for TaskNote {
+    fn def(&self) -> ToolDef {
+        ToolDef::function(
+            crate::shared_context::TASK_NOTE,
+            "Add one finding to this task's record as you go (a fact, a decision, a number, a file you made), in one short sentence. The chat that started the task reads the record instead of this whole thread.",
+            json!({ "type": "object", "properties": { "finding": { "type": "string" } }, "required": ["finding"] }),
+        )
+    }
+    fn tier(&self) -> Tier {
+        Tier::Ambient
+    }
+    async fn execute(&self, args: &Value, ctx: &ToolCtx<'_>) -> anyhow::Result<String> {
+        let core = crate::core::global().ok_or_else(|| anyhow::anyhow!("task records aren't available here"))?;
+        core.task_note(ctx.session_id, args.get("finding").and_then(|v| v.as_str()).unwrap_or_default()).map_err(|e| anyhow::anyhow!(e))
+    }
+}
+
+/// `task_note` is offered: shared context is on and this chat is a task's thread.
+pub fn task_note_on(session_id: &str) -> bool {
+    crate::shared_context::on() && crate::jobs::task_of_thread(session_id).is_some()
+}
+
+/// Tier 0: lists the chats that report to the main chat.
+pub struct ChatsList;
+#[async_trait]
+impl Tool for ChatsList {
+    fn def(&self) -> ToolDef {
+        ToolDef::function(
+            "chats_list",
+            "List the user's other chats that report to this main chat: id, title, where it started, last activity, open tasks, whether it waits on the user and whether it is kept local. Use it to see what's going on before reading or posting.",
+            json!({ "type": "object", "properties": {} }),
+        )
+    }
+    fn tier(&self) -> Tier {
+        Tier::Ambient
+    }
+    async fn execute(&self, _args: &Value, ctx: &ToolCtx<'_>) -> anyhow::Result<String> {
+        let core = main_chat_of(ctx)?;
+        Ok(crate::main_chat::render_list(&core.main_children(ctx.session_id).await))
+    }
+}
+
+/// Tier 0: `chat_summary` (a short look) or `chat_read` (up to 20 turns) of one chat under the main chat. A chat kept
+/// local shows only its title and status when a cloud model may see the result.
+pub struct ChatRead {
+    pub full: bool,
+}
+#[async_trait]
+impl Tool for ChatRead {
+    fn def(&self) -> ToolDef {
+        let (name, what) = if self.full {
+            ("chat_read", "Read the recent turns (up to 20) of one chat that reports to this main chat.")
+        } else {
+            ("chat_summary", "A short look at one chat that reports to this main chat: its summary and last few turns.")
+        };
+        ToolDef::function(
+            name,
+            &format!("{what} Take the id from chats_list. A chat kept on the local model (Money, Mail) shows only its title and status here."),
+            json!({ "type": "object", "properties": { "id": { "type": "string", "description": "The chat's id from chats_list." } }, "required": ["id"] }),
+        )
+    }
+    fn tier(&self) -> Tier {
+        Tier::Ambient
+    }
+    async fn execute(&self, args: &Value, ctx: &ToolCtx<'_>) -> anyhow::Result<String> {
+        let core = main_chat_of(ctx)?;
+        let id = args.get("id").and_then(|v| v.as_str()).unwrap_or_default().trim();
+        core.main_read(ctx.session_id, id, ctx.cloud, self.full).await.map_err(|e| anyhow::anyhow!(e))
+    }
+}
+
+/// `chat_post`: posts into a chat under the main chat and runs a turn there with that chat's own settings. The approval is
+/// asked inside (`Core::main_post`), so trusted mode never skips it.
+pub struct ChatPost;
+#[async_trait]
+impl Tool for ChatPost {
+    fn def(&self) -> ToolDef {
+        ToolDef::function(
+            "chat_post",
+            "Post a message into one of the chats that report to this main chat, and let that chat answer it with its own settings (a Money or Mail chat answers on the local model). The user approves each post. Take the id from chats_list.",
+            json!({ "type": "object", "properties": {
+                "id": { "type": "string", "description": "The chat's id from chats_list." },
+                "text": { "type": "string", "description": "The message, written as the user would ask it." }
+            }, "required": ["id", "text"] }),
+        )
+    }
+    fn tier(&self) -> Tier {
+        Tier::FreeWrite
+    }
+    async fn execute(&self, args: &Value, ctx: &ToolCtx<'_>) -> anyhow::Result<String> {
+        let core = main_chat_of(ctx)?;
+        let get = |k: &str| args.get(k).and_then(|v| v.as_str()).unwrap_or_default().to_string();
+        core.main_post(ctx.session_id, get("id").trim(), &get("text"), ctx.cloud).await.map_err(|e| anyhow::anyhow!(e))
+    }
+}
+
+/// `chat_close`: closes a chat under the main chat and stops its open tasks. Asks every time.
+pub struct ChatClose;
+#[async_trait]
+impl Tool for ChatClose {
+    fn def(&self) -> ToolDef {
+        ToolDef::function(
+            "chat_close",
+            "Close one of the chats that report to this main chat once its work is done: it is marked closed and its open tasks are stopped. The user approves each close.",
+            json!({ "type": "object", "properties": { "id": { "type": "string", "description": "The chat's id from chats_list." } }, "required": ["id"] }),
+        )
+    }
+    fn tier(&self) -> Tier {
+        Tier::FreeWrite
+    }
+    async fn execute(&self, args: &Value, ctx: &ToolCtx<'_>) -> anyhow::Result<String> {
+        let core = main_chat_of(ctx)?;
+        let id = args.get("id").and_then(|v| v.as_str()).unwrap_or_default().trim().to_string();
+        core.main_close(ctx.session_id, &id).await.map_err(|e| anyhow::anyhow!(e))
     }
 }

@@ -100,6 +100,15 @@ pub struct Job {
     /// An approval the task's thread is waiting on (the bridge request id), answered with Allow / Deny.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub approval: String,
+    /// Three levels (`levels`): the space the task lives in; `None` is General, under Main. Old jobs have none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub space: Option<String>,
+    /// Three levels: the chat it was started from, when its thread reports to a space chat instead.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub started_from: String,
+    /// Shared context (`shared_context`): what the worker noted as it went (`task_note`), for the task's record.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub findings: Vec<String>,
 }
 
 /// What a step for a tool call says: the tool's short name and, when it names one, the note, query or address.
@@ -369,6 +378,14 @@ fn path() -> Option<std::path::PathBuf> {
         return Some(p);
     }
     crate::paths::data_dir().map(|d| d.join("loki").join("jobs.json"))
+}
+
+/// Copies `jobs.json` into `dir` (a migration's backup folder). No file yet is fine.
+pub fn backup_into(dir: &std::path::Path) -> std::io::Result<()> {
+    match path() {
+        Some(p) if p.exists() => std::fs::copy(p, dir.join("jobs.json")).map(|_| ()),
+        _ => Ok(()),
+    }
 }
 
 pub fn load() -> Vec<Job> {

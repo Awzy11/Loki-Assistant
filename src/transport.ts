@@ -185,7 +185,8 @@ export function switchSession(id: string) {
   rememberSessionId(id);
 }
 
-export type SessionSummary = { session_id: string; title: string; updated: number; turns: number };
+/** `space` and `local` come from the server: the chat's layout-A space, and whether it is kept on the local model. */
+export type SessionSummary = { session_id: string; title: string; updated: number; turns: number; space?: string; local?: boolean; parent?: string; origin?: string; closed?: number };
 
 export async function listSessions(): Promise<SessionSummary[]> {
   const token = getStoredApiToken();
@@ -193,6 +194,51 @@ export async function listSessions(): Promise<SessionSummary[]> {
   const res = await fetch("/api/v1/sessions", { headers: { Authorization: `Bearer ${token}` } });
   if (!res.ok) throw new Error(await res.text());
   return (await res.json()).sessions;
+}
+
+// ---- The main chat (`main_chat` on the server). Everything is off unless `[main] enabled = true`. ----
+
+export type MainChild = { session_id: string; title: string; origin: string; updated: number; local: boolean; open_tasks: number; waiting: boolean };
+export type MainDone = { kind: string; title: string; link: string };
+export type MainOverview = { enabled: boolean; levels?: boolean; spaces?: Record<string, string>; space_waiting?: Record<string, number>; session_id: string | null; waiting?: number; needs?: NeedsItem[]; active?: MainChild[]; done_today?: MainDone[] };
+
+export async function getMainOverview(): Promise<MainOverview> {
+  const res = await fetch("/api/v1/main/overview", { headers: authHeaderIfPresent() });
+  if (!res.ok) throw new Error(await res.text());
+  return res.json();
+}
+
+// ---- Three levels (`levels` on the server, `[main] levels`): Main → one chat per space → the space's tasks. ----
+
+export type ThreadRow = { session_id: string; title: string; kind: "chat" | "space" | "task"; space?: string | null; status: string; updated: number; local: boolean; open_tasks: number; waiting: boolean };
+export type SpaceRow = { space: string; session_id: string; local: boolean; waiting: number };
+export type ChatThreads = { enabled: boolean; session_id?: string; space?: string | null; waiting?: number; needs?: NeedsItem[]; active?: ThreadRow[]; done_today?: MainDone[]; spaces?: SpaceRow[] };
+
+export async function getChatThreads(sessionId: string): Promise<ChatThreads> {
+  const res = await fetch(`/api/v1/chats/threads?session_id=${encodeURIComponent(sessionId)}`, { headers: authHeaderIfPresent() });
+  if (!res.ok) throw new Error(await res.text());
+  return res.json();
+}
+
+/** The space's one chat, from the server (made the first time). `browserId`: the chat this browser used before. */
+export async function getSpaceChat(space: string, browserId: string | null): Promise<string> {
+  const res = await fetch("/api/v1/spaces/chat", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...authHeaderIfPresent() },
+    body: JSON.stringify({ space, browser_id: browserId }),
+  });
+  if (!res.ok) throw new Error(await res.text());
+  return (await res.json()).session_id;
+}
+
+/** Chooses the main chat (`null` clears it). Existing chats aren't linked by this. */
+export async function setMainChat(sessionId: string | null): Promise<void> {
+  const res = await fetch("/api/v1/main", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...authHeaderIfPresent() },
+    body: JSON.stringify({ session_id: sessionId }),
+  });
+  if (!res.ok) throw new Error(await res.text());
 }
 
 export async function renameSession(sessionId: string, title: string): Promise<string> {
@@ -309,6 +355,8 @@ export async function streamMessage(
   images: string[],
   onEvent: (ev: StreamEvent) => void,
   signal: AbortSignal,
+  space?: string,
+  origin?: string,
 ): Promise<void> {
   const token = getStoredApiToken();
   if (!token) {
@@ -322,6 +370,8 @@ export async function streamMessage(
       message,
       client: await clientInfo(),
       detach: true, // survive the connection dropping (phone backgrounded); Stop calls cancelTurn
+      ...(space ? { space } : {}), // the server records the chat's space and decides if it stays local
+      ...(origin ? { origin } : {}), // where a new chat was opened from (only read for a chat's first message)
       ...(images.length ? { images } : {}),
     }),
     signal,
@@ -523,7 +573,10 @@ export async function runDeviceTool(name: string, input: unknown): Promise<{ con
 
 /** Mirrors `permission_rules::can_always` — hides the button for actions that always ask. The
  * server is authoritative and rejects these anyway. */
-export function canAlwaysAllow(tool: string): boolean {
+export function canAlwaysAllow(tool: string, input?: unknown): boolean {
+  // The main chat: closing a chat always asks, and so does posting into a chat kept on the local model.
+  if (/(^|__)chat_close$/.test(tool)) return false;
+  if (/(^|__)chat_post$/.test(tool) && (input as { kept_local?: unknown } | undefined)?.kept_local === true) return false;
   return !/delete|merge|push|publish|send|trash|spam|remove|drop/i.test(tool);
 }
 
@@ -995,7 +1048,7 @@ export async function cancelSchedule(id: string): Promise<void> {
 
 /** A rule, goal or guess Loki keeps about you, marked confirmed or inferred. */
 export type MemoryEntry = { id: string; kind: "rule" | "goal" | "guess"; text: string; mark: "confirmed" | "inferred"; created: number; confirmed_at: number; session_id: string };
-export type TalkDay = { date: string; talks: { session_id: string; title: string; summary: string; turns: number }[] };
+export type TalkDay = { date: string; talks: { session_id: string; title: string; summary: string; turns?: number; task?: boolean; space?: string }[] };
 
 export async function getMemory(): Promise<MemoryEntry[]> {
   const res = await fetch("/api/v1/memory", { headers: authHeaderIfPresent() });

@@ -147,6 +147,7 @@
 .sm-chat { min-height: 28px; padding: 4px 8px; border: 0; border-radius: 5px; background: none; color: var(--text-faint); font-size: 12.5px; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
 .sm-chat:hover { color: var(--text); background: var(--surface-2); }
 .sm-chat.on { color: var(--accent); }
+.sm-local { margin-left: 6px; padding: 0 5px; border: 1px solid var(--border); border-radius: 4px; font-size: 10.5px; color: var(--text-faint); vertical-align: 1px; }
 .sm-new { align-self: flex-start; min-height: 28px; padding: 4px 8px; border: 0; background: none; color: var(--text-dim); font: 11px var(--mono); text-transform: uppercase; letter-spacing: 0.06em; cursor: pointer; }
 .sm-new:hover { color: var(--accent); }
 .sm-more { color: var(--text-faint); }
@@ -162,3 +163,34 @@
 .spp-text { color: var(--text-dim); line-height: 1.4; }
 .spp-note { margin: 0; padding: 8px 10px; border: 1px dashed var(--line-2); border-radius: 6px; color: var(--text-faint); font-size: 12px; line-height: 1.45; }
 .loki-app.layout-a .loki-shell:has(.sh) .loki-messages { min-height: 0; }
+
+/* The main chat (main_chat): its Threads panel, the bar in chats under it, and the phone tab. */
+.mp-head { display: flex; align-items: center; gap: 8px; margin-top: 6px; color: var(--text-dim); font: 600 11px var(--mono); letter-spacing: 0.12em; text-transform: uppercase; }
+.mp-chat { display: flex; flex-direction: column; gap: 3px; width: 100%; text-align: left; cursor: pointer; color: inherit; font: inherit; }
+.mp-chat:hover { border-color: var(--line-2); }
+.mp-chat:hover .tp-title { color: var(--accent); }
+.mp-done .tp-title { color: var(--text-dim); }
+.mc-bar { display: flex; align-items: center; gap: 8px; margin: 0 0 8px; padding: 6px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); color: var(--text-dim); font-size: 12.5px; }
+.mc-bar button { padding: 0; border: 0; background: none; color: var(--accent); font: inherit; cursor: pointer; }
+.mc-tabs { display: none; gap: 2px; margin: 0 0 8px; border-bottom: 1px solid var(--line); }
+.mc-tabs button { flex: 1; min-height: 38px; border: 0; background: none; color: var(--text-faint); font: 600 11px var(--mono); letter-spacing: 0.08em; text-transform: uppercase; cursor: pointer; }
+.mc-tabs button.on { color: var(--accent); box-shadow: inset 0 -2px 0 var(--accent); }
+@media (max-width: 900px) { .mc-tabs { display: flex; } }
+@media (max-width: 900px) { .loki-messages.mc-hide { display: none; } }
+@media (min-width: 901px) { .tp.mp.tp-full { display: none; } }
+
+/* Three levels (levels): Threads · Details in the right panel, the closed rail, and the status dots. */
+.loki-app.layout-a.rp-closed { padding-right: 40px; }
+.tp.rp-rail { width: 40px; align-items: center; padding-top: 14px; }
+.rp-open { display: flex; flex-direction: column; align-items: center; gap: 10px; padding: 8px 0; border: 0; background: none; color: var(--text-dim); cursor: pointer; font: 600 11px var(--mono); letter-spacing: 0.12em; text-transform: uppercase; }
+.rp-open:hover { color: var(--accent); }
+.rp-word { writing-mode: vertical-rl; }
+.rp-arrow { font-size: 16px; }
+.rp-tabs { align-items: center; padding-top: 8px; }
+.rp-close { width: 30px; min-height: 30px; border: 0; background: none; color: var(--text-faint); font-size: 16px; cursor: pointer; }
+.rp-close:hover { color: var(--accent); }
+.rp-details { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
+.rp-details > .tp { position: static; width: auto; flex: 1; min-height: 0; border: 0; background: none; }
+.th-dot { display: inline-block; width: 7px; height: 7px; margin-right: 7px; border-radius: 50%; background: var(--text-faint); vertical-align: middle; }
+.th-dot.run { background: var(--accent); box-shadow: 0 0 6px var(--accent); }
+.th-dot.wait { background: var(--warn); }

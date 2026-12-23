@@ -274,7 +274,7 @@ impl ClaudeClient {
                 BRIDGE_SERVER.to_string(),
                 serde_json::json!({
                     "command": binary,
-                    "env": { "LOKI_URL": self.config.bridge_url, "LOKI_TOKEN": b.token, "LOKI_SESSION_ID": b.session_id }
+                    "env": { "LOKI_URL": self.config.bridge_url, "LOKI_TOKEN": b.token, "LOKI_SESSION_ID": b.session_id, "LOKI_MAIN_TOOLS": if crate::main_chat::tools_on(b.session_id) { "1" } else { "0" }, "LOKI_TASK_NOTE": if crate::agent::tools::task_note_on(b.session_id) { "1" } else { "0" } }
                 }),
             );
         }

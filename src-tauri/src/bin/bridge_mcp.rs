@@ -90,8 +90,19 @@ struct ScheduleParams {
 }
 
 #[derive(Deserialize, JsonSchema)]
+struct FindingParams {
+    finding: String,
+}
+
+#[derive(Deserialize, JsonSchema)]
 struct IdParams {
     id: String,
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct PostParams {
+    id: String,
+    text: String,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -131,7 +142,20 @@ impl Bridge {
             url: var("LOKI_URL")?.trim_end_matches('/').to_string(),
             token: var("LOKI_TOKEN")?,
             session_id: var("LOKI_SESSION_ID")?,
-            tool_router: Self::tool_router(),
+            tool_router: {
+                // The main chat's tools are only offered when Loki says this turn runs in the main chat (`main_chat::tools_on`).
+                let mut r = Self::tool_router();
+                if std::env::var("LOKI_MAIN_TOOLS").as_deref() != Ok("1") {
+                    for t in ["chats_list", "chat_summary", "chat_read", "chat_post", "chat_close"] {
+                        r.remove_route(t);
+                    }
+                }
+                // `task_note` only in a task's own thread with shared context on (`agent::tools::task_note_on`).
+                if std::env::var("LOKI_TASK_NOTE").as_deref() != Ok("1") {
+                    r.remove_route("task_note");
+                }
+                r
+            },
         })
     }
 
@@ -189,6 +213,46 @@ impl Bridge {
     async fn start_task(&self, Parameters(p): Parameters<TaskParams>) -> String {
         match self.post("/api/v1/bridge/task", json!({ "session_id": self.session_id, "title": p.title, "brief": p.brief })).await {
             Ok(v) => v["result"].as_str().map(String::from).unwrap_or_else(|| format!("error: {}", v["error"].as_str().unwrap_or("couldn't start the task"))),
+            Err(e) => format!("error: {e}"),
+        }
+    }
+
+    async fn chats(&self, action: &str, input: Value) -> String {
+        match self.post("/api/v1/bridge/chats", json!({ "session_id": self.session_id, "action": action, "input": input })).await {
+            Ok(v) => v["result"].as_str().map(String::from).unwrap_or_else(|| format!("error: {}", v["error"].as_str().unwrap_or("failed"))),
+            Err(e) => format!("error: {e}"),
+        }
+    }
+
+    #[tool(name = "chats_list", description = "List the user's other chats that report to this main chat: id, title, where it started, last activity, open tasks, whether it waits on the user and whether it is kept local.")]
+    async fn chats_list(&self) -> String {
+        self.chats("list", json!({})).await
+    }
+
+    #[tool(name = "chat_summary", description = "A short look at one chat that reports to this main chat (its summary and last few turns). Take the id from chats_list. A chat kept on the local model (Money, Mail) shows only its title and status.")]
+    async fn chat_summary(&self, Parameters(p): Parameters<IdParams>) -> String {
+        self.chats("summary", json!({ "id": p.id })).await
+    }
+
+    #[tool(name = "chat_read", description = "Read the recent turns (up to 20) of one chat that reports to this main chat. Take the id from chats_list. A chat kept on the local model (Money, Mail) shows only its title and status.")]
+    async fn chat_read(&self, Parameters(p): Parameters<IdParams>) -> String {
+        self.chats("read", json!({ "id": p.id })).await
+    }
+
+    #[tool(name = "chat_post", description = "Post a message into one of the chats that report to this main chat, and let that chat answer it with its own settings (a Money or Mail chat answers on the local model). The user approves each post. Take the id from chats_list.")]
+    async fn chat_post(&self, Parameters(p): Parameters<PostParams>) -> String {
+        self.chats("post", json!({ "id": p.id, "text": p.text })).await
+    }
+
+    #[tool(name = "chat_close", description = "Close one of the chats that report to this main chat once its work is done: it is marked closed and its open tasks are stopped. The user approves each close.")]
+    async fn chat_close(&self, Parameters(p): Parameters<IdParams>) -> String {
+        self.chats("close", json!({ "id": p.id })).await
+    }
+
+    #[tool(name = "task_note", description = "Add one finding to this task's record as you go (a fact, a decision, a number, a file you made), in one short sentence. The chat that started the task reads the record instead of this whole thread.")]
+    async fn task_note(&self, Parameters(p): Parameters<FindingParams>) -> String {
+        match self.post("/api/v1/bridge/task_note", json!({ "session_id": self.session_id, "finding": p.finding })).await {
+            Ok(v) => v["result"].as_str().map(String::from).unwrap_or_else(|| format!("error: {}", v["error"].as_str().unwrap_or("failed"))),
             Err(e) => format!("error: {e}"),
         }
     }
